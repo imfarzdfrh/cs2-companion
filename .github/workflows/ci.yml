@@ -38,6 +38,12 @@ jobs:
       - run: pnpm typecheck && pnpm lint && pnpm test && pnpm build
       - run: pnpm exec playwright install --with-deps chromium
       - run: pnpm exec playwright test
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: v2-ui-and-test-evidence
+          path: test-results/
+          if-no-files-found: warn
   compose:
     runs-on: ubuntu-24.04
     timeout-minutes: 25

@@ -1,6 +1,7 @@
 from datetime import datetime, timezone
 from sqlalchemy import (
     create_engine,
+    event,
     String,
     Integer,
     Boolean,
@@ -91,6 +92,13 @@ engine = create_engine(
         else {}
     ),
 )
+if engine.dialect.name == "sqlite":
+    @event.listens_for(engine, "connect")
+    def enable_foreign_keys(connection, _):
+        cursor = connection.cursor()
+        cursor.execute("PRAGMA foreign_keys=ON")
+        cursor.close()
+
 SessionLocal = sessionmaker(bind=engine)
 
 

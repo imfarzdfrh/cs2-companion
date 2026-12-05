@@ -3,7 +3,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Path, Request
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session as DBSession
 from app.models.database import User, Snapshot, Notification, db_session
-from app.api.security import require_user, profile
+from app.api.security import require_user, profile, utc
 from app.api.contracts import Profile, Preferences, Stats, MatchPage, MatchDetail, SnapshotOut
 from app.services.faceit import Faceit
 
@@ -74,4 +74,4 @@ def snapshots(days: int = Query(30, ge=1, le=365), user: User = Depends(require_
     since = datetime.now(timezone.utc) - timedelta(days=days)
     rows = db.scalars(select(Snapshot).where(Snapshot.user_id == user.id, Snapshot.recorded_at >= since)
                       .order_by(Snapshot.recorded_at.desc()).limit(9000)).all()
-    return [SnapshotOut(elo=row.elo, date=row.recorded_at) for row in reversed(rows)]
+    return [SnapshotOut(elo=row.elo, date=utc(row.recorded_at)) for row in reversed(rows)]

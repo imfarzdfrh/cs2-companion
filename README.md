@@ -60,3 +60,7 @@ cd backend && pytest -q
 - No claims of verified real provider connectivity, device QA, security audit or production readiness.
 
 See [architecture and release gates](docs/ARCHITECTURE.md).
+
+## Account data
+
+Signed-in users can export local data as JSON or explicitly delete their account from Profile. This deletes stored companion records, not Steam/FACEIT accounts. Production retention and backup deletion procedures still require review.

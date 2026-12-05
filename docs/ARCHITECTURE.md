@@ -30,8 +30,7 @@ participants via the provider. Rate limits are local to the gateway, not distrib
 
 Production requires a trusted TLS ingress, HSTS, calibrated proxy/real-IP handling, distributed
 rate limiting when scaling, CSP review, secret rotation, monitoring, retention and restore tests.
-Do not expose backend or database ports publicly. Access logs for authentication callback query
-strings require redaction before public deployment. Configure the public APP_ORIGIN and website
+Do not expose backend or database ports publicly. Authentication callback access logging is disabled at the bundled gateway and backend container; ensure any external ingress also redacts callback query strings. Configure the public APP_ORIGIN and website
 mobile URL. Use database backups and reviewed migrations; never run destructive downgrade on live data.
 
 ## Release gate (not yet satisfied)
@@ -40,7 +39,7 @@ mobile URL. Use database backups and reviewed migrations; never run destructive 
 - Real Steam sign-in, session expiration, account association, provider error and webhook tests.
 - Cross-browser QA including older Android WebView and iOS Safari, accessibility audit, device QA.
 - Native authentication design and verified secure handoff, push and signing before native release.
-- Account data export/deletion and final operator policies.
+- Account export/deletion are implemented; validate backup retention, concurrent deletion and final operator policies.
 - Validate API contract shapes with provider fixtures, test PostgreSQL concurrency and worker races.
 - Validate performance, caching, load, telemetry, backups, and disaster recovery.
 - Verify API version compatibility before any future migration from v1.

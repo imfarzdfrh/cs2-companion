@@ -29,3 +29,19 @@ test('network failures do not produce sample data', async t => {
   t.mock.method(globalThis, 'fetch', async () => { throw new TypeError('offline') })
   await assert.rejects(createApi()('/stats'), (error: unknown) => error instanceof ApiError && error.status === 0)
 })
+
+
+test('timeouts work without AbortSignal.any or AbortSignal.timeout', async t => {
+  t.mock.method(globalThis, 'fetch', async (_url: string, init: RequestInit) => new Promise((_resolve, reject) => {
+    init.signal?.addEventListener('abort', () => reject(new Error('aborted')), { once: true })
+  }))
+  await assert.rejects(createApi()('/stats', { timeoutMs: 10 }), /timed out/)
+})
+
+test('a stale 401 does not invalidate a new session', async t => {
+  let token = 'old'
+  let invalidated = false
+  t.mock.method(globalThis, 'fetch', async () => { token = 'new'; return Response.json({ detail: 'Expired' }, { status: 401 }) })
+  await assert.rejects(createApi('/api/v2', () => token, () => { invalidated = true })('/stats'))
+  assert.equal(invalidated, false)
+})

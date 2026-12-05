@@ -67,3 +67,64 @@ test('website describes the release state honestly', async ({ page }) => {
   await expect(page.getByRole('heading', { name: 'Get the companion' })).toBeVisible()
   await expect(page.getByText(/signed Android release and iOS app are not available/)).toBeVisible()
 })
+
+
+test('match result and catalog category filters are functional', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('cs2-v2-demo', 'true'))
+  await page.goto('/matches')
+  await page.getByRole('button', { name: 'Victory', exact: true }).click()
+  await expect(page.getByRole('link', { name: /Dust II/ })).toBeVisible()
+  await expect(page.getByRole('link', { name: /Mirage/ })).toHaveCount(0)
+  await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('link', { name: 'Catalog', exact: true }).click()
+  await page.getByRole('button', { name: 'Sniper', exact: true }).click()
+  await expect(page.getByRole('heading', { name: 'Midnight Signal' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Amber Circuit' })).toHaveCount(0)
+})
+
+test('light theme persists and desktop navigation fits the screen', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('cs2-v2-demo', 'true'))
+  await page.goto('/profile')
+  await page.getByLabel('Theme', { exact: true }).selectOption('light')
+  await page.getByRole('button', { name: 'Save preferences' }).click()
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'light')
+  await page.reload()
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'light')
+  await page.setViewportSize({ width: 1280, height: 900 })
+  await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('link', { name: 'Home', exact: true }).click()
+  await expect(page.getByRole('heading', { name: 'Hello, Player' })).toBeVisible()
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
+})
+
+test('account deletion requires explicit confirmation', async ({ page }) => {
+  await page.route('**/api/v2/session', route => route.fulfill({ json: { user: {
+    id: 1, nickname: 'Verified player', avatar: '', steamId: '76561198000000000', faceitId: null,
+    csrf: 'sample-token', settings: { theme: 'dark', sync_alerts: true },
+  } } }))
+  let deleted = false
+  await page.route('**/api/v2/account', route => {
+    deleted = route.request().method() === 'DELETE' && route.request().postDataJSON().confirmation === 'DELETE'
+    return route.fulfill({ json: { ok: true } })
+  })
+  await page.goto('/profile')
+  await page.getByRole('button', { name: 'Delete account', exact: true }).click()
+  const confirm = page.getByRole('button', { name: 'Permanently delete account' })
+  await expect(confirm).toBeDisabled()
+  await page.getByLabel('Type DELETE to confirm').fill('DELETE')
+  await confirm.click()
+  await expect(page.getByRole('button', { name: 'Continue with Steam' })).toBeVisible()
+  expect(deleted).toBe(true)
+})
+
+test('capture rendered mobile and desktop design evidence', async ({ page }, testInfo) => {
+  await page.addInitScript(() => { localStorage.setItem('cs2-v2-demo', 'true'); localStorage.setItem('cs2-v2-theme', 'dark') })
+  for (const [path, title, name] of [['/', 'Hello, Player', 'dashboard'], ['/stats', 'Performance', 'stats'], ['/matches', 'Matches', 'matches'], ['/inventory', 'Catalog', 'catalog'], ['/profile', 'Profile', 'profile']]) {
+    await page.goto(path!)
+    await expect(page.getByRole('heading', { name: title!, exact: true })).toBeVisible()
+    await expect(page.getByRole('status')).toHaveCount(0)
+    await page.screenshot({ path: testInfo.outputPath(name! + '.png'), fullPage: true, animations: 'disabled' })
+  }
+  await page.setViewportSize({ width: 1280, height: 900 })
+  await page.goto('http://localhost:3001/')
+  await expect(page.getByRole('heading', { name: /Your game/ })).toBeVisible()
+  await page.screenshot({ path: testInfo.outputPath('website.png'), fullPage: true, animations: 'disabled' })
+})

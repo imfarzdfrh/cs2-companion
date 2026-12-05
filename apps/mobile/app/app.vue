@@ -41,7 +41,7 @@ function demo() {
     <template v-else>
       <a class="skip-link" href="#main-content">Skip to content</a><header class="app-header"><NuxtLink class="brand" to="/"><span class="brand-mark">C2</span><span class="brand-label">CS2 Companion<small>PLAYER INTELLIGENCE</small></span></NuxtLink><NuxtLink class="icon-button" to="/notifications" aria-label="Notifications"><Bell :size="22" /></NuxtLink></header>
       <div v-if="session.state === 'demo'" class="banner"><span class="status-dot" aria-hidden="true" />DEMO MODE · SAMPLE DATA</div>
-      <main id="main-content"><NuxtPage :key="session.state + ':' + (session.profile?.id ?? '')" /></main>
+      <main id="main-content" tabindex="-1"><NuxtPage :key="session.state + ':' + (session.profile?.id ?? '')" /></main>
       <nav class="app-nav" aria-label="Main navigation">
         <NuxtLink v-for="tab in tabs" :key="tab.path" :to="tab.path" :class="{ active: tab.path === '/' ? route.path === '/' : route.path.startsWith(tab.path) }"><component :is="tab.icon" :size="20" /><span>{{ tab.name }}</span></NuxtLink>
       </nav>

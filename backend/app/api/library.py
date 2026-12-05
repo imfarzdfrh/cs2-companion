@@ -3,7 +3,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session as DBSession
 from app.models.database import User, Favorite, Notification, db_session
-from app.api.security import require_user
+from app.api.security import require_user, utc
 from app.api.contracts import CatalogItem, Notice
 
 router = APIRouter()
@@ -52,7 +52,7 @@ def unfavorite(item_id: str, user: User = Depends(require_user), db: DBSession =
 def notices(user: User = Depends(require_user), db: DBSession = Depends(db_session)):
     rows = db.scalars(select(Notification).where(Notification.user_id == user.id)
                       .order_by(Notification.created_at.desc()).limit(100)).all()
-    return [Notice(id=row.id, title=row.title, read=row.read, date=row.created_at) for row in rows]
+    return [Notice(id=row.id, title=row.title, read=row.read, date=utc(row.created_at)) for row in rows]
 
 
 @router.put("/notifications/{notice_id}/read")

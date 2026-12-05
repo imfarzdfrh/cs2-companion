@@ -53,7 +53,7 @@ export const useSession = defineStore('session', () => {
       return
     }
     try {
-      const result = await api<{ user: Profile | null }>('/session', { signal: AbortSignal.timeout(5000) })
+      const result = await api<{ user: Profile | null }>('/session', { timeoutMs: 5000 })
       if (current !== generation) return
       if (result.user) acceptProfile(result.user)
       else state.value = 'guest'
@@ -89,6 +89,15 @@ export const useSession = defineStore('session', () => {
     state.value = 'guest'
     issue.value = ''
   }
+  async function deleteAccount() {
+    if (state.value !== 'live') throw new Error('Sign in first')
+    await api('/account', { method: 'DELETE', body: { confirmation: 'DELETE' } })
+    generation++
+    profile.value = null
+    state.value = 'guest'
+    issue.value = ''
+    remove('cs2-v2-demo')
+  }
   async function savePreferences(value: Preferences) {
     if (state.value === 'live' && profile.value) {
       const settings = await api<Preferences>('/account/preferences', { method: 'PUT', body: value })
@@ -105,5 +114,5 @@ export const useSession = defineStore('session', () => {
     if (saved === 'system' || saved === 'light' || saved === 'dark') theme.value = saved
     applyTheme()
   }
-  return { state, profile, issue, theme, native, api, bootstrap, startDemo, beginLogin, logout, savePreferences, linkFaceit, initTheme, applyTheme }
+  return { state, profile, issue, theme, native, api, bootstrap, startDemo, beginLogin, logout, deleteAccount, savePreferences, linkFaceit, initTheme, applyTheme }
 })

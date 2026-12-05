@@ -106,3 +106,5 @@ input[type=checkbox] { width: 22px; height: 22px; accent-color: var(--accent); }
 @media (max-width: 350px) { .match-card { grid-template-columns: 42px minmax(0,1fr) auto; gap: .45rem; } .map-thumb { width: 42px; height: 48px; } .match-score { font-size: 1rem; } .catalog-card { padding: .55rem; } .account-line { grid-template-columns: 1fr; } }
 @media (hover: hover) { a.panel:hover, button:hover:not(:disabled), .button:hover { border-color: var(--accent); } }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { scroll-behavior: auto !important; animation: none !important; transition: none !important; } }
+
+.danger-button { border-color: var(--danger); color: var(--danger); background: var(--danger-soft); }

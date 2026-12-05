@@ -15,6 +15,10 @@ def digest(value: str) -> str:
     return hashlib.sha256(value.encode()).hexdigest()
 
 
+def secure_equals(left: str, right: str) -> bool:
+    return secrets.compare_digest(left.encode(), right.encode())
+
+
 def utc(value: datetime) -> datetime:
     return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value
 
@@ -38,7 +42,7 @@ def require_user(request: Request, db: DBSession = Depends(db_session)):
         origin = request.headers.get("origin")
         csrf = request.headers.get("x-csrf-token", "")
         if ((origin and origin != settings.app_origin)
-                or not secrets.compare_digest(session.csrf, csrf)):
+                or not secure_equals(session.csrf, csrf)):
             raise HTTPException(403, "Invalid request origin or CSRF token")
     request.state.session = session
     return user

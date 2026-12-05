@@ -1,11 +1,11 @@
 import json
 import re
-import secrets
 from fastapi import APIRouter, HTTPException, Request
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from starlette.concurrency import run_in_threadpool
 from app.core.config import settings
+from app.api.security import secure_equals
 from app.models.database import SessionLocal, Notification, User
 from app.services.faceit import participants
 
@@ -31,7 +31,7 @@ def persist(service, event, match_id):
 @router.post("/webhooks/faceit")
 async def receive(request: Request):
     expected = settings.faceit_webhook_secret
-    if not expected or not secrets.compare_digest(expected, request.headers.get("x-faceit-secret", "")):
+    if not expected or not secure_equals(expected, request.headers.get("x-faceit-secret", "")):
         raise HTTPException(401, "Invalid webhook credentials")
     data = bytearray()
     async for chunk in request.stream():

@@ -4,7 +4,7 @@ from fastapi import FastAPI, Depends, Request
 from fastapi.responses import JSONResponse
 from sqlalchemy import text
 from sqlalchemy.orm import Session as DBSession
-from app.api import auth, player, library, webhook
+from app.api import auth, player, library, webhook, privacy
 from app.core.config import settings
 from app.models.database import db_session
 from app.services.faceit import Faceit
@@ -25,7 +25,7 @@ def create_app():
     app = FastAPI(title="CS2 Companion v2", version="2.0.0", lifespan=lifespan,
                   docs_url=None if settings.environment == "production" else "/api/docs",
                   openapi_url="/api/openapi.json", redoc_url=None)
-    for router in (auth.router, player.router, library.router, webhook.router):
+    for router in (auth.router, player.router, library.router, webhook.router, privacy.router):
         app.include_router(router, prefix="/api/v2")
 
     @app.middleware("http")

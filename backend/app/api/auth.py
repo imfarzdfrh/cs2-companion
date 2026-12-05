@@ -7,7 +7,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session as DBSession
 from app.models.database import LoginState, Session, User, db_session
 from app.core.config import settings
-from app.api.security import digest, session_for, require_user, profile, utc, SESSION_COOKIE, STATE_COOKIE
+from app.api.security import digest, session_for, require_user, profile, utc, secure_equals, SESSION_COOKIE, STATE_COOKIE
 from app.api.contracts import SessionInfo
 from app.services import steam
 
@@ -37,7 +37,7 @@ def callback(request: Request, db: DBSession = Depends(db_session)):
     state = params.get("state", "")
     saved = db.get(LoginState, digest(state)) if 0 < len(state) <= 128 else None
     if (not saved or utc(saved.expires) <= datetime.now(timezone.utc)
-            or not secrets.compare_digest(state, request.cookies.get(STATE_COOKIE, ""))):
+            or not secure_equals(state, request.cookies.get(STATE_COOKIE, ""))):
         raise HTTPException(400, "Login expired; start again")
     count = db.execute(delete(LoginState).where(LoginState.token_hash == digest(state))).rowcount
     db.commit()
