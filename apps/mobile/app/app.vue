@@ -28,7 +28,7 @@ function demo() {
     <section v-if="session.state === 'booting'" class="welcome" role="status"><span class="brand-mark">C2</span><h1>CS2 Companion</h1><p class="muted">Checking session…</p><div class="skeleton" aria-hidden="true" /></section>
     <section v-else-if="session.state === 'guest' || session.state === 'offline'" class="welcome">
       <div class="brand"><span class="brand-mark">C2</span><span class="brand-label">CS2 Companion<small>INDEPENDENT COMPANION</small></span></div>
-      <div class="welcome-art"><img src="/art/operative.svg" alt="" /></div>
+      <div class="welcome-art" aria-hidden="true"><WelcomeArtwork /></div>
       <span class="eyebrow">Your next round starts here</span><h1>Your game.<br />Your progress.</h1>
       <p class="muted">Track FACEIT statistics and matches or explore the offline sample experience.</p>
       <p v-if="session.issue" class="panel error" role="alert">{{ session.issue }}</p>
