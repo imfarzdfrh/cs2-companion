@@ -1,128 +1,42 @@
 <script setup lang="ts">
-import type { Stats } from '../../../../packages/types'
-const store = useCompanion(),
-  data = ref<Stats | null>(null),
-  days = ref(30),
-  points = ref<{ elo: number; date: string }[]>([]),
-  error = ref(''),
-  loading = ref(true)
-async function load() {
-  loading.value = true
-  error.value = ''
-  try {
-    data.value = await store.stats()
-    points.value = store.demo
-      ? [1680, 1710, 1692, 1750, 1740, 1782, 1810, 1790, 1842].map((elo, i) => ({
-          elo,
-          date: new Date(Date.UTC(2026, 9, 10 + i)).toISOString(),
-        }))
-      : await store.api('/v1/snapshots?days=' + days.value)
-  } catch (e) {
-    error.value = (e as Error).message
-  } finally {
-    loading.value = false
-  }
-}
-const line = computed(() => {
-  const values = points.value.map((p) => p.elo)
-  const min = Math.min(...values) - 20,
-    max = Math.max(...values) + 20
-  return values
-    .map(
-      (v, i) =>
-        `${20 + (i * 300) / Math.max(1, values.length - 1)},${135 - ((v - min) / (max - min)) * 105}`
-    )
-    .join(' ')
+import type { Snapshot, Stats } from '../../../../packages/types'
+import { demoSnapshots, demoStats } from '../utils/demo'
+const session = useSession()
+const days = ref(30)
+const linked = computed(() => session.state === 'demo' || !!session.profile?.faceitId)
+const stats = useResource<Stats | null>(signal => !linked.value ? Promise.resolve(null) : session.state === 'demo' ? Promise.resolve(demoStats) : session.api('/stats', { signal }))
+const history = useResource<Snapshot[]>(signal => !linked.value ? Promise.resolve([]) : session.state === 'demo' ? Promise.resolve(demoSnapshots(days.value)) : session.api('/snapshots?days=' + days.value, { signal }))
+watch(days, history.reload)
+const ordered = computed(() => (history.data.value ?? []).filter(row => Number.isFinite(Date.parse(row.date)) && Number.isFinite(row.elo)).slice().sort((a,b) => Date.parse(a.date) - Date.parse(b.date)))
+const points = computed(() => {
+  const rows = ordered.value
+  if (rows.length < 2) return ''
+  const times = rows.map(row => Date.parse(row.date))
+  const values = rows.map(row => row.elo)
+  const start = Math.min(...times), end = Math.max(...times)
+  const low = Math.min(...values) - 10, high = Math.max(...values) + 10
+  return rows.map((row, i) => (12 + (times[i]! - start) / Math.max(1, end - start) * 296) + ',' + (108 - (row.elo - low) / (high - low) * 96)).join(' ')
 })
-onMounted(load)
-watch(days, load)
+const first = computed(() => ordered.value[0])
+const last = computed(() => ordered.value.at(-1))
+const delta = computed(() => first.value && last.value && ordered.value.length > 1 ? last.value.elo - first.value.elo : null)
+function shortDate(value: string) { return new Date(value).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) }
 </script>
 <template>
-  <section class="page">
-    <span class="eyebrow">THE BIGGER PICTURE</span>
-    <h1>Your progress</h1>
-    <p class="subtitle">Every match tells a story.</p>
-    <div class="segmented">
-      <button
-        v-for="period in [
-          { v: 7, t: '7 days' },
-          { v: 30, t: '30 days' },
-          { v: 90, t: '90 days' },
-          { v: 0, t: 'All time' },
-        ]"
-        :key="period.v"
-        :class="{ active: days === period.v }"
-        :aria-pressed="days === period.v"
-        @click="days = period.v"
-      >
-        {{ period.t }}
-      </button>
-    </div>
-    <AsyncState :loading="loading" :error="error" @retry="load"
-      ><div class="panel chart-panel">
-        <div class="section-title">
-          <span>FACEIT ELO</span><span class="pill">LEVEL {{ data?.level ?? '—' }}</span>
-        </div>
-        <strong class="big-number">{{ data?.elo ?? '—' }}</strong
-        ><svg
-          v-if="points.length > 1"
-          viewBox="0 0 340 160"
-          role="img"
-          aria-label="ELO snapshot history"
-        >
-          <defs>
-            <linearGradient id="area" x1="0" y1="0" x2="0" y2="1">
-              <stop stop-color="#f2a633" stop-opacity=".3" />
-              <stop offset="1" stop-color="#f2a633" stop-opacity="0" />
-            </linearGradient>
-          </defs>
-          <path d="M20 40H320 M20 85H320 M20 130H320" stroke="currentColor" opacity=".09" />
-          <polygon :points="'20,155 ' + line + ' 320,155'" fill="url(#area)" />
-          <polyline
-            :points="line"
-            fill="none"
-            stroke="#f2a633"
-            stroke-width="3"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-          />
-        </svg>
-        <p v-else class="empty">
-          History starts with your first sync. At least two snapshots are needed.
-        </p>
-        <p class="fine-print">
-          {{
-            store.demo
-              ? 'Illustrative demo history; period buttons do not represent live measurements.'
-              : 'Recorded snapshots, not per-match ELO changes.'
-          }}
-        </p>
+  <section class="stack page-stack">
+    <div class="page-intro"><span class="eyebrow">FACEIT analytics</span><h1>Performance</h1><p class="muted">Lifetime statistics and your recorded rating history.</p></div>
+    <NuxtLink v-if="!linked" to="/profile" class="button primary">Associate FACEIT</NuxtLink>
+    <template v-else>
+      <ResourceState :pending="stats.pending.value" :error="stats.error.value" @retry="stats.reload()"><StatsGrid v-if="stats.data.value" :stats="stats.data.value" /></ResourceState>
+      <div class="panel stack">
+        <h2>ELO history</h2>
+        <div class="segmented" role="group" aria-label="ELO time range"><button v-for="period in [7, 30, 90, 365]" :key="period" :aria-pressed="days === period" @click="days = period">{{ period }}D</button></div>
+        <ResourceState :pending="history.pending.value" :error="history.error.value" @retry="history.reload()">
+          <template v-if="points && first && last"><div class="chart-summary"><div><small>Latest recorded</small><p class="metric">{{ last.elo }}</p></div><div><small>Period change</small><p class="metric" :class="{ success: (delta ?? 0) > 0, error: (delta ?? 0) < 0 }">{{ (delta ?? 0) > 0 ? "+" : "" }}{{ delta }}</p></div></div><svg class="chart" viewBox="0 0 320 120" role="img" aria-label="ELO history using chronological snapshot dates"><path class="chart-grid" d="M12 12H308 M12 60H308 M12 108H308" fill="none" /><polyline :points="points" stroke="currentColor" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round" fill="none" /></svg><div class="chart-axis"><span>{{ shortDate(first.date) }}</span><span>{{ shortDate(last.date) }}</span></div></template>
+          <p v-else class="muted">At least two recorded snapshots are needed.</p>
+          <small>Lifetime statistics are independent of this filter. {{ session.state === 'demo' ? 'Illustrative history.' : 'Recorded snapshots, not per-match ELO.' }}</small>
+        </ResourceState>
       </div>
-      <div class="stat-grid stats-six">
-        <div
-          v-for="metric in [
-            { label: 'K/D ratio', value: data?.kd },
-            { label: 'Win rate', value: data?.winRate != null ? data.winRate + '%' : null },
-            { label: 'Headshots', value: data?.hs != null ? data.hs + '%' : null },
-            { label: 'Matches', value: data?.matches },
-            { label: 'Win streak', value: data?.streak },
-            { label: 'K/R', value: null },
-          ]"
-          :key="metric.label"
-          class="stat-card"
-        >
-          <small>{{ metric.label }}</small
-          ><strong>{{ metric.value ?? '—' }}</strong>
-        </div>
-      </div>
-      <div class="panel">
-        <h2>Keep the momentum</h2>
-        <p class="subtitle">Your next milestone: build a history worth learning from.</p>
-        <p class="note">
-          Lifetime metrics come from FACEIT. Period filters apply to saved ELO snapshots only.
-          Unavailable metrics remain blank.
-        </p>
-      </div></AsyncState
-    >
+    </template>
   </section>
 </template>

@@ -1,5 +1,2 @@
-export const brand = {
-  name: 'CS2 Companion',
-  appId: 'com.cs2companion.app',
-  deepLinkScheme: 'cs2companion',
-} as const
+export const APP_VERSION = '2.0.0-development'
+export const APP_NAME = 'CS2 Companion'

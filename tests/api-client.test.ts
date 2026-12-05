@@ -1,60 +1,47 @@
-import { test, afterEach } from 'node:test'
 import assert from 'node:assert/strict'
+import { test } from 'node:test'
 import { createApi, ApiError } from '../packages/api-client/index.ts'
-const original = globalThis.fetch
-afterEach(() => {
-  globalThis.fetch = original
+
+test('mutations include CSRF and same-origin credentials', async t => {
+  t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
+    assert.equal(url, '/api/v2/favorites/amber')
+    assert.equal(init.credentials, 'same-origin')
+    assert.equal(new Headers(init.headers).get('X-CSRF-Token'), 'token')
+    return Response.json({ ok: true })
+  })
+  assert.deepEqual(await createApi('/api/v2', () => 'token')('/favorites/amber', { method: 'PUT' }), { ok: true })
 })
-test('API includes credentials and CSRF without exposing keys', async () => {
-  globalThis.fetch = async (input, init) => {
-    assert.equal(input, 'https://api.test/v1/settings')
-    assert.equal(init?.credentials, 'include')
-    assert.equal((init?.headers as Record<string, string>)['X-CSRF-Token'], 'nonce')
-    assert.equal(init?.body, '{"theme":"dark"}')
-    return new Response('{"ok":true}', { status: 200 })
-  }
-  assert.deepEqual(
-    await createApi('https://api.test', () => 'nonce')('/v1/settings', 'PUT', { theme: 'dark' }),
-    { ok: true }
-  )
+
+test('401 invokes session invalidation and returns typed error', async t => {
+  let invalidated = false
+  t.mock.method(globalThis, 'fetch', async () => Response.json({ detail: 'Expired' }, { status: 401 }))
+  await assert.rejects(createApi('/api/v2', () => '', () => { invalidated = true })('/stats'),
+    (error: unknown) => error instanceof ApiError && error.status === 401)
+  assert.equal(invalidated, true)
 })
-test('Provider errors remain errors; never fall back to sample data', async () => {
-  globalThis.fetch = async () =>
-    new Response('{"detail":"FACEIT is not configured"}', { status: 503 })
-  await assert.rejects(
-    () => createApi('https://api.test')('/v1/stats'),
-    (e: unknown) =>
-      e instanceof ApiError && e.status === 503 && e.message === 'FACEIT is not configured'
-  )
+
+test('invalid success body is rejected', async t => {
+  t.mock.method(globalThis, 'fetch', async () => new Response('<html>oops</html>'))
+  await assert.rejects(createApi()('/stats'), /Invalid server response/)
 })
-test('Structured validation errors receive safe UI message', async () => {
-  globalThis.fetch = async () => new Response('{"detail":[{"msg":"invalid"}]}', { status: 422 })
-  await assert.rejects(() => createApi('https://api.test')('/v1/settings'), /Request failed/)
+
+test('network failures do not produce sample data', async t => {
+  t.mock.method(globalThis, 'fetch', async () => { throw new TypeError('offline') })
+  await assert.rejects(createApi()('/stats'), (error: unknown) => error instanceof ApiError && error.status === 0)
 })
 
 
-test('successful empty responses are accepted and base URLs are normalized', async () => {
-  globalThis.fetch = async (input) => {
-    assert.equal(input, 'https://api.test/v1/favorites/amber')
-    return new Response(null, { status: 204 })
-  }
-  assert.equal(await createApi('https://api.test///')('v1/favorites/amber', 'DELETE'), null)
+test('timeouts work without AbortSignal.any or AbortSignal.timeout', async t => {
+  t.mock.method(globalThis, 'fetch', async (_url: string, init: RequestInit) => new Promise((_resolve, reject) => {
+    init.signal?.addEventListener('abort', () => reject(new Error('aborted')), { once: true })
+  }))
+  await assert.rejects(createApi()('/stats', { timeoutMs: 10 }), /timed out/)
 })
 
-test('non-JSON gateway failures become predictable API errors', async () => {
-  globalThis.fetch = async () => new Response('upstream unavailable', { status: 502 })
-  await assert.rejects(
-    () => createApi('https://api.test')('/v1/stats'),
-    (error: unknown) =>
-      error instanceof ApiError && error.status === 502 && error.message === 'Request failed'
-  )
-})
-
-test('invalid successful JSON responses are not silently accepted', async () => {
-  globalThis.fetch = async () => new Response('<html>proxy error</html>', { status: 200 })
-  await assert.rejects(
-    () => createApi('https://api.test')('/v1/me'),
-    (error: unknown) =>
-      error instanceof ApiError && error.status === 200 && error.message.includes('invalid response')
-  )
+test('a stale 401 does not invalidate a new session', async t => {
+  let token = 'old'
+  let invalidated = false
+  t.mock.method(globalThis, 'fetch', async () => { token = 'new'; return Response.json({ detail: 'Expired' }, { status: 401 }) })
+  await assert.rejects(createApi('/api/v2', () => token, () => { invalidated = true })('/stats'))
+  assert.equal(invalidated, false)
 })

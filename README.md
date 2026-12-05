@@ -1,22 +1,16 @@
-# CS2 Companion
+# CS2 Companion v2
 
-A working **development foundation**, not a production-complete release. A phone-first Nuxt 4 mobile web app, an independent Nuxt website, FastAPI, SQLAlchemy, Alembic and PostgreSQL deployment configuration.
+A clean, modular rewrite of the application runtime, not a certified production release.
+The old implementation remains available on main until this draft is accepted.
+Nuxt mobile SPA, independent Nuxt SSR website, FastAPI modular monolith, PostgreSQL,
+Alembic, and same-origin browser API. Existing lockfiles, database migration baseline,
+Android shell, and original artwork are intentionally retained.
 
-- Mobile: `apps/mobile` — a dedicated Nuxt experience designed for phone browsers, with dashboard, stats, match history/details, concept catalog, favorites, notifications and profile.
-- Website: `apps/website` — independent SSR marketing experience, theme showcase, download/status, FAQ and preliminary policy pages.
-- Backend: `backend` — Steam OpenID verification, server-side FACEIT adapters, cookie sessions/CSRF, persistence, snapshots and authenticated webhook intake.
-- Shared: `packages/types`, `packages/api-client`, `packages/ui`, `packages/config`.
+## Run locally
 
-**No remote match acceptance, no fabricated live statistics, no trading, no paid randomized rewards.**
+Node 24, pnpm 11.25.0, Python 3.12, Docker Compose v2.
 
-## Start on Ubuntu
-
-Install Node 24 and Python 3.12 (including `python3.12-venv`) first. Then:
-
-```bash
-git clone https://github.com/imfarzdfrh/cs2-companion.git
-cd cs2-companion
-git switch main
+```sh
 npm install -g pnpm@11.25.0
 pnpm install --frozen-lockfile
 cp .env.example backend/.env
@@ -28,56 +22,49 @@ alembic upgrade head
 uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```
 
-In separate terminals from the repository root:
+From separate root terminals: `pnpm dev:mobile` and `pnpm dev:website`.
+Open http://localhost:3000. The Nuxt dev server proxies /api to the backend.
+Open http://localhost:3001 for the website. API documentation: http://localhost:3000/api/docs.
+Use the same hostname throughout Steam login. A LAN phone needs a matching APP_ORIGIN and a
+reachable Nuxt dev host; use pnpm dev:mobile:lan and configure the backend accordingly.
 
-```bash
-pnpm dev:mobile
-```
+## Docker
 
-```bash
-pnpm dev:website
-```
-
-Mobile Nuxt app: http://localhost:3000 — choose **Explore demo**. Website: http://localhost:3001. API docs: http://localhost:8000/docs. The mobile app is tested in a phone browser; Android Studio is not part of this Nuxt development workflow.
-
-For scheduled snapshots, with the backend environment active:
-
-```bash
-cd backend
-source .venv/bin/activate
-python -m app.workers.sync
-```
-
-Use consistent `localhost` hostnames during browser authentication. Mixing `127.0.0.1` and `localhost` changes cookie scope.
+Copy .env.example to root .env; set POSTGRES_PASSWORD to a strong URL-safe password and
+add provider keys as needed. Run `docker compose up -d --build --wait`.
+The database and API are not directly exposed; the mobile gateway serves /api on the same origin.
+The v2 database and volume are separate from v1. Do not mount a v1 production database without
+a migration and backup review.
 
 ## Verify
 
-```bash
+```sh
+pnpm --filter @cs2/mobile exec nuxt prepare
+pnpm --filter @cs2/website exec nuxt prepare
 pnpm typecheck
 pnpm lint
 pnpm test
 pnpm build
-cd backend
-source .venv/bin/activate
-pytest -q
-```
-
-Browser tests (require supported browser tooling):
-
-```bash
 pnpm exec playwright install chromium
 pnpm exec playwright test
+cd backend && pytest -q
 ```
 
-## Documents
+## Feature status
 
-- [Setup, environment and deployment](docs/SETUP.md)
-- [راهنمای اجرای اوبونتو](docs/SETUP_FA.md)
-- [FACEIT and Steam setup](docs/PROVIDERS.md)
-- [Match acceptance feasibility](docs/MATCH_ACCEPT_FEASIBILITY.md)
-- [Test the Nuxt mobile app on a real phone](docs/MOBILE_TESTING.md)
-- [API and data model](docs/API.md)
-- [Architecture and notifications](docs/ARCHITECTURE.md)
-- [Verification and known limitations](docs/VERIFICATION.md)
+- Explicit offline demo, browser session, Steam OpenID verification, public FACEIT association.
+- Typed statistics, matches, snapshots, concept catalog, favorites and in-app notices.
+- Provider adapters and webhook intake require credentials and actual end-to-end testing.
+- Native Android demo shell only; native login, FCM, real inventory, market prices and remote
+  match acceptance are deliberately unavailable.
+- No claims of verified real provider connectivity, device QA, security audit or production readiness.
 
-The original repository `cs2-companion-site` returned 404 through the connected GitHub account during audit. Its contents were not inspected, copied or changed. Supplied images guided layout and color only; all bundled illustration SVGs are original development concepts.
+See [architecture and release gates](docs/ARCHITECTURE.md).
+
+## Account data
+
+Signed-in users can export local data as JSON or explicitly delete their account from Profile. This deletes stored companion records, not Steam/FACEIT accounts. Production retention and backup deletion procedures still require review.
+
+## Android demo QA
+
+See [Android build and device checklist](docs/ANDROID.md). The debug APK is intentionally demo-only.

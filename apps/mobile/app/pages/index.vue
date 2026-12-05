@@ -1,110 +1,23 @@
 <script setup lang="ts">
-import { Shield, ShieldCheck, Swords, Dices, ArrowUpRight, ChevronRight } from 'lucide-vue-next'
-import type { Stats, Match } from '../../../../packages/types'
-const store = useCompanion(),
-  stats = ref<Stats | null>(null),
-  matches = ref<Match[]>([]),
-  loading = ref(true),
-  error = ref('')
-async function load() {
-  loading.value = true
-  error.value = ''
-  try {
-    ;[stats.value, matches.value] = await Promise.all([store.stats(), store.matches()])
-  } catch (e) {
-    error.value = (e as Error).message
-  } finally {
-    loading.value = false
-  }
-}
-onMounted(load)
-const modes = [
-  { name: 'Competitive', icon: Shield },
-  { name: 'Premier', icon: ShieldCheck },
-  { name: 'Wingman', icon: Swords },
-  { name: 'Casual', icon: Dices },
-]
+import type { Stats, MatchPage } from '../../../../packages/types'
+import { demoStats, demoMatches } from '../utils/demo'
+const session = useSession()
+const linked = computed(() => session.state === 'demo' || !!session.profile?.faceitId)
+const stats = useResource<Stats | null>(signal => !linked.value ? Promise.resolve(null) : session.state === 'demo' ? Promise.resolve(demoStats) : session.api('/stats', { signal }))
+const matches = useResource<MatchPage>(signal => !linked.value ? Promise.resolve({ items: [], nextOffset: null }) : session.state === 'demo' ? Promise.resolve({ items: demoMatches, nextOffset: null }) : session.api('/matches?limit=3', { signal }))
 </script>
 <template>
-  <section class="page dashboard">
-    <div class="greeting">
-      <div>
-        <p>Good to see you,</p>
-        <h1>{{ store.profile?.nickname || 'Player' }} <span class="tiny-star">✦</span></h1>
-      </div>
-      <NuxtLink to="/profile" class="avatar"
-        ><img v-if="store.profile?.avatar" :src="store.profile.avatar" alt="Steam avatar" /><span
-          v-else
-          >P</span
-        ></NuxtLink
-      >
-    </div>
-    <NuxtLink to="/inventory" class="promo"
-      ><div>
-        <span class="eyebrow">THE CONCEPT COLLECTION</span>
-        <h2>Find your signature.</h2>
-        <p>Explore the catalog <ArrowUpRight :size="14" /></p>
-      </div>
-      <img src="/art/sniper.svg" alt="Original golden sniper concept illustration"
-    /></NuxtLink>
-    <div class="modes">
-      <button
-        v-for="mode in modes"
-        :key="mode.name"
-        @click="
-          store.message(
-            mode.name +
-              ' statistics are not available from the configured providers. FACEIT data is separate.'
-          )
-        "
-      >
-        <component :is="mode.icon" /><span>{{ mode.name }}</span>
-      </button>
-    </div>
-    <AsyncState :loading="loading" :error="error" @retry="load"
-      ><div class="section-title">
-        <h2>Your stats</h2>
-        <NuxtLink to="/stats"
-          >{{ store.demo ? 'Sample' : 'FACEIT' }} <ChevronRight :size="14"
-        /></NuxtLink>
-      </div>
-      <div class="stat-grid">
-        <div class="stat-card">
-          <small>K/D ratio</small><strong class="blue">{{ stats?.kd || '—' }}</strong>
-        </div>
-        <div class="stat-card">
-          <small>Win rate</small
-          ><strong class="gold">{{ stats?.winRate != null ? stats.winRate + '%' : '—' }}</strong>
-        </div>
-        <div class="stat-card">
-          <small>Headshots</small><strong>{{ stats?.hs != null ? stats.hs + '%' : '—' }}</strong>
-        </div>
-      </div>
-      <NuxtLink to="/stats" class="elo-card"
-        ><span class="level-badge">{{ stats?.level || '—' }}</span>
-        <div>
-          <small>FACEIT LEVEL</small><b>{{ stats?.elo ?? '—' }} <span>ELO</span></b>
-        </div>
-        <div v-if="store.demo" class="mini-bars" aria-hidden="true">
-          <i v-for="n in 12" :key="n" :style="{ height: 12 + ((n * 7) % 35) + 'px' }" />
-        </div>
-        <ChevronRight :size="18"
-      /></NuxtLink>
-      <div class="section-title">
-        <h2>Recent matches</h2>
-        <NuxtLink to="/matches">View all <ChevronRight :size="14" /></NuxtLink>
-      </div>
-      <div class="match-list">
-        <MatchRow v-for="match in matches.slice(0, 3)" :key="match.id" :match="match" />
-        <p v-if="!matches.length" class="empty">No matches available.</p>
-      </div></AsyncState
-    ><NuxtLink class="companion-callout" to="/companion"
-      ><span class="status-dot muted" />
-      <div>
-        <strong>Match companion</strong>
-        <p>See connection & supported features</p>
-      </div>
-      <ChevronRight :size="18"
-    /></NuxtLink>
+  <section class="stack page-stack">
+    <div class="page-intro"><span class="eyebrow">Player overview / {{ session.state === 'demo' ? 'Demo' : 'Account' }}</span><h1>Hello, {{ session.profile?.nickname || 'Player' }}</h1><p class="muted">Your game at a glance.</p></div>
+    <div v-if="!linked" class="panel stack"><h2>Connect FACEIT</h2><p>Associate your public FACEIT profile with your verified Steam account.</p><NuxtLink to="/profile" class="button primary">Manage accounts</NuxtLink></div>
+    <template v-else>
+      <div class="section-head"><h2>Performance</h2><NuxtLink to="/stats">All stats</NuxtLink></div>
+      <ResourceState :pending="stats.pending.value" :error="stats.error.value" @retry="stats.reload()"><StatsGrid v-if="stats.data.value" :stats="stats.data.value" /></ResourceState>
+      <div class="section-head"><h2>Recent matches</h2><NuxtLink to="/matches">View all</NuxtLink></div>
+      <ResourceState :pending="matches.pending.value" :error="matches.error.value" @retry="matches.reload()">
+        <div class="stack"><MatchCard v-for="item in matches.data.value?.items || []" :key="item.id" :match="item" /><p v-if="!matches.data.value?.items.length" class="muted">No matches found.</p></div>
+      </ResourceState>
+    </template>
+    <NuxtLink class="panel match promo-card" to="/inventory"><div class="stack"><span class="eyebrow">Concept collection</span><h2>Discover the catalog</h2><small>Explore illustrations and favorites →</small></div><img src="/art/rifle.svg" alt="" /></NuxtLink>
   </section>
 </template>
