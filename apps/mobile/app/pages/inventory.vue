@@ -4,6 +4,7 @@ import { demoCatalog } from '../utils/demo'
 const session = useSession()
 const query = ref('')
 const onlyFavorites = ref(false)
+const category = ref('All')
 const busy = ref(false)
 const actionError = ref('')
 function localFavorites(): string[] {
@@ -18,7 +19,7 @@ const { data, pending, error, reload } = useResource(async signal => session.sta
 const favorites = ref<string[]>([])
 watch(data, value => { favorites.value = value?.favorites ?? [] })
 const filtered = computed(() => (data.value?.items ?? []).filter(item =>
-  (!onlyFavorites.value || favorites.value.includes(item.id)) && (item.name + ' ' + item.weapon).toLowerCase().includes(query.value.toLowerCase())))
+  (!onlyFavorites.value || favorites.value.includes(item.id)) && (category.value === 'All' || item.weapon === category.value) && (item.name + ' ' + item.weapon).toLowerCase().includes(query.value.toLowerCase())))
 async function toggle(id: string) {
   if (busy.value) return
   busy.value = true
@@ -34,17 +35,17 @@ async function toggle(id: string) {
 }
 </script>
 <template>
-  <section class="stack">
-    <span class="eyebrow">Concept collection</span><h1>Catalog</h1>
+  <section class="stack page-stack">
+    <div class="page-intro"><span class="eyebrow">Concept collection</span><h1>Catalog</h1></div>
     <p class="muted">Illustrations only. These are not real Steam inventory items or market prices.</p>
     <label>Search catalog<input v-model="query" placeholder="Name or weapon" /></label>
-    <label class="row">Favorites only<input v-model="onlyFavorites" type="checkbox" /></label>
+    <div class="segmented" role="group" aria-label="Weapon category"><button v-for="kind in ['All', 'Rifle', 'Sniper']" :key="kind" :aria-pressed="category === kind" @click="category = kind">{{ kind }}</button></div><label class="row">Favorites only<input v-model="onlyFavorites" type="checkbox" /></label>
     <p v-if="actionError" class="error" role="alert">{{ actionError }}</p>
     <ResourceState :pending="pending" :error="error" @retry="reload">
-      <div class="stack">
-        <div v-for="item in filtered" :key="item.id" class="panel stack"><img :src="item.image" :alt="item.name + ' illustration'" class="catalog-image" /><h2>{{ item.name }}</h2><small>{{ item.weapon }}</small><button :disabled="busy" :aria-pressed="favorites.includes(item.id)" @click="toggle(item.id)">{{ favorites.includes(item.id) ? 'Remove favorite' : 'Add favorite' }}</button></div>
-        <p v-if="!filtered.length" class="muted">No matching items.</p>
-      </div>
+      <div class="catalog-grid">
+        <div v-for="item in filtered" :key="item.id" class="panel catalog-card"><img :src="item.image" :alt="item.name + ' illustration'" class="catalog-image" /><h2>{{ item.name }}</h2><small>{{ item.weapon }}</small><button :disabled="busy" :aria-pressed="favorites.includes(item.id)" @click="toggle(item.id)">{{ favorites.includes(item.id) ? 'Remove favorite' : 'Add favorite' }}</button></div>
+        
+      </div><p v-if="!filtered.length" class="empty">No matching items.</p>
     </ResourceState>
   </section>
 </template>

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { House, ChartNoAxesCombined, Crosshair, Box, UserRound, Bell } from 'lucide-vue-next'
+import { House, ChartNoAxesCombined, Crosshair, Box, UserRound, Bell, ArrowRight, ShieldCheck } from 'lucide-vue-next'
 const session = useSession()
 const route = useRoute()
 const router = useRouter()
@@ -24,26 +24,26 @@ function demo() {
 }
 </script>
 <template>
-  <div class="shell">
-    <section v-if="session.state === 'booting'" class="welcome" role="status"><h1>CS2 Companion</h1><p>Checking session…</p></section>
+  <div class="shell" :class="{ 'in-app': session.state === 'live' || session.state === 'demo' }">
+    <section v-if="session.state === 'booting'" class="welcome" role="status"><span class="brand-mark">C2</span><h1>CS2 Companion</h1><p class="muted">Checking session…</p><div class="skeleton" aria-hidden="true" /></section>
     <section v-else-if="session.state === 'guest' || session.state === 'offline'" class="welcome">
-      <span class="eyebrow">Independent CS2 companion</span>
-      <h1>Your game. Your progress.</h1>
-      <img src="/art/operative.svg" alt="" />
-      <p>Track FACEIT statistics and matches or explore the offline sample experience.</p>
+      <div class="brand"><span class="brand-mark">C2</span><span class="brand-label">CS2 Companion<small>INDEPENDENT COMPANION</small></span></div>
+      <div class="welcome-art"><img src="/art/operative.svg" alt="" /></div>
+      <span class="eyebrow">Your next round starts here</span><h1>Your game.<br />Your progress.</h1>
+      <p class="muted">Track FACEIT statistics and matches or explore the offline sample experience.</p>
       <p v-if="session.issue" class="panel error" role="alert">{{ session.issue }}</p>
       <p v-if="session.native" class="muted">Native account login is not available. Use the web app for real accounts.</p>
-      <button v-else-if="session.state === 'offline'" @click="session.bootstrap(true)">Retry connection</button>
-      <button v-else class="primary" @click="session.beginLogin()">Continue with Steam</button>
+      <div v-if="!session.native" class="welcome-actions"><button v-if="session.state === 'offline'" @click="session.bootstrap(true)">Retry connection</button>
+      <button v-else class="primary" @click="session.beginLogin()"><ShieldCheck :size="19" />Continue with Steam<ArrowRight :size="17" /></button></div>
       <button @click="demo">Explore demo</button>
       <small>No Steam password is collected by this app.</small>
     </section>
     <template v-else>
-      <header><NuxtLink class="brand" to="/">CS2<span> COMPANION</span></NuxtLink><NuxtLink to="/notifications" aria-label="Notifications"><Bell :size="24" /></NuxtLink></header>
-      <div v-if="session.state === 'demo'" class="banner">DEMO MODE · SAMPLE DATA</div>
+      <a class="skip-link" href="#main-content">Skip to content</a><header class="app-header"><NuxtLink class="brand" to="/"><span class="brand-mark">C2</span><span class="brand-label">CS2 Companion<small>PLAYER INTELLIGENCE</small></span></NuxtLink><NuxtLink class="icon-button" to="/notifications" aria-label="Notifications"><Bell :size="22" /></NuxtLink></header>
+      <div v-if="session.state === 'demo'" class="banner"><span class="status-dot" aria-hidden="true" />DEMO MODE · SAMPLE DATA</div>
       <main id="main-content"><NuxtPage :key="session.state + ':' + (session.profile?.id ?? '')" /></main>
-      <nav aria-label="Main navigation">
-        <NuxtLink v-for="tab in tabs" :key="tab.path" :to="tab.path"><component :is="tab.icon" :size="20" /><span>{{ tab.name }}</span></NuxtLink>
+      <nav class="app-nav" aria-label="Main navigation">
+        <NuxtLink v-for="tab in tabs" :key="tab.path" :to="tab.path" :class="{ active: tab.path === '/' ? route.path === '/' : route.path.startsWith(tab.path) }"><component :is="tab.icon" :size="20" /><span>{{ tab.name }}</span></NuxtLink>
       </nav>
     </template>
   </div>

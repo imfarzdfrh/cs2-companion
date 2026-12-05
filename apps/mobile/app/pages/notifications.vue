@@ -17,10 +17,10 @@ async function mark(item: Notice) {
 }
 </script>
 <template>
-  <section class="stack"><h1>Notifications</h1><p class="muted">In-app notices only; device push is not configured.</p>
+  <section class="stack page-stack"><div class="page-intro"><span class="eyebrow">Activity center</span><h1>Notifications</h1></div><p class="muted">In-app notices only; device push is not configured.</p>
     <p v-if="actionError" role="alert" class="error">{{ actionError }}</p>
     <ResourceState :pending="pending" :error="error" @retry="reload">
-      <div class="stack"><div v-for="item in data || []" :key="item.id" class="panel stack"><h2>{{ item.title }}</h2><small>{{ new Date(item.date).toLocaleString() }}</small><button v-if="!item.read" :disabled="busy" @click="mark(item)">Mark read</button><small v-else>Read</small></div><p v-if="!data?.length" class="muted">No notifications.</p></div>
+      <div class="stack"><div v-for="item in data || []" :key="item.id" class="panel stack"><span v-if="!item.read" class="eyebrow">New activity</span><h2>{{ item.title }}</h2><small>{{ new Date(item.date).toLocaleString() }}</small><button v-if="!item.read" :disabled="busy" @click="mark(item)">Mark read</button><small v-else>Read</small></div><p v-if="!data?.length" class="muted">No notifications.</p></div>
     </ResourceState>
   </section>
 </template>
