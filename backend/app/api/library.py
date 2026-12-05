@@ -1,0 +1,65 @@
+from fastapi import APIRouter, Depends, HTTPException
+from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session as DBSession
+from app.models.database import User, Favorite, Notification, db_session
+from app.api.security import require_user
+from app.api.contracts import CatalogItem, Notice
+
+router = APIRouter()
+CATALOG = [
+    CatalogItem(id="amber", name="Amber Circuit", weapon="Rifle", image="/art/rifle.svg"),
+    CatalogItem(id="blue", name="Midnight Signal", weapon="Sniper", image="/art/sniper.svg"),
+    CatalogItem(id="gold", name="Golden Hour", weapon="Rifle", image="/art/rifle.svg"),
+]
+
+
+@router.get("/catalog", response_model=list[CatalogItem])
+def catalog():
+    return CATALOG
+
+
+@router.get("/favorites", response_model=list[str])
+def favorites(user: User = Depends(require_user), db: DBSession = Depends(db_session)):
+    return list(db.scalars(select(Favorite.item_id).where(Favorite.user_id == user.id)))
+
+
+@router.put("/favorites/{item_id}")
+def favorite(item_id: str, user: User = Depends(require_user), db: DBSession = Depends(db_session)):
+    if item_id not in {item.id for item in CATALOG}:
+        raise HTTPException(404, "Catalog item not found")
+    if not db.get(Favorite, (user.id, item_id)):
+        db.add(Favorite(user_id=user.id, item_id=item_id))
+        try:
+            db.commit()
+        except IntegrityError:
+            db.rollback()
+            if not db.get(Favorite, (user.id, item_id)):
+                raise
+    return {"ok": True}
+
+
+@router.delete("/favorites/{item_id}")
+def unfavorite(item_id: str, user: User = Depends(require_user), db: DBSession = Depends(db_session)):
+    row = db.get(Favorite, (user.id, item_id))
+    if row:
+        db.delete(row)
+        db.commit()
+    return {"ok": True}
+
+
+@router.get("/notifications", response_model=list[Notice])
+def notices(user: User = Depends(require_user), db: DBSession = Depends(db_session)):
+    rows = db.scalars(select(Notification).where(Notification.user_id == user.id)
+                      .order_by(Notification.created_at.desc()).limit(100)).all()
+    return [Notice(id=row.id, title=row.title, read=row.read, date=row.created_at) for row in rows]
+
+
+@router.put("/notifications/{notice_id}/read")
+def read_notice(notice_id: int, user: User = Depends(require_user), db: DBSession = Depends(db_session)):
+    row = db.get(Notification, notice_id)
+    if not row or row.user_id != user.id:
+        raise HTTPException(404, "Notification not found")
+    row.read = True
+    db.commit()
+    return {"ok": True}

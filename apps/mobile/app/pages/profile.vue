@@ -1,140 +1,40 @@
 <script setup lang="ts">
-import { ShieldCheck, Link, LogOut, ChevronRight, SunMoon } from 'lucide-vue-next'
-const store = useCompanion(),
-  sound = ref(true),
-  vibration = ref(true),
-  busy = ref(false)
-async function connect() {
+import type { Theme } from '../../../../packages/types'
+const session = useSession()
+const busy = ref(false)
+const message = ref('')
+const error = ref('')
+const syncAlerts = ref(session.profile?.settings.sync_alerts ?? true)
+if (session.state === 'demo') {
+  try { syncAlerts.value = JSON.parse(localStorage.getItem('cs2-v2-preferences') || '{}').sync_alerts !== false } catch { /* default */ }
+}
+const selected = ref<Theme>(session.theme)
+async function perform(action: () => Promise<void>, success: string) {
+  if (busy.value) return
   busy.value = true
-  try {
-    await store.api('/v1/accounts/faceit', 'POST')
-    await store.refreshProfile()
-    store.message('FACEIT public account linked using your verified SteamID')
-  } catch (e) {
-    store.message((e as Error).message)
-  } finally {
-    busy.value = false
-  }
+  message.value = ''
+  error.value = ''
+  try { await action(); message.value = success }
+  catch (cause) { error.value = (cause as Error).message }
+  finally { busy.value = false }
 }
-async function disconnect() {
-  try {
-    await store.api('/v1/accounts/faceit', 'DELETE')
-    await store.refreshProfile()
-  } catch (e) {
-    store.message((e as Error).message)
-  }
-}
-async function save() {
-  try {
-    if (!store.demo)
-      await store.api('/v1/settings', 'PUT', {
-        sound: sound.value,
-        vibration: vibration.value,
-        sync_alerts: true,
-        theme: store.theme,
-      })
-    else
-      localStorage.setItem(
-        'cs2-preferences',
-        JSON.stringify({ sound: sound.value, vibration: vibration.value })
-      )
-    store.message('Preferences saved')
-  } catch (e) {
-    store.message((e as Error).message)
-  }
-}
-onMounted(() => {
-  let prefs: { sound?: boolean; vibration?: boolean } = {}
-  if (store.demo) {
-    try {
-      const saved: unknown = JSON.parse(localStorage.getItem('cs2-preferences') || '{}')
-      if (saved && typeof saved === 'object' && !Array.isArray(saved)) {
-        prefs = saved as { sound?: boolean; vibration?: boolean }
-      }
-    } catch {
-      // Ignore corrupt local preferences and keep safe defaults.
-    }
-  } else {
-    prefs = (store.profile?.settings || {}) as { sound?: boolean; vibration?: boolean }
-  }
-  sound.value = prefs.sound !== false
-  vibration.value = prefs.vibration !== false
-})
 </script>
 <template>
-  <section class="page">
-    <span class="eyebrow">MAKE IT YOURS</span>
-    <h1>Your profile</h1>
-    <div class="profile-card panel">
-      <div class="avatar large">
-        <img v-if="store.profile?.avatar" :src="store.profile.avatar" alt="Steam avatar" /><span
-          v-else
-          >P</span
-        >
-      </div>
-      <h2>{{ store.profile?.nickname || 'Demo Player' }}</h2>
-      <p>{{ store.profile?.steamId || 'No account connected' }}</p>
-      <span class="pill">{{ store.demo ? 'EXPLORER' : 'STEAM VERIFIED' }}</span>
+  <section class="stack">
+    <span class="eyebrow">Account & settings</span><h1>Profile</h1>
+    <div class="panel stack"><h2>{{ session.profile?.nickname || 'Demo player' }}</h2><small>{{ session.profile?.steamId || 'No real account connected' }}</small>
+      <template v-if="session.state === 'live'"><p>FACEIT: {{ session.profile?.faceitId || 'Not associated' }}</p>
+        <button :disabled="busy" @click="perform(() => session.linkFaceit(!session.profile?.faceitId), 'Account association updated')">{{ session.profile?.faceitId ? 'Unlink FACEIT' : 'Associate FACEIT' }}</button>
+        <small>Public SteamID association, not FACEIT OAuth authorization.</small>
+      </template>
+      <button v-else-if="!session.native" class="primary" @click="session.beginLogin()">Connect Steam</button>
     </div>
-    <div class="section-title">
-      <h2>Connected accounts</h2>
-      <Link :size="17" />
+    <div class="panel stack"><h2>Preferences</h2><label>Theme<select v-model="selected"><option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option></select></label>
+      <label class="row">In-app sync notices<input v-model="syncAlerts" type="checkbox" /></label>
+      <button :disabled="busy" @click="perform(() => session.savePreferences({ theme: selected, sync_alerts: syncAlerts }), 'Preferences saved')">Save preferences</button>
     </div>
-    <div class="panel">
-      <div class="settings-row">
-        <ShieldCheck class="gold" />
-        <div>
-          <strong>Steam</strong
-          ><small>{{ store.profile ? 'Connected securely' : 'Not connected' }}</small>
-        </div>
-        <NuxtLink v-if="!store.profile" to="/welcome">Connect ↗</NuxtLink>
-      </div>
-      <div class="settings-row">
-        <span class="faceit-logo">❯</span>
-        <div>
-          <strong>FACEIT</strong
-          ><small>{{
-            store.profile?.faceitId ? 'Public account associated' : 'Connect using your SteamID'
-          }}</small>
-        </div>
-        <button v-if="store.profile && !store.profile.faceitId" :disabled="busy" @click="connect">
-          {{ busy ? '…' : 'Connect' }}</button
-        ><button v-else-if="store.profile?.faceitId" @click="disconnect">Unlink</button
-        ><span v-else class="pill">DEMO</span>
-      </div>
-    </div>
-    <div class="section-title">
-      <h2>Appearance</h2>
-      <SunMoon :size="18" />
-    </div>
-    <div class="segmented">
-      <button
-        v-for="t in ['dark', 'light', 'system']"
-        :key="t"
-        :class="{ active: store.theme === t }"
-        :aria-pressed="store.theme === t"
-        @click="store.setTheme(t)"
-      >
-        {{ t }}
-      </button>
-    </div>
-    <div class="panel">
-      <h2>Notification preferences</h2>
-      <label class="settings-row"><span>Sound</span><input v-model="sound" type="checkbox" /></label
-      ><label class="settings-row"
-        ><span>Vibration</span><input v-model="vibration" type="checkbox"
-      /></label>
-      <p class="fine-print">Preferences are saved. Device push delivery is not configured.</p>
-      <button class="button secondary" @click="save">Save preferences</button>
-    </div>
-    <NuxtLink to="/companion" class="settings-row panel"
-      ><span>Match companion capabilities</span><ChevronRight :size="18" /></NuxtLink
-    ><button
-      class="button text-button"
-      @click="store.logout().catch((e) => store.message(e.message))"
-    >
-      <LogOut :size="18" /> {{ store.demo ? 'Exit demo' : 'Sign out' }}
-    </button>
-    <p class="fine-print centered">CS2 COMPANION · FOUNDATION 0.1.0</p>
+    <div class="panel stack"><h2>Capabilities</h2><small>Native login, device push, real inventory and remote match acceptance are not available.</small></div>
+    <p v-if="error" role="alert" class="error">{{ error }}</p><p v-if="message" role="status">{{ message }}</p>
+    <button :disabled="busy" @click="perform(session.logout, 'Signed out')">{{ session.state === 'demo' ? 'Exit demo' : 'Sign out' }}</button>
   </section>
 </template>

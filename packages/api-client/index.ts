@@ -1,56 +1,48 @@
 export class ApiError extends Error {
-  status: number
-
-  constructor(status: number, message: string) {
+  constructor(publicStatus: number, message: string) {
     super(message)
     this.name = 'ApiError'
-    this.status = status
+    this.status = publicStatus
   }
+  readonly status: number
 }
 
-export function createApi(
-  base: string,
-  csrf: () => string = () => '',
-  timeoutMs = 15000
-) {
-  return async function request<T>(path: string, method = 'GET', body?: unknown): Promise<T> {
-    const url = base.replace(/\/+$/, '') + (path.startsWith('/') ? path : '/' + path)
-    const controller = new AbortController()
-    const timeout = setTimeout(() => controller.abort(), timeoutMs)
+export interface Options {
+  method?: 'GET' | 'POST' | 'PUT' | 'DELETE'
+  body?: unknown
+  signal?: AbortSignal
+}
 
+export function createApi(base = '/api/v2', csrf: () => string = () => '', unauthorized: () => void = () => {}) {
+  return async function request<T>(path: string, options: Options = {}): Promise<T> {
+    if (!path.startsWith('/') || path.startsWith('//')) throw new Error('Invalid API path')
+    const method = options.method ?? 'GET'
+    const timeout = AbortSignal.timeout(20000)
+    const signal = options.signal ? AbortSignal.any([timeout, options.signal]) : timeout
+    const headers = new Headers({ Accept: 'application/json' })
+    if (options.body !== undefined) headers.set('Content-Type', 'application/json')
+    if (method !== 'GET' && csrf()) headers.set('X-CSRF-Token', csrf())
+    let response: Response
     try {
-      const response = await fetch(url, {
-        method,
-        credentials: 'include',
-        headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf() },
-        body: body === undefined ? undefined : JSON.stringify(body),
-        signal: controller.signal,
+      response = await fetch(base.replace(/\/$/, '') + path, {
+        method, headers, credentials: 'same-origin', cache: 'no-store', signal,
+        body: options.body === undefined ? undefined : JSON.stringify(options.body),
       })
-
-      const payload = await response.text()
-      let data: unknown = null
-
-      if (payload) {
-        try {
-          data = JSON.parse(payload)
-        } catch {
-          if (response.ok) {
-            throw new ApiError(response.status, 'The server returned an invalid response')
-          }
-        }
-      }
-
-      if (!response.ok) {
-        const detail =
-          data && typeof data === 'object' && 'detail' in data
-            ? (data as { detail?: unknown }).detail
-            : undefined
-        throw new ApiError(response.status, typeof detail === 'string' ? detail : 'Request failed')
-      }
-
-      return data as T
-    } finally {
-      clearTimeout(timeout)
+    } catch (error) {
+      if (options.signal?.aborted) throw error
+      throw new ApiError(0, timeout.aborted ? 'Request timed out. Please retry.' : 'Cannot reach the server. Check your connection.')
     }
+    const raw = await response.text()
+    let data: unknown
+    try { data = raw ? JSON.parse(raw) : null } catch {
+      if (response.ok) throw new ApiError(response.status, 'Invalid server response')
+    }
+    if (!response.ok) {
+      if (response.status === 401) unauthorized()
+      const detail = data && typeof data === 'object' && 'detail' in data ? data.detail : null
+      throw new ApiError(response.status, typeof detail === 'string' ? detail : 'Request failed (' + response.status + ')')
+    }
+    if (data === undefined) throw new ApiError(response.status, 'Invalid server response')
+    return data as T
   }
 }

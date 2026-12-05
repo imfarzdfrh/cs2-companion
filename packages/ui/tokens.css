@@ -1,8 +1,12 @@
 :root {
-  --cs2-amber: #f2a633;
-  --cs2-blue: #5d79ae;
-  --cs2-gold: #ccba7c;
-  --cs2-orange: #ff7300;
-  --cs2-focus: #ffb94f;
-  --cs2-touch-target: 44px;
+  --bg: #101318; --panel: #1b2028; --text: #f0f3f6; --muted: #aeb8c5;
+  --accent: #f1b85e; --on-accent: #1a1308; --border: #343c47;
+  --danger: #ff9a94; --success: #8ed3a5;
+  color-scheme: dark;
+}
+:root[data-theme="light"] {
+  --bg: #f4f5f7; --panel: #fff; --text: #18212b; --muted: #4b596a;
+  --accent: #9a5700; --on-accent: #fff; --border: #cdd4dd;
+  --danger: #a92323; --success: #17653b;
+  color-scheme: light;
 }
