@@ -42,7 +42,7 @@ async function perform(action: () => Promise<void>, success: string) {
       </template>
       <button v-else-if="!session.native" class="primary" @click="session.beginLogin()">Connect Steam</button>
     </div>
-    <div class="panel stack"><span class="eyebrow">Personalize</span><h2>Preferences</h2><label>Theme<select v-model="selected"><option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option></select></label>
+    <div class="panel stack"><span class="eyebrow">Personalize</span><h2>Preferences</h2><div class="stack"><label for="profile-theme">Theme</label><select id="profile-theme" v-model="selected"><option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option></select></div>
       <label class="row">In-app sync notices<input v-model="syncAlerts" type="checkbox" /></label>
       <button :disabled="busy" @click="perform(() => session.savePreferences({ theme: selected, sync_alerts: syncAlerts }), 'Preferences saved')">Save preferences</button>
     </div>

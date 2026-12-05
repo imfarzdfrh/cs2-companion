@@ -84,7 +84,7 @@ test('match result and catalog category filters are functional', async ({ page }
 test('light theme persists and desktop navigation fits the screen', async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem('cs2-v2-demo', 'true'))
   await page.goto('/profile')
-  await page.getByLabel('Theme', { exact: true }).selectOption('light')
+  await page.getByRole('combobox', { name: 'Theme', exact: true }).selectOption('light')
   await page.getByRole('button', { name: 'Save preferences' }).click()
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'light')
   await page.reload()
@@ -122,6 +122,7 @@ test('capture rendered mobile and desktop design evidence', async ({ page }, tes
     await expect(page.getByRole('heading', { name: title!, exact: true })).toBeVisible()
     await expect(page.getByRole('status')).toHaveCount(0)
     await page.screenshot({ path: testInfo.outputPath(name! + '.png'), fullPage: true, animations: 'disabled' })
+    if (name === 'dashboard') await page.screenshot({ path: testInfo.outputPath('dashboard-viewport.png'), animations: 'disabled' })
   }
   await page.setViewportSize({ width: 1280, height: 900 })
   await page.goto('http://localhost:3001/')

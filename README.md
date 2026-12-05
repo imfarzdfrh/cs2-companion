@@ -64,3 +64,7 @@ See [architecture and release gates](docs/ARCHITECTURE.md).
 ## Account data
 
 Signed-in users can export local data as JSON or explicitly delete their account from Profile. This deletes stored companion records, not Steam/FACEIT accounts. Production retention and backup deletion procedures still require review.
+
+## Android demo QA
+
+See [Android build and device checklist](docs/ANDROID.md). The debug APK is intentionally demo-only.
