@@ -40,7 +40,7 @@ function demo() {
       <small>No Steam password is collected by this app.</small>
     </section>
     <template v-else>
-      <a class="skip-link" href="#main-content">Skip to content</a><header class="app-header"><NuxtLink class="brand" to="/"><span class="brand-mark">C2</span><span class="brand-label">CS2 Companion<small>PLAYER INTELLIGENCE</small></span></NuxtLink><NuxtLink class="icon-button" to="/notifications" aria-label="Notifications"><Bell :size="22" /></NuxtLink></header>
+      <a class="skip-link" href="#main-content">Skip to content</a><div class="header-region"><MobileGameBanner v-if="route.path === '/'" /><header class="app-header"><NuxtLink class="brand" to="/"><span class="brand-mark">C2</span><span class="brand-label">CS2 Companion<small>PLAYER INTELLIGENCE</small></span></NuxtLink><NuxtLink class="icon-button" to="/notifications" aria-label="Notifications"><Bell :size="22" /></NuxtLink></header></div>
       <div v-if="session.state === 'demo'" class="banner"><span class="status-dot" aria-hidden="true" />DEMO MODE · SAMPLE DATA</div>
       <main id="main-content" tabindex="-1"><NuxtPage :key="session.state + ':' + (session.profile?.id ?? '')" /></main>
       <nav class="app-nav" aria-label="Main navigation" :style="{ '--nav-index': Math.max(0, activeTab) }">

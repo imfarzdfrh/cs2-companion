@@ -107,3 +107,7 @@ input[type=checkbox] { width: 22px; height: 22px; accent-color: var(--accent); }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { scroll-behavior: auto !important; animation: none !important; transition: none !important; } }
 
 .danger-button { border-color: var(--danger); color: var(--danger); background: var(--danger-soft); }
+
+.header-region { min-width: 0; padding-top: env(safe-area-inset-top, 0px); }
+.header-region .app-header { padding-top: 12px; }
+@media (min-width: 900px) { .header-region { grid-column: 1 / -1; grid-row: 1; } }

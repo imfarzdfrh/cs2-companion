@@ -13,3 +13,6 @@ Source mirror: https://github.com/renzynx/cs2-assets/tree/19267528fe05df7dba6f43
 Game artwork belongs to Valve and the respective skin creators. The mirror is a third-party extraction, not an official Valve license grant. Confirm usage and redistribution rights before public distribution. No ownership, prices, wear condition or live Steam inventory are implied. The images are representative renders, not screenshots of a user's particular item.
 
 Old fictional catalog favorites are not reassigned to unrelated real skins. Existing records remain available for account export; only current catalog IDs appear in the catalog favorites list.
+
+## Mobile map banners
+Dust II and Mirage are real HUD-free gameplay screenshots sourced from the community collection [GhostCap CS2 Map Images](https://github.com/ghostcap-gaming/cs2-map-images/tree/2b24f0bef2977698a168a1b52c8e2f50fcbf32e3/cs2). Local filenames: `banners/dust2.png` and `banners/mirage.png`. Original Git blob hashes are preserved. The source invites use in CS2-related projects; this is community screenshot artwork, not an official Valve marketing banner or a separate Valve license grant. Review rights before public distribution. Both assets ship locally (approximately 1.12 MiB combined) and the home header has manual switching, no auto-play, and a reduced-motion mode.

@@ -1,0 +1,31 @@
+import { test, expect } from '@playwright/test'
+
+test('mobile home shows local game banners above the header and switches on demand', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 640 })
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await page.addInitScript(() => localStorage.setItem('cs2-v2-demo', 'true'))
+  await page.goto('/')
+  const banner = page.getByRole('region', { name: 'CS2 map banners' })
+  await expect(banner).toBeVisible()
+  await expect(banner.getByText('Dust II', { exact: true })).toBeVisible()
+  const images = banner.locator('img')
+  await expect(images).toHaveCount(2)
+  for (const image of await images.all()) {
+    await expect.poll(() => image.evaluate(node => (node as HTMLImageElement).naturalWidth)).toBeGreaterThan(100)
+  }
+  const header = page.locator('.app-header')
+  expect((await banner.boundingBox())!.y + (await banner.boundingBox())!.height).toBeLessThanOrEqual((await header.boundingBox())!.y + 1)
+  await banner.getByRole('button', { name: 'Next map banner' }).click()
+  await expect(banner.getByText('Mirage', { exact: true })).toBeVisible()
+  await expect(banner.locator('img.is-active')).toHaveAttribute('src', '/banners/mirage.png')
+  await expect(banner.locator('img.is-active')).toHaveCSS('transition-duration', '0s')
+  await banner.getByRole('button', { name: 'Previous map banner' }).click()
+  await expect(banner.getByText('Dust II', { exact: true })).toBeVisible()
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
+  await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('link', { name: 'Stats', exact: true }).click()
+  await expect(banner).toHaveCount(0)
+  await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('link', { name: 'Home', exact: true }).click()
+  await expect(banner).toBeVisible()
+  await page.setViewportSize({ width: 1280, height: 900 })
+  await expect(banner).toBeHidden()
+})
