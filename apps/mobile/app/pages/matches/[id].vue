@@ -1,110 +1,21 @@
 <script setup lang="ts">
-import type { Match } from '../../../../../packages/types'
-interface PlayerLine {
-  id: string
-  nickname: string
-  map?: string
-  kills: string | null
-  deaths: string | null
-  assists: string | null
-  kd: string | null
-  hs: string | null
-}
-interface MatchDetail extends Match {
-  players: PlayerLine[]
-  eloChange: number | null
-  timeline: unknown
-}
-const route = useRoute(),
-  store = useCompanion(),
-  match = ref<MatchDetail | null>(null),
-  error = ref(''),
-  loading = ref(true)
-async function load() {
-  loading.value = true
-  error.value = ''
-  try {
-    if (store.demo) {
-      const found = store.demoMatches.find((m) => m.id === route.params.id)
-      if (!found) throw new Error('Sample match not found')
-      match.value = {
-        ...found,
-        players: [
-          {
-            id: 'sample',
-            nickname: 'Demo Player',
-            kills: '26',
-            deaths: '18',
-            assists: '7',
-            kd: '1.44',
-            hs: '46',
-          },
-        ],
-        eloChange: null,
-        timeline: null,
-      }
-    } else
-      match.value = await store.api('/v1/matches/' + encodeURIComponent(String(route.params.id)))
-  } catch (e) {
-    error.value = (e as Error).message
-  } finally {
-    loading.value = false
-  }
-}
-const score = computed(() =>
-  typeof match.value?.score === 'object' && match.value.score
-    ? Object.values(match.value.score).join(' : ')
-    : match.value?.score || '—'
-)
-onMounted(load)
+import type { MatchDetail } from '../../../../../packages/types'
+import { demoDetail } from '../../utils/demo'
+const route = useRoute()
+const session = useSession()
+const { data, pending, error, reload } = useResource<MatchDetail>(async signal => session.state === 'demo' ? demoDetail(String(route.params.id)) : session.api('/matches/' + encodeURIComponent(String(route.params.id)), { signal }))
+watch(() => route.params.id, reload)
 </script>
 <template>
-  <section class="page">
-    <AsyncState :loading="loading" :error="error" @retry="load"
-      ><div class="match-hero">
-        <span class="eyebrow">{{ store.demo ? 'SAMPLE MATCH' : 'FACEIT MATCH' }}</span>
-        <h1>{{ match?.map || 'Match details' }}</h1>
-        <strong :class="match?.result === 'Defeat' ? 'loss' : 'win'">{{
-          match?.result || match?.status || 'Official record'
-        }}</strong>
-        <div class="scoreboard">{{ score }}</div>
-      </div>
-      <div class="panel">
-        <h2>Match summary</h2>
-        <p v-if="match?.date">{{ new Date(match.date * 1000).toLocaleString() }}</p>
-        <p class="note">Per-match ELO change and round timeline are unavailable.</p>
-        <a
-          v-if="!store.demo"
-          :href="
-            'https://www.faceit.com/en/cs2/room/' + encodeURIComponent(String(route.params.id))
-          "
-          target="_blank"
-          rel="noopener noreferrer"
-          class="button primary"
-          >Open official match ↗</a
-        >
-      </div>
-      <div v-for="player in match?.players" :key="player.id + (player.map || '')" class="panel">
-        <div class="section-title">
-          <h2>{{ player.nickname }}</h2>
-          <small>{{ player.map || 'Performance' }}</small>
-        </div>
-        <div class="stat-grid">
-          <div class="stat-card">
-            <small>Kills</small><strong>{{ player.kills ?? '—' }}</strong>
-          </div>
-          <div class="stat-card">
-            <small>Deaths</small><strong>{{ player.deaths ?? '—' }}</strong>
-          </div>
-          <div class="stat-card">
-            <small>Assists</small><strong>{{ player.assists ?? '—' }}</strong>
-          </div>
-        </div>
-        <p class="note">K/D {{ player.kd ?? '—' }} · Headshots {{ player.hs ?? '—' }}%</p>
-      </div>
-      <p v-if="!match?.players.length" class="empty">
-        Individual statistics are not available for this match.
-      </p></AsyncState
-    >
+  <section class="stack page-stack">
+    <NuxtLink class="back-link" to="/matches">← Matches</NuxtLink><h1>Match details</h1>
+    <ResourceState :pending="pending" :error="error" @retry="reload">
+      <template v-if="data">
+        <div class="panel stack promo-card"><div class="stack"><span class="eyebrow">Match summary</span><h2>{{ data.map || 'Map unavailable' }}</h2><strong>{{ data.result || data.status || 'Unknown result' }}</strong><div class="metric">{{ data.score ? Object.values(data.score).join(' : ') : '—' }}</div></div><img src="/art/map.svg" alt="" /></div>
+        <div v-for="(player, index) in data.players" :key="player.id + ':' + index" class="panel stack"><h2>{{ player.nickname }}</h2><small>{{ player.map || 'Performance' }}</small><p>K / D / A: {{ player.kills ?? '—' }} / {{ player.deaths ?? '—' }} / {{ player.assists ?? '—' }}</p><small>K/D {{ player.kd ?? '—' }}</small></div>
+        <p v-if="!data.players.length" class="muted">Individual statistics unavailable.</p>
+        <a v-if="session.state === 'live'" class="button" :href="'https://www.faceit.com/en/cs2/room/' + encodeURIComponent(data.id)" target="_blank" rel="noopener noreferrer">Official FACEIT match ↗</a>
+      </template>
+    </ResourceState>
   </section>
 </template>

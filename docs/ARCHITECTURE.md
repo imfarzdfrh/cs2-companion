@@ -1,24 +1,47 @@
-# Architecture
+# V2 architecture and release gates
 
-The two Nuxt applications share TypeScript contracts, a fetch-based typed client and base color tokens, but own their pages, layouts and styles. The mobile application is a client-rendered, phone-first Nuxt web app intended to run in a mobile browser. The website is an independent SSR Node build. The mobile app does not require Android Studio to develop or test.
+## Decision record
 
-FastAPI isolates Steam identity verification from FACEIT public data. The browser receives an opaque HttpOnly cookie. Session hashes and CSRF tokens live in the database. FACEIT uses a server-side bearer key, 10-second timeouts, bounded retries and a 60-second process-local cache. Public lookup uses the verified SteamID, never a client-provided nickname as proof of ownership.
+Keep a modular monolith rather than premature microservices. Browser frontend uses a same-origin
+gateway and never receives provider keys. Mobile and website remain independently deployable.
+Keep Nuxt/TypeScript and Python/FastAPI to avoid an unnecessary framework migration. API v2 is
+intentionally incompatible with v1. Demo uses a local adapter and never fabricates live data.
+Retain existing database schema baseline and original assets; use a separate v2 database.
+Native Android shell is retained as a demo target; secure native authentication is future work.
 
-The worker snapshots observed ELO hourly. It cannot reconstruct historical ELO before collection started. Period controls filter snapshots; lifetime cards remain explicitly lifetime metrics.
+## Boundaries
 
-## Notification pipeline
+- app/api: routes, typed request/response contracts, HTTP authentication.
+- app/services: Steam and FACEIT provider boundary, error normalization, missing data stays null.
+- app/models: database entities and transaction scope.
+- app/workers: periodic snapshots and cleanup; one active PostgreSQL worker via advisory lock.
+- packages/types: shared frontend DTOs. Contract parity needs ongoing verification.
+- packages/api-client: transport, deadlines, CSRF, structured errors.
+- apps/mobile: session state machine, request lifecycle composable, feature pages, shared UI tokens.
+- apps/website: SSR marketing and preliminary policies.
 
-Implemented: provider callback header verification → allowlisted event → provider-side participant lookup → local account association → unique notification record → authenticated notification center → user read acknowledgment.
+## Security / operations
 
-The synchronization worker also creates in-app notifications after successful snapshots. Demo messages exist only in explicitly selected local demo mode. No match-found signal is fabricated.
+Production configuration rejects non-HTTPS origins, SQLite and missing FACEIT API credentials.
+Cookies are HttpOnly and SameSite=Lax, Secure for HTTPS. CSRF is enforced on authenticated writes;
+login state is browser-bound and consumed once. The API gateway limits request body size and
+per-IP traffic. Provider webhooks require a configured shared header secret and resolve
+participants via the provider. Rate limits are local to the gateway, not distributed.
 
-Pending push architecture: authenticated device enrollment, token rotation/revocation, platform token encryption/access restrictions, transactional outbox with unique event/device keys, FCM dispatcher, retry/dead-letter handling and delivery logs. These components are not claimed as operational. Current sound/vibration settings are persisted preferences only.
+Production requires a trusted TLS ingress, HSTS, calibrated proxy/real-IP handling, distributed
+rate limiting when scaling, CSP review, secret rotation, monitoring, retention and restore tests.
+Do not expose backend or database ports publicly. Authentication callback access logging is disabled at the bundled gateway and backend container; ensure any external ingress also redacts callback query strings. Configure the public APP_ORIGIN and website
+mobile URL. Use database backups and reviewed migrations; never run destructive downgrade on live data.
 
-## Boundaries and operations
+## Release gate (not yet satisfied)
 
-- A single worker is assumed. Multi-worker locking and distributed throttling are release work.
-- Provider failure never switches a live account into invented metrics.
-- Concept catalog favorites are not ownership or trading transactions.
-- All art in this repository is original SVG development illustration, with no screenshot asset extraction.
-- Monetization is intentionally undecided. There is no billing schema or payment flow.
-- Production privacy, account deletion/export, ingress limits, observability and live provider testing are outstanding.
+- All V2 CI jobs green, reviewed dependency and secret scans, lockfile audit.
+- Real Steam sign-in, session expiration, account association, provider error and webhook tests.
+- Cross-browser QA including older Android WebView and iOS Safari, accessibility audit, device QA.
+- Native authentication design and verified secure handoff, push and signing before native release.
+- Account export/deletion are implemented; validate backup retention, concurrent deletion and final operator policies.
+- Validate API contract shapes with provider fixtures, test PostgreSQL concurrency and worker races.
+- Validate performance, caching, load, telemetry, backups, and disaster recovery.
+- Verify API version compatibility before any future migration from v1.
+
+This rewrite is a development foundation. No green test result is asserted until its CI run is inspected.

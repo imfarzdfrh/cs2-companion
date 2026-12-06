@@ -1,148 +1,150 @@
 import { test, expect } from '@playwright/test'
-test('demo navigation, theme persistence and favorites', async ({ page }) => {
-  await page.goto('/welcome')
-  await page.getByRole('button', { name: 'Explore demo' }).click()
-  await expect(page.getByText('DEMO MODE · SAMPLE DATA')).toBeVisible()
-  await page.getByRole('navigation').getByRole('link', { name: 'Inventory' }).click()
-  await page.getByRole('button', { name: 'Add favorite', exact: true }).click()
-  await page.getByRole('button', { name: 'Favorites', exact: true }).click()
-  await expect(page.getByRole('button', { name: 'Amber Circuit Rifle · Concept' })).toBeVisible()
-  await page.getByRole('navigation').getByRole('link', { name: 'Profile' }).click()
-  await page.getByRole('button', { name: 'light', exact: true }).click()
-  await page.reload()
-  await expect(page.locator('html')).toHaveAttribute('data-theme', 'light')
-  await page.getByRole('navigation').getByRole('link', { name: 'Matches' }).click()
-  await page.getByLabel('Search matches').fill('Mirage')
-  await expect(page.getByRole('link').filter({ hasText: 'Mirage' })).toBeVisible()
-  await page.screenshot({
-    path: 'artifacts/mobile-light.png',
-    fullPage: false,
-    animations: 'disabled',
-  })
-})
-test('website renders honest download state', async ({ page }) => {
-  await page.goto('http://localhost:3001')
-  await expect(page.getByRole('heading', { name: 'YOUR ULTIMATE CS2 COMPANION.' })).toBeVisible()
-  await page.getByRole('link', { name: 'Get the app', exact: true }).click()
-  await expect(
-    page.getByText('No verified public APK is available.', { exact: false })
-  ).toBeVisible()
-  await page.screenshot({
-    path: 'artifacts/website-mobile.png',
-    fullPage: false,
-    animations: 'disabled',
-  })
-})
 
-test('major screens fit a phone in both themes', async ({ page }) => {
-  await page.addInitScript(() => localStorage.setItem('cs2-demo', 'true'))
-  for (const theme of ['dark', 'light']) {
-    await page.goto('/profile')
-    await page.getByRole('button', { name: theme, exact: true }).click()
-    for (const route of ['welcome', '', 'stats', 'inventory', 'profile']) {
-      await page.goto('/' + route)
-      await expect(page.locator('main h1').first()).toBeVisible()
-      await expect(page.locator('html')).toHaveAttribute('data-theme', theme)
-      expect(
-        await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)
-      ).toBe(true)
-      await page.screenshot({
-        path: `artifacts/mobile-${route || 'home'}-${theme}.png`,
-        fullPage: false,
-        animations: 'disabled',
-      })
-    }
-  }
-  await page.setViewportSize({ width: 1440, height: 1000 })
-  await page.goto('http://localhost:3001')
-  await expect(page.getByRole('heading', { name: 'YOUR ULTIMATE CS2 COMPANION.' })).toBeVisible()
-  await page.screenshot({
-    path: 'artifacts/website-desktop.png',
-    fullPage: true,
-    animations: 'disabled',
-  })
-})
-
-
-test('saved demo starts instantly without requesting the backend', async ({ page }) => {
-  await page.addInitScript(() => localStorage.setItem('cs2-demo', 'true'))
-  let apiRequests = 0
-  await page.route('**/v1/**', async (route) => {
-    apiRequests += 1
-    await route.abort()
+test('demo starts and persists without API calls after reload', async ({ page }) => {
+  let calls = 0
+  await page.route('**/api/v2/**', async route => {
+    calls++
+    await route.fulfill({ json: { user: null } })
   })
   await page.goto('/')
-  await expect(page.getByText('DEMO MODE · SAMPLE DATA')).toBeVisible()
-  await expect(page.getByRole('heading', { name: /Player/ })).toBeVisible()
-  expect(apiRequests).toBe(0)
-})
-
-test('an unreachable API sends a fresh visitor to welcome and demo still works', async ({ page }) => {
-  await page.route('**/v1/me', (route) => route.abort())
-  await page.goto('/stats')
-  await expect(page.getByRole('heading', { name: /Your stats/ })).toBeVisible()
-  await expect(page.getByText(/API server could not be reached/)).toBeVisible()
+  const artwork = page.locator('.welcome-art svg')
+  await expect(artwork).toBeVisible()
+  expect((await artwork.boundingBox())?.height).toBeGreaterThan(80)
   await page.getByRole('button', { name: 'Explore demo' }).click()
   await expect(page.getByText('DEMO MODE · SAMPLE DATA')).toBeVisible()
-  await expect(page.getByRole('heading', { name: /Player/ })).toBeVisible()
+  await expect(page.getByText('1842')).toBeVisible()
+  calls = 0
+  await page.reload()
+  await expect(page.getByText('1842')).toBeVisible()
+  expect(calls).toBe(0)
+  await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('link', { name: 'Catalog', exact: true }).click()
+  await page.getByRole('button', { name: 'Add favorite' }).first().click()
+  await page.getByRole('checkbox', { name: 'Favorites only' }).check()
+  await expect(page.getByRole('heading', { name: 'AK-47 | Redline' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'AWP | Asiimov' })).toHaveCount(0)
 })
 
-test('phone layout stays within 320–430px and bottom navigation is viewport-fixed', async ({ page }) => {
-  await page.addInitScript(() => localStorage.setItem('cs2-demo', 'true'))
-  for (const width of [320, 360, 390, 430]) {
-    await page.setViewportSize({ width, height: 844 })
-    await page.goto('/')
-    await expect(page.locator('.bottom-nav')).toBeVisible()
-    const metrics = await page.evaluate(() => {
-      const nav = document.querySelector('.bottom-nav')
-      const rect = nav?.getBoundingClientRect()
-      return {
-        viewport: window.innerWidth,
-        document: document.documentElement.scrollWidth,
-        position: nav ? getComputedStyle(nav).position : '',
-        left: rect?.left ?? -1,
-        right: rect?.right ?? Number.POSITIVE_INFINITY,
-        width: rect?.width ?? 0,
-      }
-    })
-    expect(metrics.document).toBeLessThanOrEqual(metrics.viewport)
-    expect(metrics.position).toBe('fixed')
-    expect(metrics.left).toBeGreaterThanOrEqual(0)
-    expect(metrics.right).toBeLessThanOrEqual(metrics.viewport + 1)
-    expect(metrics.width).toBeLessThanOrEqual(metrics.viewport + 1)
-  }
+test('successful login callback overrides saved demo state', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('cs2-v2-demo', 'true'))
+  await page.route('**/api/v2/session', route => route.fulfill({ json: { user: {
+    id: 1, nickname: 'Verified player', avatar: '', steamId: '76561198000000000',
+    faceitId: null, csrf: 'sample-token', settings: { theme: 'dark', sync_alerts: true },
+  } } }))
+  await page.goto('/?login=complete')
+  await expect(page.getByRole('heading', { name: 'Hello, Verified player' })).toBeVisible()
+  await expect(page.getByText('DEMO MODE · SAMPLE DATA')).toHaveCount(0)
 })
 
-test('welcome content remains reachable on short phone screens', async ({ page }) => {
-  await page.addInitScript(() => localStorage.setItem('cs2-demo', 'true'))
-  for (const size of [{ width: 320, height: 568 }, { width: 360, height: 640 }, { width: 390, height: 844 }]) {
-    await page.setViewportSize(size)
-    await page.goto('/welcome')
-    await expect(page.getByRole('link', { name: /Continue with Steam/ })).toBeVisible()
-    await expect(page.getByRole('button', { name: 'Explore demo' })).toBeVisible()
+test('failed logout keeps the live session visible', async ({ page }) => {
+  await page.route('**/api/v2/session', route => route.fulfill({ json: { user: {
+    id: 1, nickname: 'Verified player', avatar: '', steamId: '76561198000000000',
+    faceitId: null, csrf: 'sample-token', settings: { theme: 'system', sync_alerts: true },
+  } } }))
+  await page.route('**/api/v2/auth/logout', route => route.fulfill({ status: 503, json: { detail: 'Try again' } }))
+  await page.goto('/profile')
+  await page.getByRole('button', { name: 'Sign out' }).click()
+  await expect(page.getByRole('alert')).toHaveText('Try again')
+  await expect(page.getByRole('heading', { name: 'Verified player' })).toBeVisible()
+})
+
+test('offline boot offers a deliberate demo fallback', async ({ page }) => {
+  await page.route('**/api/v2/session', route => route.abort())
+  await page.goto('/')
+  await expect(page.getByRole('button', { name: 'Retry connection' })).toBeVisible()
+  await page.getByRole('button', { name: 'Explore demo' }).click()
+  await expect(page.getByText('DEMO MODE · SAMPLE DATA')).toBeVisible()
+})
+
+test('phone screens do not overflow at 320px', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 640 })
+  await page.addInitScript(() => localStorage.setItem('cs2-v2-demo', 'true'))
+  for (const [url, title] of [['/', 'Hello, Player'], ['/stats', 'Performance'], ['/matches', 'Matches'], ['/inventory', 'Catalog'], ['/profile', 'Profile']]) {
+    await page.goto(url!)
+    await expect(page.getByRole('heading', { name: title!, exact: true })).toBeVisible()
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
   }
 })
 
-test('inventory preview modal remains fixed to the viewport while the page animates', async ({ page }) => {
-  await page.addInitScript(() => localStorage.setItem('cs2-demo', 'true'))
-  await page.goto('/inventory')
-  await page.getByRole('button', { name: 'View illustration' }).click()
-  const bounds = await page.locator('.modal-backdrop').evaluate((element) => {
-    const rect = element.getBoundingClientRect()
-    return { position: getComputedStyle(element).position, left: rect.left, width: rect.width }
-  })
-  expect(bounds.position).toBe('fixed')
-  expect(bounds.left).toBe(0)
-  expect(bounds.width).toBeGreaterThanOrEqual(320)
+test('website describes the release state honestly', async ({ page }) => {
+  await page.goto('http://localhost:3001/download')
+  await expect(page.getByRole('heading', { name: 'Get the companion' })).toBeVisible()
+  await expect(page.getByText(/signed Android release and iOS app are not available/)).toBeVisible()
 })
 
-test('corrupt local preferences do not break the profile screen', async ({ page }) => {
-  await page.addInitScript(() => {
-    localStorage.setItem('cs2-demo', 'true')
-    localStorage.setItem('cs2-preferences', '{invalid')
+
+test('match result and catalog category filters are functional', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('cs2-v2-demo', 'true'))
+  await page.goto('/matches')
+  await page.getByRole('button', { name: 'Victory', exact: true }).click()
+  await expect(page.getByRole('link', { name: /Dust II/ })).toBeVisible()
+  await expect(page.getByRole('link', { name: /Mirage/ })).toHaveCount(0)
+  await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('link', { name: 'Catalog', exact: true }).click()
+  await page.getByRole('button', { name: 'Sniper', exact: true }).click()
+  await expect(page.getByRole('heading', { name: 'AWP | Asiimov' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'AK-47 | Redline' })).toHaveCount(0)
+})
+
+test('light theme persists and desktop navigation fits the screen', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('cs2-v2-demo', 'true'))
+  await page.goto('/profile')
+  await page.getByRole('combobox', { name: 'Theme', exact: true }).selectOption('light')
+  await page.getByRole('button', { name: 'Save preferences' }).click()
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'light')
+  await page.reload()
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'light')
+  await page.setViewportSize({ width: 1280, height: 900 })
+  await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('link', { name: 'Home', exact: true }).click()
+  await expect(page.getByRole('heading', { name: 'Hello, Player' })).toBeVisible()
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
+})
+
+test('account deletion requires explicit confirmation', async ({ page }) => {
+  await page.route('**/api/v2/session', route => route.fulfill({ json: { user: {
+    id: 1, nickname: 'Verified player', avatar: '', steamId: '76561198000000000', faceitId: null,
+    csrf: 'sample-token', settings: { theme: 'dark', sync_alerts: true },
+  } } }))
+  let deleted = false
+  await page.route('**/api/v2/account', route => {
+    deleted = route.request().method() === 'DELETE' && route.request().postDataJSON().confirmation === 'DELETE'
+    return route.fulfill({ json: { ok: true } })
   })
   await page.goto('/profile')
-  await expect(page.getByRole('heading', { name: 'Your profile' })).toBeVisible()
-  await expect(page.getByRole('checkbox', { name: 'Sound' })).toBeChecked()
+  await page.getByRole('button', { name: 'Delete account', exact: true }).click()
+  const confirm = page.getByRole('button', { name: 'Permanently delete account' })
+  await expect(confirm).toBeDisabled()
+  await page.getByLabel('Type DELETE to confirm').fill('DELETE')
+  await confirm.click()
+  await expect(page.getByRole('button', { name: 'Continue with Steam' })).toBeVisible()
+  expect(deleted).toBe(true)
+})
+
+test('capture rendered mobile and desktop design evidence', async ({ page }, testInfo) => {
+  await page.addInitScript(() => { localStorage.setItem('cs2-v2-demo', 'true'); localStorage.setItem('cs2-v2-theme', 'dark') })
+  for (const [path, title, name] of [['/', 'Hello, Player', 'dashboard'], ['/stats', 'Performance', 'stats'], ['/matches', 'Matches', 'matches'], ['/inventory', 'Catalog', 'catalog'], ['/profile', 'Profile', 'profile']]) {
+    await page.goto(path!)
+    await expect(page.getByRole('heading', { name: title!, exact: true })).toBeVisible()
+    await expect(page.getByRole('status')).toHaveCount(0)
+    await page.screenshot({ path: testInfo.outputPath(name! + '.png'), fullPage: true, animations: 'disabled' })
+    if (name === 'dashboard') await page.screenshot({ path: testInfo.outputPath('dashboard-viewport.png'), animations: 'disabled' })
+  }
+  await page.setViewportSize({ width: 1280, height: 900 })
+  await page.goto('http://localhost:3001/')
+  await expect(page.getByRole('heading', { name: /Your game/ })).toBeVisible()
+  await page.screenshot({ path: testInfo.outputPath('website.png'), fullPage: true, animations: 'disabled' })
+})
+
+
+test('original skin renders load from bundled local PNG files without external requests', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('cs2-v2-demo', 'true'))
+  await page.route('**/*', route => new URL(route.request().url()).origin === 'http://localhost:3000' ? route.continue() : route.abort())
+  await page.goto('/inventory')
+  const images = page.locator('.catalog-image')
+  await expect(images).toHaveCount(3)
+  for (const [index, id] of ['ak47-redline', 'awp-asiimov', 'm4a1s-printstream'].entries()) {
+    await expect(images.nth(index)).toHaveAttribute('src', '/skins/' + id + '.png')
+    await expect.poll(() => images.nth(index).evaluate(element => (element as HTMLImageElement).naturalWidth)).toBeGreaterThan(100)
+  }
+  await page.getByRole('textbox', { name: 'Search catalog' }).fill('Printstream')
+  await expect(page.getByRole('heading', { name: 'M4A1-S | Printstream' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'AK-47 | Redline' })).toHaveCount(0)
 })

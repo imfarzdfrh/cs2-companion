@@ -1,56 +1,57 @@
 export class ApiError extends Error {
-  status: number
-
-  constructor(status: number, message: string) {
+  constructor(publicStatus: number, message: string) {
     super(message)
     this.name = 'ApiError'
-    this.status = status
+    this.status = publicStatus
   }
+  readonly status: number
 }
 
-export function createApi(
-  base: string,
-  csrf: () => string = () => '',
-  timeoutMs = 15000
-) {
-  return async function request<T>(path: string, method = 'GET', body?: unknown): Promise<T> {
-    const url = base.replace(/\/+$/, '') + (path.startsWith('/') ? path : '/' + path)
+export interface Options {
+  method?: 'GET' | 'POST' | 'PUT' | 'DELETE'
+  body?: unknown
+  signal?: AbortSignal
+  timeoutMs?: number
+}
+
+export function createApi(base = '/api/v2', csrf: () => string = () => '', unauthorized: () => void = () => {}) {
+  return async function request<T>(path: string, options: Options = {}): Promise<T> {
+    if (!path.startsWith('/') || path.startsWith('//')) throw new Error('Invalid API path')
+    const method = options.method ?? 'GET'
+    const token = csrf()
     const controller = new AbortController()
-    const timeout = setTimeout(() => controller.abort(), timeoutMs)
-
+    let timedOut = false
+    const cancel = () => controller.abort()
+    if (options.signal?.aborted) cancel()
+    else options.signal?.addEventListener('abort', cancel, { once: true })
+    const timer = setTimeout(() => { timedOut = true; controller.abort() }, options.timeoutMs ?? 25000)
+    const headers = new Headers({ Accept: 'application/json' })
+    if (options.body !== undefined) headers.set('Content-Type', 'application/json')
+    if (method !== 'GET' && token) headers.set('X-CSRF-Token', token)
     try {
-      const response = await fetch(url, {
-        method,
-        credentials: 'include',
-        headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf() },
-        body: body === undefined ? undefined : JSON.stringify(body),
-        signal: controller.signal,
+      const response = await fetch(base.replace(/\/$/, '') + path, {
+        method, headers, credentials: 'same-origin', cache: 'no-store', signal: controller.signal,
+        body: options.body === undefined ? undefined : JSON.stringify(options.body),
       })
-
-      const payload = await response.text()
-      let data: unknown = null
-
-      if (payload) {
-        try {
-          data = JSON.parse(payload)
-        } catch {
-          if (response.ok) {
-            throw new ApiError(response.status, 'The server returned an invalid response')
-          }
-        }
+      const raw = await response.text()
+      let data: unknown
+      try { data = raw ? JSON.parse(raw) : null } catch {
+        if (response.ok) throw new ApiError(response.status, 'Invalid server response')
       }
-
       if (!response.ok) {
-        const detail =
-          data && typeof data === 'object' && 'detail' in data
-            ? (data as { detail?: unknown }).detail
-            : undefined
-        throw new ApiError(response.status, typeof detail === 'string' ? detail : 'Request failed')
+        // An older request must not invalidate a newly authenticated session.
+        if (response.status === 401 && !controller.signal.aborted && token === csrf()) unauthorized()
+        const detail = data && typeof data === 'object' && 'detail' in data ? data.detail : null
+        throw new ApiError(response.status, typeof detail === 'string' ? detail : 'Request failed (' + response.status + ')')
       }
-
+      if (data === undefined) throw new ApiError(response.status, 'Invalid server response')
       return data as T
+    } catch (error) {
+      if (error instanceof ApiError || options.signal?.aborted) throw error
+      throw new ApiError(0, timedOut ? 'Request timed out. Please retry.' : 'Cannot reach the server. Check your connection.')
     } finally {
-      clearTimeout(timeout)
+      clearTimeout(timer)
+      options.signal?.removeEventListener('abort', cancel)
     }
   }
 }

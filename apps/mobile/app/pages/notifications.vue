@@ -1,56 +1,26 @@
 <script setup lang="ts">
-import { Bell } from 'lucide-vue-next'
 import type { Notice } from '../../../../packages/types'
-const store = useCompanion(),
-  items = ref<Notice[]>([]),
-  loading = ref(true),
-  error = ref('')
-async function load() {
-  loading.value = true
+import { demoNotices } from '../utils/demo'
+const session = useSession()
+const { data, pending, error, reload } = useResource<Notice[]>(signal => session.state === 'demo' ? Promise.resolve(demoNotices.map(item => ({ ...item }))) : session.api('/notifications', { signal }))
+const busy = ref(false)
+const actionError = ref('')
+async function mark(item: Notice) {
+  if (busy.value || item.read) return
+  busy.value = true
+  actionError.value = ''
   try {
-    items.value = await store.notifications()
-    error.value = ''
-  } catch (e) {
-    error.value = (e as Error).message
-  } finally {
-    loading.value = false
-  }
+    if (session.state === 'live') await session.api('/notifications/' + item.id + '/read', { method: 'PUT' })
+    data.value = data.value?.map(row => row.id === item.id ? { ...row, read: true } : row) ?? []
+  } catch (cause) { actionError.value = (cause as Error).message }
+  finally { busy.value = false }
 }
-async function read(item: Notice) {
-  try {
-    if (!store.demo) await store.api('/v1/notifications/' + item.id + '/read', 'POST')
-    item.read = true
-  } catch (e) {
-    store.message((e as Error).message)
-  }
-}
-onMounted(load)
 </script>
 <template>
-  <section class="page">
-    <span class="eyebrow">STAY IN THE LOOP</span>
-    <h1>Notifications</h1>
-    <AsyncState :loading="loading" :error="error" @retry="load"
-      ><button
-        v-for="item in items"
-        :key="item.id"
-        class="notice panel"
-        :class="{ unread: !item.read }"
-        @click="read(item)"
-      >
-        <Bell :size="20" /><span
-          ><strong>{{ item.title }}</strong
-          ><small
-            >{{ new Date(item.date).toLocaleString() }} ·
-            {{ item.read ? 'Read' : 'Tap to mark read' }}</small
-          ></span
-        >
-      </button>
-      <div v-if="!items.length" class="empty panel">
-        <Bell />
-        <h2>You're all caught up</h2>
-        <p>Verified provider events and sync updates will appear here.</p>
-      </div></AsyncState
-    >
+  <section class="stack page-stack"><div class="page-intro"><span class="eyebrow">Activity center</span><h1>Notifications</h1></div><p class="muted">In-app notices only; device push is not configured.</p>
+    <p v-if="actionError" role="alert" class="error">{{ actionError }}</p>
+    <ResourceState :pending="pending" :error="error" @retry="reload">
+      <div class="stack motion-stagger"><div v-for="item in data || []" :key="item.id" class="panel stack notice-card" :class="{ 'notice-read': item.read }"><span v-if="!item.read" class="eyebrow">New activity</span><h2>{{ item.title }}</h2><small>{{ new Date(item.date).toLocaleString() }}</small><button v-if="!item.read" :disabled="busy" @click="mark(item)">Mark read</button><small v-else>Read</small></div><p v-if="!data?.length" class="muted">No notifications.</p></div>
+    </ResourceState>
   </section>
 </template>

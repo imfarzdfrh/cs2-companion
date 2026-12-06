@@ -1,107 +1,52 @@
 <script setup lang="ts">
-import { House, ChartNoAxesCombined, Crosshair, Box, UserRound, Bell, ArrowLeft } from 'lucide-vue-next'
-
-const store = useCompanion()
+import { House, ChartNoAxesCombined, Crosshair, Box, UserRound, Bell, ArrowRight, ShieldCheck } from 'lucide-vue-next'
+const session = useSession()
 const route = useRoute()
-const shellReady = ref(false)
-
+const router = useRouter()
 const tabs = [
-  { to: '/', label: 'Home', icon: House },
-  { to: '/stats', label: 'Stats', icon: ChartNoAxesCombined },
-  { to: '/matches', label: 'Matches', icon: Crosshair },
-  { to: '/inventory', label: 'Inventory', icon: Box },
-  { to: '/profile', label: 'Profile', icon: UserRound },
+  { path: '/', name: 'Home', icon: House }, { path: '/stats', name: 'Stats', icon: ChartNoAxesCombined },
+  { path: '/matches', name: 'Matches', icon: Crosshair }, { path: '/inventory', name: 'Catalog', icon: Box },
+  { path: '/profile', name: 'Profile', icon: UserRound },
 ]
-
-const isWelcome = computed(() => route.path === '/welcome')
-const isMatchDetail = computed(() => /^\/matches\/[^/]+$/.test(route.path))
-
+const activeTab = computed(() => tabs.findIndex(tab => tab.path === '/' ? route.path === '/' : route.path === tab.path || route.path.startsWith(tab.path + '/')))
+let media: MediaQueryList | undefined
 onMounted(async () => {
-  try {
-    await store.init(isWelcome.value)
-    if (!store.profile && !store.demo && !isWelcome.value) {
-      await navigateTo('/welcome', { replace: true })
-    }
-  } finally {
-    shellReady.value = true
-  }
+  session.initTheme()
+  media = window.matchMedia('(prefers-color-scheme: dark)')
+  media.addEventListener('change', session.applyTheme)
+  const completed = route.query.login === 'complete'
+  await session.bootstrap(completed)
+  if (completed) await router.replace('/')
 })
-
-watch(
-  () => route.path,
-  async (path) => {
-    if (!shellReady.value || path === '/welcome') return
-    if (!store.profile && !store.demo) {
-      await navigateTo('/welcome', { replace: true })
-    }
-  }
-)
+onUnmounted(() => media?.removeEventListener('change', session.applyTheme))
+function demo() {
+  session.startDemo()
+  void router.replace('/')
+}
 </script>
-
 <template>
-  <div class="app-frame">
-    <div class="phone-content">
-      <template v-if="shellReady && store.ready">
-        <header v-if="!isWelcome" class="app-header">
-          <NuxtLink
-            v-if="isMatchDetail"
-            to="/matches"
-            class="header-back"
-            aria-label="Back to matches"
-          >
-            <ArrowLeft :size="21" />
-          </NuxtLink>
-          <NuxtLink v-else to="/" class="wordmark" aria-label="CS2 Companion home">
-            CS2<span>COMPANION</span>
-          </NuxtLink>
-          <NuxtLink to="/notifications" class="icon-button" aria-label="Notifications">
-            <Bell :size="21" />
-          </NuxtLink>
-        </header>
-
-        <div v-if="store.demo && !isWelcome" class="demo-strip">
-          <span class="status-dot" />
-          <span>DEMO MODE · SAMPLE DATA</span>
-          <NuxtLink to="/welcome">Connect account ↗</NuxtLink>
-        </div>
-
-        <div v-else-if="store.connectionIssue && !isWelcome" class="connection-strip" role="status">
-          <span class="status-dot muted" />
-          <span>Server unavailable · showing connection options</span>
-          <NuxtLink to="/welcome">Details</NuxtLink>
-        </div>
-
-        <main id="main-content">
-          <NuxtPage />
-        </main>
-
-        <nav v-if="!isWelcome" class="bottom-nav" aria-label="Main navigation">
-          <NuxtLink
-            v-for="tab in tabs"
-            :key="tab.to"
-            :to="tab.to"
-            :class="{
-              selected: route.path === tab.to || (tab.to !== '/' && route.path.startsWith(tab.to)),
-            }"
-            :aria-current="
-              route.path === tab.to || (tab.to !== '/' && route.path.startsWith(tab.to))
-                ? 'page'
-                : undefined
-            "
-          >
-            <component :is="tab.icon" :size="21" />
-            <span>{{ tab.label }}</span>
-          </NuxtLink>
-        </nav>
-      </template>
-
-      <div v-else class="boot" role="status" aria-live="polite">
-        <span class="brand-mark">//</span>
-        <span class="boot-spinner" aria-hidden="true" />
-        <p>Preparing your companion…</p>
-      </div>
-    </div>
-
-    <div v-if="store.toast" class="toast" role="status">{{ store.toast }}</div>
+  <div class="shell" :class="{ 'in-app': session.state === 'live' || session.state === 'demo' }">
+    <section v-if="session.state === 'booting'" class="welcome" role="status"><span class="brand-mark">C2</span><h1>CS2 Companion</h1><p class="muted">Checking session…</p><div class="skeleton" aria-hidden="true" /></section>
+    <section v-else-if="session.state === 'guest' || session.state === 'offline'" class="welcome welcome-enter">
+      <div class="brand"><span class="brand-mark">C2</span><span class="brand-label">CS2 Companion<small>INDEPENDENT COMPANION</small></span></div>
+      <div class="welcome-art" aria-hidden="true"><WelcomeArtwork /></div>
+      <span class="eyebrow">Your next round starts here</span><h1>Your game.<br />Your progress.</h1>
+      <p class="muted">Track FACEIT statistics and matches or explore the offline sample experience.</p>
+      <p v-if="session.issue" class="panel error" role="alert">{{ session.issue }}</p>
+      <p v-if="session.native" class="muted">Native account login is not available. Use the web app for real accounts.</p>
+      <div v-if="!session.native" class="welcome-actions"><button v-if="session.state === 'offline'" @click="session.bootstrap(true)">Retry connection</button>
+      <button v-else class="primary" @click="session.beginLogin()"><ShieldCheck :size="19" />Continue with Steam<ArrowRight :size="17" /></button></div>
+      <button @click="demo">Explore demo</button>
+      <small>No Steam password is collected by this app.</small>
+    </section>
+    <template v-else>
+      <a class="skip-link" href="#main-content">Skip to content</a><div class="header-region"><MobileGameBanner v-if="route.path === '/'" /><header class="app-header"><NuxtLink class="brand" to="/"><span class="brand-mark">C2</span><span class="brand-label">CS2 Companion<small>PLAYER INTELLIGENCE</small></span></NuxtLink><NuxtLink class="icon-button" to="/notifications" aria-label="Notifications"><Bell :size="22" /></NuxtLink></header></div>
+      <div v-if="session.state === 'demo'" class="banner"><span class="status-dot" aria-hidden="true" />DEMO MODE · SAMPLE DATA</div>
+      <main id="main-content" tabindex="-1"><NuxtPage :key="session.state + ':' + (session.profile?.id ?? '')" /></main>
+      <nav class="app-nav" aria-label="Main navigation" :style="{ '--nav-index': Math.max(0, activeTab) }">
+        <span class="nav-indicator" :class="{ 'nav-indicator-hidden': activeTab < 0 }" aria-hidden="true" />
+        <NuxtLink v-for="(tab, index) in tabs" :key="tab.path" :to="tab.path" :class="{ active: activeTab === index }"><component :is="tab.icon" :size="20" /><span>{{ tab.name }}</span></NuxtLink>
+      </nav>
+    </template>
   </div>
 </template>
