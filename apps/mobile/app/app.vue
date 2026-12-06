@@ -8,6 +8,7 @@ const tabs = [
   { path: '/matches', name: 'Matches', icon: Crosshair }, { path: '/inventory', name: 'Catalog', icon: Box },
   { path: '/profile', name: 'Profile', icon: UserRound },
 ]
+const activeTab = computed(() => tabs.findIndex(tab => tab.path === '/' ? route.path === '/' : route.path === tab.path || route.path.startsWith(tab.path + '/')))
 let media: MediaQueryList | undefined
 onMounted(async () => {
   session.initTheme()
@@ -26,7 +27,7 @@ function demo() {
 <template>
   <div class="shell" :class="{ 'in-app': session.state === 'live' || session.state === 'demo' }">
     <section v-if="session.state === 'booting'" class="welcome" role="status"><span class="brand-mark">C2</span><h1>CS2 Companion</h1><p class="muted">Checking session…</p><div class="skeleton" aria-hidden="true" /></section>
-    <section v-else-if="session.state === 'guest' || session.state === 'offline'" class="welcome">
+    <section v-else-if="session.state === 'guest' || session.state === 'offline'" class="welcome welcome-enter">
       <div class="brand"><span class="brand-mark">C2</span><span class="brand-label">CS2 Companion<small>INDEPENDENT COMPANION</small></span></div>
       <div class="welcome-art" aria-hidden="true"><WelcomeArtwork /></div>
       <span class="eyebrow">Your next round starts here</span><h1>Your game.<br />Your progress.</h1>
@@ -42,8 +43,9 @@ function demo() {
       <a class="skip-link" href="#main-content">Skip to content</a><header class="app-header"><NuxtLink class="brand" to="/"><span class="brand-mark">C2</span><span class="brand-label">CS2 Companion<small>PLAYER INTELLIGENCE</small></span></NuxtLink><NuxtLink class="icon-button" to="/notifications" aria-label="Notifications"><Bell :size="22" /></NuxtLink></header>
       <div v-if="session.state === 'demo'" class="banner"><span class="status-dot" aria-hidden="true" />DEMO MODE · SAMPLE DATA</div>
       <main id="main-content" tabindex="-1"><NuxtPage :key="session.state + ':' + (session.profile?.id ?? '')" /></main>
-      <nav class="app-nav" aria-label="Main navigation">
-        <NuxtLink v-for="tab in tabs" :key="tab.path" :to="tab.path" :class="{ active: tab.path === '/' ? route.path === '/' : route.path.startsWith(tab.path) }"><component :is="tab.icon" :size="20" /><span>{{ tab.name }}</span></NuxtLink>
+      <nav class="app-nav" aria-label="Main navigation" :style="{ '--nav-index': Math.max(0, activeTab) }">
+        <span class="nav-indicator" :class="{ 'nav-indicator-hidden': activeTab < 0 }" aria-hidden="true" />
+        <NuxtLink v-for="(tab, index) in tabs" :key="tab.path" :to="tab.path" :class="{ active: activeTab === index }"><component :is="tab.icon" :size="20" /><span>{{ tab.name }}</span></NuxtLink>
       </nav>
     </template>
   </div>

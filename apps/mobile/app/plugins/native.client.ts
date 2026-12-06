@@ -2,6 +2,7 @@ import { Capacitor } from '@capacitor/core'
 import { App } from '@capacitor/app'
 export default defineNuxtPlugin(() => {
   if (!Capacitor.isNativePlatform()) return
+  document.documentElement.classList.add('native-shell')
   const router = useRouter()
   function open(url: string) {
     // Only the explicit, non-authentication notification route is supported.

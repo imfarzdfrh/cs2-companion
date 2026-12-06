@@ -1,0 +1,94 @@
+/* Native-feeling motion. Prefer compositor-friendly opacity/transform;
+   no scroll hijacking, perpetual decoration, or JS animation loops. */
+.app-page-enter-active {
+  transition: opacity var(--motion-normal) var(--ease-out),
+    transform var(--motion-normal) var(--ease-out);
+}
+.app-page-enter-from { opacity: .5; transform: translateY(9px); }
+/* Do not delay new page rendering behind an exit animation. */
+.app-page-leave-active { transition: none; }
+
+@keyframes rise-in {
+  from { opacity: .55; transform: translateY(7px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@keyframes artwork-in {
+  from { opacity: .7; transform: translateY(7px) scale(.97); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+@keyframes chart-draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+@keyframes heart-confirm {
+  0% { transform: scale(.85); }
+  55% { transform: scale(1.19); }
+  100% { transform: scale(1); }
+}
+.welcome-enter > * { animation: rise-in var(--motion-normal) var(--ease-out) backwards; }
+.welcome-enter > :nth-child(2) { animation-delay: 35ms; }
+.welcome-enter > :nth-child(3), .welcome-enter > :nth-child(4) { animation-delay: 65ms; }
+.welcome-enter > :nth-child(5), .welcome-enter > :nth-child(6) { animation-delay: 95ms; }
+.welcome-enter .welcome-figure { animation: artwork-in var(--motion-emphasis) var(--ease-out) backwards; }
+
+.resource-ready, .resource-error { animation: rise-in var(--motion-normal) var(--ease-out); }
+.motion-stagger > :nth-child(-n+5) { animation: rise-in var(--motion-normal) var(--ease-out) backwards; }
+.motion-stagger > :nth-child(2) { animation-delay: 25ms; }
+.motion-stagger > :nth-child(3) { animation-delay: 50ms; }
+.motion-stagger > :nth-child(4) { animation-delay: 75ms; }
+.motion-stagger > :nth-child(5) { animation-delay: 100ms; }
+/* Filtering enters smoothly but removal is immediate to avoid stale focus/click targets. */
+.skin-card-enter-active, .match-item-enter-active {
+  transition: opacity var(--motion-normal) var(--ease-out), transform var(--motion-normal) var(--ease-out);
+}
+.skin-card-enter-from, .match-item-enter-from { opacity: .45; transform: translateY(6px) scale(.985); }
+.skin-card-move, .match-item-move { transition: transform var(--motion-normal) var(--ease-out); }
+.skin-card-leave-active, .match-item-leave-active { transition: none; }
+.chart-line { stroke-dasharray: 1; stroke-dashoffset: 0; animation: chart-draw var(--motion-emphasis) var(--ease-out) backwards; }
+
+button, .button, .icon-button, a.panel, .app-nav a {
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  transition: transform var(--motion-fast) var(--ease-out),
+    background-color var(--motion-fast) var(--ease-standard),
+    border-color var(--motion-fast) var(--ease-standard),
+    color var(--motion-fast) var(--ease-standard);
+}
+button:active:not(:disabled), .button:active, .icon-button:active, a.panel:active { transform: scale(.975); }
+.app-nav a svg { transition: transform var(--motion-normal) var(--ease-out); }
+.app-nav a:active svg { transform: scale(.88); }
+.app-nav a.active svg { transform: translateY(-2px); }
+.app-nav a.active:active svg { transform: translateY(-2px) scale(.88); }
+.nav-indicator { display: none; }
+@media (max-width: 899px) {
+  .app-nav { isolation: isolate; }
+  .app-nav a { z-index: 1; }
+  .app-nav a.active { background: transparent; }
+  .app-nav a.active::before { content: none; }
+  .nav-indicator {
+    display: block; position: absolute; pointer-events: none; z-index: 0;
+    top: .45rem; left: .25rem; height: 51px;
+    width: calc((100% - .5rem) / 5);
+    border-radius: 10px; background: var(--accent-soft);
+    transform: translateX(calc(var(--nav-index, 0) * 100%));
+    transition: transform var(--motion-normal) var(--ease-out), opacity var(--motion-fast) var(--ease-out);
+  }
+  .nav-indicator::before {
+    content: ''; position: absolute; left: calc(50% - 12px); top: 0;
+    width: 24px; height: 2px; border-radius: 2px; background: var(--accent);
+  }
+  .nav-indicator-hidden { opacity: 0; }
+}
+.favorite-button { gap: .35rem; }
+.favorite-button svg { color: var(--muted); transition: color var(--motion-fast), fill var(--motion-fast); }
+.favorite-button[aria-pressed=true] { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
+.favorite-button .favorite-heart-on { color: var(--accent); fill: currentColor; animation: heart-confirm var(--motion-normal) var(--ease-out); }
+.notice-card { transition: border-color var(--motion-normal), background-color var(--motion-normal); }
+.notice-card.notice-read { background: var(--panel-raised); }
+input:not([type=checkbox]), select { transition: border-color var(--motion-fast), background-color var(--motion-fast); }
+input:not([type=checkbox]):focus, select:focus { border-color: var(--accent); }
+.native-shell, .native-shell body { overscroll-behavior-y: none; }
+/* The system preference changes live, with no JS listeners or app restart. */
+@media (prefers-reduced-motion: reduce) {
+  .app-page-enter-from, .skin-card-enter-from, .match-item-enter-from { opacity: 1; transform: none; }
+  .chart-line { stroke-dashoffset: 0; }
+  .app-nav a.active svg, .app-nav a:active svg, .app-nav a.active:active svg,
+  button:active:not(:disabled), .button:active, .icon-button:active, a.panel:active { transform: none; }
+}

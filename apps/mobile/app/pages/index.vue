@@ -15,7 +15,7 @@ const matches = useResource<MatchPage>(signal => !linked.value ? Promise.resolve
       <ResourceState :pending="stats.pending.value" :error="stats.error.value" @retry="stats.reload()"><StatsGrid v-if="stats.data.value" :stats="stats.data.value" /></ResourceState>
       <div class="section-head"><h2>Recent matches</h2><NuxtLink to="/matches">View all</NuxtLink></div>
       <ResourceState :pending="matches.pending.value" :error="matches.error.value" @retry="matches.reload()">
-        <div class="stack"><MatchCard v-for="item in matches.data.value?.items || []" :key="item.id" :match="item" /><p v-if="!matches.data.value?.items.length" class="muted">No matches found.</p></div>
+        <div class="stack motion-stagger"><MatchCard v-for="item in matches.data.value?.items || []" :key="item.id" :match="item" /><p v-if="!matches.data.value?.items.length" class="muted">No matches found.</p></div>
       </ResourceState>
     </template>
     <NuxtLink class="panel match promo-card" to="/inventory"><div class="stack"><span class="eyebrow">CS2 skins</span><h2>Discover the catalog</h2><small>Explore real skins and favorites →</small></div><img src="/skins/ak47-redline.png" alt="" /></NuxtLink>

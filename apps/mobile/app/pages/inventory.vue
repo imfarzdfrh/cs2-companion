@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Heart } from 'lucide-vue-next'
 import type { CatalogItem } from '../../../../packages/types'
 import { demoCatalog } from '../utils/demo'
 const session = useSession()
@@ -42,10 +43,10 @@ async function toggle(id: string) {
     <div class="segmented" role="group" aria-label="Weapon category"><button v-for="kind in ['All', 'Rifle', 'Sniper']" :key="kind" :aria-pressed="category === kind" @click="category = kind">{{ kind }}</button></div><label class="row">Favorites only<input v-model="onlyFavorites" type="checkbox" /></label>
     <p v-if="actionError" class="error" role="alert">{{ actionError }}</p>
     <ResourceState :pending="pending" :error="error" @retry="reload">
-      <div class="catalog-grid">
-        <div v-for="item in filtered" :key="item.id" class="panel catalog-card"><img :src="item.image" :alt="item.name + ' skin'" class="catalog-image" decoding="async" /><h2>{{ item.name }}</h2><small>{{ item.weapon }}</small><button :disabled="busy" :aria-pressed="favorites.includes(item.id)" @click="toggle(item.id)">{{ favorites.includes(item.id) ? 'Remove favorite' : 'Add favorite' }}</button></div>
+      <TransitionGroup tag="div" name="skin-card" class="catalog-grid motion-stagger">
+        <div v-for="item in filtered" :key="item.id" class="panel catalog-card"><img :src="item.image" :alt="item.name + ' skin'" class="catalog-image" decoding="async" /><h2>{{ item.name }}</h2><small>{{ item.weapon }}</small><button class="favorite-button" :disabled="busy" :aria-pressed="favorites.includes(item.id)" @click="toggle(item.id)"><Heart :size="16" aria-hidden="true" :class="{ 'favorite-heart-on': favorites.includes(item.id) }" />{{ favorites.includes(item.id) ? 'Remove favorite' : 'Add favorite' }}</button></div>
         
-      </div><p v-if="!filtered.length" class="empty">No matching items.</p>
+      </TransitionGroup><p v-if="!filtered.length" class="empty">No matching items.</p>
     </ResourceState>
   </section>
 </template>

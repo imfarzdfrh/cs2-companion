@@ -17,6 +17,11 @@
   --radius: 16px;
   --radius-sm: 10px;
   --space: 16px;
+  --motion-fast: 140ms;
+  --motion-normal: 240ms;
+  --motion-emphasis: 420ms;
+  --ease-out: cubic-bezier(.22, 1, .36, 1);
+  --ease-standard: cubic-bezier(.2, .75, .25, 1);
   font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   color-scheme: dark;
 }
