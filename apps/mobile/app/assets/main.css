@@ -40,10 +40,8 @@ main { padding: 1.4rem 1rem calc(106px + env(safe-area-inset-bottom, 0px)); min-
 .metric-card { display: grid; gap: .5rem; min-height: 112px; align-content: space-between; }
 .metric-label { display: flex; align-items: center; gap: .45rem; color: var(--muted); font-size: .83rem; font-weight: 650; }
 .metric-label svg { color: var(--accent); }
-.elo-card { grid-column: span 2; display: grid; grid-template-columns: 1fr auto; min-height: 140px; background: linear-gradient(120deg, var(--accent-soft), transparent 65%), var(--panel); }
-.elo-card .metric { font-size: clamp(2.5rem, 9vw, 3.6rem); color: var(--accent); }
-.elo-level { align-self: center; display: grid; place-items: center; width: 68px; height: 68px; border: 2px solid var(--accent); border-radius: 20px; background: var(--accent-soft); font-size: 1.6rem; font-weight: 850; }
-.elo-level small { font-size: .65rem; font-weight: 700; }
+.elo-card { grid-column: span 2; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: .6rem; min-height: 156px; background: linear-gradient(120deg, var(--accent-soft), transparent 65%), var(--panel); }
+.elo-card .metric { font-size: clamp(2rem, 8vw, 3.6rem); overflow-wrap: anywhere; color: var(--accent); }
 .app-nav { position: fixed; bottom: 0; left: 50%; transform: translateX(-50%); width: min(100%, 76rem); display: grid; grid-template-columns: repeat(5,minmax(0,1fr)); background: var(--panel); border: 1px solid var(--border); padding: .45rem .25rem calc(.5rem + env(safe-area-inset-bottom,0px)); z-index: 5; box-shadow: 0 -12px 30px #00000015; }
 .app-nav a { position: relative; min-height: 51px; display: grid; justify-items: center; align-content: center; gap: .2rem; color: var(--muted); font-size: .68rem; text-decoration: none; border-radius: 10px; }
 .app-nav a.active { color: var(--accent); background: var(--accent-soft); font-weight: 750; }

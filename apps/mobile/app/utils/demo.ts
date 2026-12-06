@@ -1,5 +1,5 @@
 import type { Stats, Match, MatchDetail, CatalogItem, Snapshot, Notice } from '../../../../packages/types'
-export const demoStats: Stats = { source: 'demo', elo: 1842, level: 8, kd: 1.24, winRate: 56, hs: 48, matches: 248 }
+export const demoStats: Stats = { source: 'demo', elo: 1842, level: 9, kd: 1.24, winRate: 56, hs: 48, matches: 248 }
 export const demoMatches: Match[] = [
   { id: 'demo-1', map: 'Dust II', result: 'Victory', status: 'FINISHED', date: 1792317600, score: { faction1: 13, faction2: 9 } },
   { id: 'demo-2', map: 'Mirage', result: 'Defeat', status: 'FINISHED', date: 1792231200, score: { faction1: 8, faction2: 13 } },

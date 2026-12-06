@@ -13,7 +13,7 @@ const features = [
       <div class="hero-copy"><span class="eyebrow">Independent CS2 companion / V2 preview</span><h1>Your game.<br /><span>Your progress.</span></h1><p>A focused home for FACEIT analytics, match history and the moments that make your next round better.</p><div class="hero-actions"><a class="button" :href="config.public.mobileUrl">Open companion</a><NuxtLink class="button secondary" to="/download">Get the app</NuxtLink></div><p><small>Steam web sign-in · Explicit offline demo · No passwords collected</small></p></div>
       <div class="preview" aria-label="Illustrative dashboard preview, not live data">
         <div class="preview-top"><span class="eyebrow">Player overview</span><small>SAMPLE DATA</small></div><h2>Performance</h2><small>Illustrative dashboard</small>
-        <div class="preview-elo"><div><small>FACEIT ELO</small><strong>1842</strong></div><div class="level">8<br /><small>LEVEL</small></div></div>
+        <div class="preview-elo"><div><small>FACEIT ELO</small><strong>1842</strong></div><div class="level">9<br /><small>LEVEL</small></div></div>
         <div class="preview-metrics"><div><small>K/D</small><strong>1.24</strong></div><div><small>WIN RATE</small><strong>56%</strong></div><div><small>HS</small><strong>48%</strong></div></div>
         <svg class="preview-chart" viewBox="0 0 320 90" role="img" aria-label="Illustrative ELO trend"><path d="M0 70H320 M0 40H320 M0 10H320" fill="none" stroke="currentColor" opacity=".14" /><path d="M0 76L42 61L82 66L128 45L165 52L210 31L248 35L285 12L320 18V90H0Z" fill="currentColor" opacity=".10" /><path d="M0 76L42 61L82 66L128 45L165 52L210 31L248 35L285 12L320 18" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linejoin="round" /></svg>
       </div>

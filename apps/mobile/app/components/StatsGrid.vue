@@ -13,7 +13,7 @@ const metrics = computed(() => [
   <div class="metrics motion-stagger">
     <div class="panel elo-card">
       <div class="stack"><div class="metric-label"><Percent :size="16" /> FACEIT rating</div><div class="metric">{{ stats.elo ?? '—' }}</div><small>{{ stats.source === 'demo' ? 'Sample ELO' : 'Provider ELO' }}</small></div>
-      <div class="elo-level"><span>{{ stats.level ?? '—' }}</span><small>LEVEL</small></div>
+      <LevelGauge :level="stats.level" />
     </div>
     <div v-for="metric in metrics" :key="metric.label" class="panel metric-card">
       <div class="metric-label"><component :is="metric.icon" :size="16" />{{ metric.label }}</div>
