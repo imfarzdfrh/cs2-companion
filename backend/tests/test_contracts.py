@@ -39,11 +39,11 @@ def test_session_and_csrf(client):
     assert client.get("/api/v2/stats").status_code == 401
     client.cookies.set(SESSION_COOKIE, "test-token")
     assert client.get("/api/v2/session").json()["user"]["steamId"] == "76561198000000000"
-    assert client.put("/api/v2/favorites/amber").status_code == 403
+    assert client.put("/api/v2/favorites/ak47-redline").status_code == 403
     headers = {"X-CSRF-Token": "test-csrf"}
-    assert client.put("/api/v2/favorites/amber", headers=headers).status_code == 200
-    assert client.put("/api/v2/favorites/amber", headers=headers).status_code == 200
-    assert client.get("/api/v2/favorites").json() == ["amber"]
+    assert client.put("/api/v2/favorites/ak47-redline", headers=headers).status_code == 200
+    assert client.put("/api/v2/favorites/ak47-redline", headers=headers).status_code == 200
+    assert client.get("/api/v2/favorites").json() == ["ak47-redline"]
     assert client.post("/api/v2/auth/logout", headers=headers).status_code == 200
     assert client.get("/api/v2/session").json() == {"user": None}
 
@@ -76,3 +76,15 @@ def test_provider_boundary():
         assert error.value.status_code == 503
     finally:
         service.close()
+
+
+def test_catalog_uses_real_skin_ids_and_local_images(client):
+    items = client.get("/api/v2/catalog").json()
+    assert [(item["id"], item["name"]) for item in items] == [
+        ("ak47-redline", "AK-47 | Redline"),
+        ("awp-asiimov", "AWP | Asiimov"),
+        ("m4a1s-printstream", "M4A1-S | Printstream"),
+    ]
+    assert all(item["image"] == "/skins/" + item["id"] + ".png" for item in items)
+    client.cookies.set(SESSION_COOKIE, "test-token")
+    assert client.put("/api/v2/favorites/amber", headers={"X-CSRF-Token": "test-csrf"}).status_code == 404

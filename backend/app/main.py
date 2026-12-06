@@ -50,7 +50,7 @@ def create_app():
     @app.get("/api/v2/capabilities")
     def capabilities():
         return {"steamWeb": True, "faceit": bool(settings.faceit_api_key),
-                "inventory": "concept-only", "nativeLogin": False, "push": False,
+                "inventory": "curated-catalog", "nativeLogin": False, "push": False,
                 "remoteAccept": False}
 
     return app

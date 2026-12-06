@@ -8,9 +8,9 @@ from app.api.contracts import CatalogItem, Notice
 
 router = APIRouter()
 CATALOG = [
-    CatalogItem(id="amber", name="Amber Circuit", weapon="Rifle", image="/art/rifle.svg"),
-    CatalogItem(id="blue", name="Midnight Signal", weapon="Sniper", image="/art/sniper.svg"),
-    CatalogItem(id="gold", name="Golden Hour", weapon="Rifle", image="/art/rifle.svg"),
+    CatalogItem(id="ak47-redline", name="AK-47 | Redline", weapon="Rifle", image="/skins/ak47-redline.png"),
+    CatalogItem(id="awp-asiimov", name="AWP | Asiimov", weapon="Sniper", image="/skins/awp-asiimov.png"),
+    CatalogItem(id="m4a1s-printstream", name="M4A1-S | Printstream", weapon="Rifle", image="/skins/m4a1s-printstream.png"),
 ]
 
 
@@ -21,7 +21,7 @@ def catalog():
 
 @router.get("/favorites", response_model=list[str])
 def favorites(user: User = Depends(require_user), db: DBSession = Depends(db_session)):
-    return list(db.scalars(select(Favorite.item_id).where(Favorite.user_id == user.id)))
+    return list(db.scalars(select(Favorite.item_id).where(Favorite.user_id == user.id, Favorite.item_id.in_([item.id for item in CATALOG]))))
 
 
 @router.put("/favorites/{item_id}")

@@ -18,6 +18,6 @@ const matches = useResource<MatchPage>(signal => !linked.value ? Promise.resolve
         <div class="stack"><MatchCard v-for="item in matches.data.value?.items || []" :key="item.id" :match="item" /><p v-if="!matches.data.value?.items.length" class="muted">No matches found.</p></div>
       </ResourceState>
     </template>
-    <NuxtLink class="panel match promo-card" to="/inventory"><div class="stack"><span class="eyebrow">Concept collection</span><h2>Discover the catalog</h2><small>Explore illustrations and favorites →</small></div><img src="/art/rifle.svg" alt="" /></NuxtLink>
+    <NuxtLink class="panel match promo-card" to="/inventory"><div class="stack"><span class="eyebrow">CS2 skins</span><h2>Discover the catalog</h2><small>Explore real skins and favorites →</small></div><img src="/skins/ak47-redline.png" alt="" /></NuxtLink>
   </section>
 </template>

@@ -4,7 +4,7 @@ A clean, modular rewrite of the application runtime, not a certified production 
 The old implementation remains available on main until this draft is accepted.
 Nuxt mobile SPA, independent Nuxt SSR website, FastAPI modular monolith, PostgreSQL,
 Alembic, and same-origin browser API. Existing lockfiles, database migration baseline,
-Android shell, and original artwork are intentionally retained.
+Android shell, and original artwork are intentionally retained. The skin catalog uses locally bundled in-game renders; see [asset provenance](docs/SKIN_ASSETS.md).
 
 ## Run locally
 
@@ -53,7 +53,7 @@ cd backend && pytest -q
 ## Feature status
 
 - Explicit offline demo, browser session, Steam OpenID verification, public FACEIT association.
-- Typed statistics, matches, snapshots, concept catalog, favorites and in-app notices.
+- Typed statistics, matches, snapshots, curated CS2 skin catalog, favorites and in-app notices.
 - Provider adapters and webhook intake require credentials and actual end-to-end testing.
 - Native Android demo shell only; native login, FCM, real inventory, market prices and remote
   match acceptance are deliberately unavailable.

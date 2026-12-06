@@ -20,8 +20,8 @@ test('demo starts and persists without API calls after reload', async ({ page })
   await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('link', { name: 'Catalog', exact: true }).click()
   await page.getByRole('button', { name: 'Add favorite' }).first().click()
   await page.getByRole('checkbox', { name: 'Favorites only' }).check()
-  await expect(page.getByRole('heading', { name: 'Amber Circuit' })).toBeVisible()
-  await expect(page.getByRole('heading', { name: 'Midnight Signal' })).toHaveCount(0)
+  await expect(page.getByRole('heading', { name: 'AK-47 | Redline' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'AWP | Asiimov' })).toHaveCount(0)
 })
 
 test('successful login callback overrides saved demo state', async ({ page }) => {
@@ -80,8 +80,8 @@ test('match result and catalog category filters are functional', async ({ page }
   await expect(page.getByRole('link', { name: /Mirage/ })).toHaveCount(0)
   await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('link', { name: 'Catalog', exact: true }).click()
   await page.getByRole('button', { name: 'Sniper', exact: true }).click()
-  await expect(page.getByRole('heading', { name: 'Midnight Signal' })).toBeVisible()
-  await expect(page.getByRole('heading', { name: 'Amber Circuit' })).toHaveCount(0)
+  await expect(page.getByRole('heading', { name: 'AWP | Asiimov' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'AK-47 | Redline' })).toHaveCount(0)
 })
 
 test('light theme persists and desktop navigation fits the screen', async ({ page }) => {
@@ -131,4 +131,20 @@ test('capture rendered mobile and desktop design evidence', async ({ page }, tes
   await page.goto('http://localhost:3001/')
   await expect(page.getByRole('heading', { name: /Your game/ })).toBeVisible()
   await page.screenshot({ path: testInfo.outputPath('website.png'), fullPage: true, animations: 'disabled' })
+})
+
+
+test('original skin renders load from bundled local PNG files without external requests', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('cs2-v2-demo', 'true'))
+  await page.route('**/*', route => new URL(route.request().url()).origin === 'http://localhost:3000' ? route.continue() : route.abort())
+  await page.goto('/inventory')
+  const images = page.locator('.catalog-image')
+  await expect(images).toHaveCount(3)
+  for (const [index, id] of ['ak47-redline', 'awp-asiimov', 'm4a1s-printstream'].entries()) {
+    await expect(images.nth(index)).toHaveAttribute('src', '/skins/' + id + '.png')
+    await expect.poll(() => images.nth(index).evaluate(element => (element as HTMLImageElement).naturalWidth)).toBeGreaterThan(100)
+  }
+  await page.getByRole('textbox', { name: 'Search catalog' }).fill('Printstream')
+  await expect(page.getByRole('heading', { name: 'M4A1-S | Printstream' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'AK-47 | Redline' })).toHaveCount(0)
 })

@@ -4,7 +4,7 @@ useSeoMeta({ title: 'CS2 Companion — Your game, your progress' })
 const features = [
   { mark: '01', title: 'Know your performance', description: 'Track available FACEIT lifetime statistics and observed ELO snapshots.' },
   { mark: '02', title: 'Every match counts', description: 'Review official provider records and player performance when connected.' },
-  { mark: '03', title: 'Explore on your terms', description: 'Browse a clearly labeled offline demo and concept catalog without an account.' },
+  { mark: '03', title: 'Explore on your terms', description: 'Browse a clearly labeled offline demo and curated CS2 skin catalog without an account.' },
 ]
 </script>
 <template>

@@ -12,7 +12,7 @@ HEADERS = {"X-CSRF-Token": "test-csrf"}
 
 def test_cross_origin_mutation_rejected(client):
     client.cookies.set(SESSION_COOKIE, "test-token")
-    result = client.put("/api/v2/favorites/amber",
+    result = client.put("/api/v2/favorites/ak47-redline",
                         headers={**HEADERS, "Origin": "https://untrusted.example"})
     assert result.status_code == 403
     assert client.get("/api/v2/favorites").json() == []
@@ -21,10 +21,10 @@ def test_cross_origin_mutation_rejected(client):
 def test_export_and_delete_require_authentication_and_confirmation(client):
     assert client.get("/api/v2/account/export").status_code == 401
     client.cookies.set(SESSION_COOKIE, "test-token")
-    assert client.put("/api/v2/favorites/amber", headers=HEADERS).status_code == 200
+    assert client.put("/api/v2/favorites/ak47-redline", headers=HEADERS).status_code == 200
     exported = client.get("/api/v2/account/export").json()
     assert exported["account"]["steamId"] == "76561198000000000"
-    assert exported["favorites"] == ["amber"]
+    assert exported["favorites"] == ["ak47-redline"]
     assert "test-token" not in str(exported)
     assert "test-csrf" not in str(exported)
     assert client.request("DELETE", "/api/v2/account", json={"confirmation": "DELETE"}).status_code == 403

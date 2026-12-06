@@ -78,9 +78,9 @@ input[type=checkbox] { width: 22px; height: 22px; accent-color: var(--accent); }
 .promo-card img { width: 100%; }
 .catalog-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: .7rem; }
 .catalog-card { display: grid; gap: .55rem; padding: .8rem; }
-.catalog-image { width: 100%; height: 106px; object-fit: contain; background: radial-gradient(ellipse,var(--accent-soft),transparent 72%),var(--input); border-radius: var(--radius-sm); }
+.catalog-image { width: 100%; height: auto; aspect-ratio: 4 / 3; object-fit: contain; padding: .2rem; background: radial-gradient(ellipse,var(--accent-soft),transparent 72%),var(--input); border-radius: var(--radius-sm); }
 .catalog-card button { padding: .5rem; font-size: .78rem; width: 100%; }
-.catalog-card h2 { overflow-wrap: anywhere; font-size: .98rem; }
+.catalog-card h2 { overflow-wrap: anywhere; font-size: .98rem; min-height: 2.6em; }
 .chart { width: 100%; height: auto; color: var(--accent); overflow: visible; }
 .chart-grid { stroke: var(--border); stroke-dasharray: 4 5; }
 .chart-axis { display: flex; justify-content: space-between; color: var(--muted); font-size: .72rem; gap: .5rem; }

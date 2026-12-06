@@ -16,4 +16,4 @@ The draft rewrite PR is not a public release.
 
 Do not treat a coded feature as verified until the exact commit and test run are recorded.
 Provider credentials must be stored outside Git; no fabricated live statistics or unsupported
-remote match acceptance. The current catalog contains original concept illustrations only.
+remote match acceptance. The curated catalog uses original CS2 skin renders, not personal inventory. Asset provenance and public redistribution review are documented in SKIN_ASSETS.md.

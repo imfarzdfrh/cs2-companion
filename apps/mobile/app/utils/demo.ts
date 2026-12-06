@@ -11,9 +11,9 @@ export function demoDetail(id: string): MatchDetail {
   return { ...match, players: [{ id: 'demo-player', nickname: 'Sample player', map: match.map, kills: 26, deaths: 18, assists: 7, kd: 1.44 }] }
 }
 export const demoCatalog: CatalogItem[] = [
-  { id: 'amber', name: 'Amber Circuit', weapon: 'Rifle', image: '/art/rifle.svg' },
-  { id: 'blue', name: 'Midnight Signal', weapon: 'Sniper', image: '/art/sniper.svg' },
-  { id: 'gold', name: 'Golden Hour', weapon: 'Rifle', image: '/art/rifle.svg' },
+  { id: 'ak47-redline', name: 'AK-47 | Redline', weapon: 'Rifle', image: '/skins/ak47-redline.png' },
+  { id: 'awp-asiimov', name: 'AWP | Asiimov', weapon: 'Sniper', image: '/skins/awp-asiimov.png' },
+  { id: 'm4a1s-printstream', name: 'M4A1-S | Printstream', weapon: 'Rifle', image: '/skins/m4a1s-printstream.png' },
 ]
 export function demoSnapshots(days: number): Snapshot[] {
   return [1680, 1740, 1720, 1790, 1842].map((elo, i) => ({
