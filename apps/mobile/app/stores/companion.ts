@@ -135,6 +135,12 @@ export const useCompanion = defineStore('companion', () => {
     return initTask
   }
 
+  function beginSteamLogin() {
+    // A successful full-page Steam redirect must restore the real session, not a saved demo.
+    demo.value = false
+    removeStorage('cs2-demo')
+  }
+
   function startDemo() {
     demo.value = true
     profile.value = null
@@ -269,6 +275,7 @@ export const useCompanion = defineStore('companion', () => {
     refreshProfile,
     setTheme,
     startDemo,
+    beginSteamLogin,
     logout,
     toggleFavorite,
     stats,

@@ -157,3 +157,14 @@ test('brand splash leads to Steam sign in and demo', async ({ page }) => {
   await expect(page.getByRole('link', { name: 'Continue with Steam' })).toHaveAttribute('href', /\/v1\/auth\/steam$/)
   await expect(page.getByRole('button', { name: 'Explore demo' })).toBeVisible()
 })
+
+test('Steam sign in clears saved demo before leaving the app', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('cs2-demo', 'true'))
+  await page.goto('/welcome')
+  const steam = page.getByRole('link', { name: 'Continue with Steam' })
+  await expect(steam).toBeVisible()
+  // Prevent navigation while still exercising the click handler.
+  await steam.evaluate((element) => element.addEventListener('click', (event) => event.preventDefault()))
+  await steam.click()
+  expect(await page.evaluate(() => localStorage.getItem('cs2-demo'))).toBeNull()
+})

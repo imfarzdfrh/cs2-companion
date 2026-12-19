@@ -115,3 +115,84 @@ def test_rate_limit(client):
     for _ in range(120):
         assert client.get("/v1/capabilities").status_code == 200
     assert client.get("/v1/capabilities").status_code == 429
+
+
+def test_steam_login_callback_creates_real_session(client, monkeypatch):
+    from urllib.parse import parse_qs, urlparse
+    from app.services.steam import auth, profiles
+
+    async def verify(params, return_to):
+        assert params["state"] in return_to
+        return "76561198000000000"
+
+    async def profile(steam_id):
+        assert steam_id == "76561198000000000"
+        return {"personaname": "Real Player", "avatarfull": "https://example.test/avatar"}
+
+    monkeypatch.setattr(auth, "verify", verify)
+    monkeypatch.setattr(profiles, "profile", profile)
+    start = client.get("/v1/auth/steam", follow_redirects=False)
+    steam_query = parse_qs(urlparse(start.headers["location"]).query)
+    state = parse_qs(urlparse(steam_query["openid.return_to"][0]).query)["state"][0]
+    assert client.cookies.get("cs2_login") == state
+    response = client.get(f"/v1/auth/steam/callback?state={state}", follow_redirects=False)
+    assert response.status_code == 307
+    assert response.headers["location"].endswith("/profile")
+    assert client.get("/v1/me").json()["nickname"] == "Real Player"
+    assert client.get(f"/v1/auth/steam/callback?state={state}").status_code == 400
+
+
+def test_faceit_association_and_real_stats(client, monkeypatch):
+    from app.services.faceit import players, statistics
+
+    async def lookup(steam_id):
+        assert steam_id == "76561198000000000"
+        return {"player_id": "faceit-player"}
+
+    async def player(player_id):
+        assert player_id == "faceit-player"
+        return {"nickname": "Faceit Player", "games": {"cs2": {"faceit_elo": 1842, "skill_level": 8}}}
+
+    async def stats(player_id):
+        assert player_id == "faceit-player"
+        return {"source": "faceit", "kd": "1.24", "winRate": "56", "hs": "48", "matches": "248", "streak": "3", "maps": []}
+
+    monkeypatch.setattr(players, "by_steam", lookup)
+    monkeypatch.setattr(players, "player", player)
+    monkeypatch.setattr(statistics, "statistics", stats)
+    client.cookies.set("cs2_session", "token")
+    assert client.get("/v1/stats").status_code == 409
+    assert client.post("/v1/accounts/faceit").status_code == 403
+    response = client.post("/v1/accounts/faceit", headers={"x-csrf-token": "csrf"})
+    assert response.status_code == 200
+    assert response.json()["faceitId"] == "faceit-player"
+    assert client.get("/v1/me").json()["faceitId"] == "faceit-player"
+    data = client.get("/v1/stats").json()
+    assert (data["source"], data["elo"], data["level"], data["kd"]) == ("faceit", 1842, 8, "1.24")
+    assert client.delete("/v1/accounts/faceit", headers={"x-csrf-token": "csrf"}).status_code == 200
+    assert client.get("/v1/stats").status_code == 409
+
+
+def test_faceit_level_available_when_lifetime_stats_not_found(client, monkeypatch):
+    from fastapi import HTTPException
+    from app.services.faceit import players, statistics
+
+    async def lookup(_steam_id):
+        return {"player_id": "faceit-player"}
+
+    async def player(_player_id):
+        return {"games": {"cs2": {"faceit_elo": 1000, "skill_level": 3}}}
+
+    async def missing_stats(_player_id):
+        raise HTTPException(404, "FACEIT record not found")
+
+    monkeypatch.setattr(players, "by_steam", lookup)
+    monkeypatch.setattr(players, "player", player)
+    monkeypatch.setattr(statistics, "statistics", missing_stats)
+    client.cookies.set("cs2_session", "token")
+    client.post("/v1/accounts/faceit", headers={"x-csrf-token": "csrf"})
+    result = client.get("/v1/stats")
+    assert result.status_code == 200
+    assert result.json()["elo"] == 1000
+    assert result.json()["level"] == 3
+    assert result.json()["kd"] is None

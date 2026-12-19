@@ -218,7 +218,16 @@ def faceit_id(user):
 async def stats(user: User = Depends(current_user)):
     pid = faceit_id(user)
     profile = await players.player(pid)
-    data = await statistics.statistics(pid)
+    try:
+        data = await statistics.statistics(pid)
+    except HTTPException as error:
+        if error.status_code != 404:
+            raise
+        # A player can have a CS2 profile but no lifetime stats yet.
+        data = {
+            "source": "faceit", "kd": None, "winRate": None, "hs": None,
+            "matches": None, "streak": None, "maps": [],
+        }
     game = profile.get("games", {}).get("cs2", {})
     return {
         **data,

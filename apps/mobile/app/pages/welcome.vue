@@ -42,7 +42,7 @@ const needsLanConfig = computed(() => {
         running and reachable from this device.
       </p>
 
-      <a class="steam-button" :href="steamAuthUrl">
+      <a class="steam-button" :href="steamAuthUrl" @click="store.beginSteamLogin">
         <svg class="steam-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .5C5.7.5.6 5.3.1 11.4l6.4 2.7a3.4 3.4 0 0 1 1.9-.6h.2l2.8-4v-.1a4.5 4.5 0 1 1 4.5 4.5h-.1l-4 2.8v.2a3.4 3.4 0 0 1-6.7.7L.6 15.7A12 12 0 1 0 12 .5ZM7.6 18.7l-1.5-.6a2.5 2.5 0 0 0 4.4-.4 2.5 2.5 0 0 0-1.3-3.2 2.5 2.5 0 0 0-1.7-.1l1.5.6a1.9 1.9 0 0 1-1.4 3.7Zm11.2-9.3a3 3 0 1 0-6 0 3 3 0 0 0 6 0Zm-5.2 0a2.3 2.3 0 1 1 4.6 0 2.3 2.3 0 0 1-4.6 0Z" /></svg>
         <span>Continue with Steam</span><ArrowRight :size="19" />
       </a>

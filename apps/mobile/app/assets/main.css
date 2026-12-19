@@ -1706,3 +1706,5 @@ select { min-height: 48px; font-size: 16px; }
 .map-icon { overflow: hidden; flex: 0 0 45px; width: 45px; }
 .map-icon img { width: 100%; height: 100%; object-fit: cover; }
 .match-hero { background-size: cover; background-position: center; color: #fff; }
+
+.account-hint { margin: -5px 2px 20px; color: var(--muted); font-size: 10px; line-height: 1.6; }
