@@ -1,3 +1,4 @@
+import logging
 import re
 from datetime import datetime, timezone
 from urllib.parse import urlencode
@@ -6,6 +7,7 @@ from fastapi import HTTPException
 
 ENDPOINT = "https://steamcommunity.com/openid/login"
 NS = "http://specs.openid.net/auth/2.0"
+logger = logging.getLogger("cs2.steam")
 
 
 def login_url(return_to, realm):
@@ -63,7 +65,13 @@ async def verify(params, return_to, transport=None):
         async with httpx.AsyncClient(timeout=10, transport=transport) as client:
             response = await client.post(ENDPOINT, data=payload)
             response.raise_for_status()
-    except httpx.HTTPError:
+    except httpx.HTTPStatusError as error:
+        # Never log the response body, request URL, or OpenID parameters.
+        logger.warning("Steam verification failed: HTTP %s", error.response.status_code)
+        raise HTTPException(502, "Steam verification unavailable") from None
+    except httpx.HTTPError as error:
+        # Exception messages may contain proxy credentials or request details.
+        logger.warning("Steam verification failed: %s", type(error).__name__)
         raise HTTPException(502, "Steam verification unavailable") from None
     if "is_valid:true" not in response.text.splitlines():
         raise HTTPException(401, "Steam verification failed")
