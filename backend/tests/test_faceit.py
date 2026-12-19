@@ -91,3 +91,53 @@ def test_match_normalization_preserves_unknown_elo():
     assert result["map"] == "de_dust2"
     assert result["eloChange"] is None
     assert result["players"] == []
+
+
+@pytest.mark.asyncio
+async def test_statistics_accepts_mixed_faceit_lifetime_values(monkeypatch):
+    from app.services.faceit import statistics
+
+    async def get(path, params=None):
+        assert path == "players/faceit-player/stats/cs2"
+        return {
+            "lifetime": {
+                "Average K/D Ratio": "1.24",
+                "Win Rate %": 56,
+                "Average Headshots %": 48.5,
+                "Matches": 248,
+                "Current Win Streak": None,
+                "Recent Results": [1, 0, 1, 1, 0],
+                "Unknown nested value": {"some": "data"},
+            },
+            "segments": [{"type": "Map", "stats": {"Matches": "5"}}],
+        }
+
+    monkeypatch.setattr(statistics.faceit, "get", get)
+    result = await statistics.statistics("faceit-player")
+    assert result["kd"] == "1.24"
+    assert result["winRate"] == "56"
+    assert result["hs"] == "48.5"
+    assert result["matches"] == "248"
+    assert result["streak"] is None
+    assert len(result["maps"]) == 1
+
+
+@pytest.mark.asyncio
+async def test_statistics_does_not_render_non_scalar_metrics(monkeypatch):
+    from app.services.faceit import statistics
+
+    async def get(path, params=None):
+        return {"lifetime": {"Matches": [123], "Win Rate %": True}, "segments": []}
+
+    monkeypatch.setattr(statistics.faceit, "get", get)
+    result = await statistics.statistics("faceit-player")
+    assert result["matches"] is None
+    assert result["winRate"] is None
+
+
+def test_statistics_rejects_malformed_container():
+    from app.services.faceit.statistics import validate
+
+    with pytest.raises(HTTPException) as error:
+        validate({"lifetime": [], "segments": []})
+    assert error.value.status_code == 502
