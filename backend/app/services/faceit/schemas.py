@@ -24,6 +24,7 @@ class HistoryItem(BaseModel):
     finished_at: int | None = None
     status: str | None = None
     results: dict = Field(default_factory=dict)
+    teams: dict = Field(default_factory=dict)
 
 
 class History(BaseModel):

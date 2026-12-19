@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { mapBanner } from '../../utils/maps'
+import { mapBanner, mapName } from '../../utils/maps'
 import type { Match } from '../../../../../packages/types'
 interface PlayerLine {
   id: string
@@ -64,7 +64,7 @@ onMounted(load)
     <AsyncState :loading="loading" :error="error" @retry="load"
       ><div class="match-hero" :style="mapBanner(match?.map) ? { backgroundImage: `linear-gradient(0deg, #101518ed, #10151870), url(${mapBanner(match?.map)})` } : undefined">
         <span class="eyebrow">{{ store.demo ? 'SAMPLE MATCH' : 'FACEIT MATCH' }}</span>
-        <h1>{{ match?.map || 'Match details' }}</h1>
+        <h1>{{ match?.map ? mapName(match.map) : 'Match details' }}</h1>
         <strong :class="match?.result === 'Defeat' ? 'loss' : 'win'">{{
           match?.result || match?.status || 'Official record'
         }}</strong>

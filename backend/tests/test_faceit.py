@@ -141,3 +141,39 @@ def test_statistics_rejects_malformed_container():
     with pytest.raises(HTTPException) as error:
         validate({"lifetime": [], "segments": []})
     assert error.value.status_code == 502
+
+
+@pytest.mark.asyncio
+async def test_history_map_enrichment_handles_missing_stats(monkeypatch):
+    from app.services.faceit import matches
+
+    async def match_stats(match_id):
+        if match_id == 'missing':
+            raise HTTPException(404, 'not found')
+        return {'rounds': [{'round_stats': {'Map': 'de_inferno'}}]}
+
+    monkeypatch.setattr(matches, 'statistics', match_stats)
+    result = await matches.history_maps([{'match_id': 'match-1'}, {'match_id': 'missing'}])
+    assert result == {'match-1': 'de_inferno'}
+    assert matches.played_map({'rounds': [
+        {'round_stats': {'Map': 'de_inferno'}}, {'round_stats': {'Map': 'de_mirage'}}
+    ]}) is None
+
+
+def test_history_retains_roster_and_match_result():
+    from app.services.faceit import matches
+
+    item = matches.validate({'items': [{
+        'match_id': 'match-1', 'finished_at': 1700000000,
+        'results': {'winner': 'faction1', 'score': {'faction1': 13, 'faction2': 9}},
+        'teams': {'faction1': {'players': [{'player_id': 'player'}]}, 'faction2': {'players': []}},
+    }]})['items'][0]
+    assert matches.history_result(item, 'player') == 'Victory'
+    assert matches.history_result(item, 'unknown') is None
+
+
+def test_match_detail_prefers_played_map_over_voting_identifier():
+    from app.services.faceit.matches import normalize_details
+    record = {'voting': {'map': {'pick': ['opaque-map-id']}}, 'teams': {}, 'results': {}}
+    result = normalize_details(record, {'rounds': [{'round_stats': {'Map': 'de_mirage'}, 'teams': []}]}, 'player')
+    assert result['map'] == 'de_mirage'

@@ -16,3 +16,5 @@ Old fictional catalog favorites are not reassigned to unrelated real skins. Exis
 
 ## Mobile map banners
 Dust II and Mirage are real HUD-free gameplay screenshots sourced from the community collection [GhostCap CS2 Map Images](https://github.com/ghostcap-gaming/cs2-map-images/tree/2b24f0bef2977698a168a1b52c8e2f50fcbf32e3/cs2). Local filenames: `banners/dust2.jpg` and `banners/mirage.webp`. Original Git blob hashes are preserved. The source invites use in CS2-related projects; this is community screenshot artwork, not an official Valve marketing banner or a separate Valve license grant. Review rights before public distribution. Both assets ship locally (approximately 1.12 MiB combined) The extensions match their actual image formats.
+
+Additional Inferno, Ancient, Anubis, Nuke, Overpass, Train, Vertigo and Cache screenshots are from the same community collection and revision (`cs2/de_<map>.png`). They were resized and converted to WebP for mobile. Usage and redistribution rights must be reviewed before public distribution.

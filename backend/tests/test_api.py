@@ -196,3 +196,52 @@ def test_faceit_level_available_when_lifetime_stats_not_found(client, monkeypatc
     assert result.json()["elo"] == 1000
     assert result.json()["level"] == 3
     assert result.json()["kd"] is None
+
+
+def test_live_stats_records_one_snapshot_per_interval(client, monkeypatch):
+    from app.services.faceit import players, statistics
+
+    async def lookup(_steam_id):
+        return {'player_id': 'faceit-player'}
+    async def player(_player_id):
+        return {'games': {'cs2': {'faceit_elo': 1450, 'skill_level': 6}}}
+    async def stats(_player_id):
+        return {'source': 'faceit', 'kd': None, 'winRate': None, 'hs': None, 'matches': None, 'streak': None, 'maps': []}
+
+    monkeypatch.setattr(players, 'by_steam', lookup)
+    monkeypatch.setattr(players, 'player', player)
+    monkeypatch.setattr(statistics, 'statistics', stats)
+    client.cookies.set('cs2_session', 'token')
+    client.post('/v1/accounts/faceit', headers={'x-csrf-token': 'csrf'})
+    assert client.get('/v1/stats').status_code == 200
+    assert client.get('/v1/stats').status_code == 200
+    history = client.get('/v1/snapshots?days=30').json()
+    assert len(history) == 1
+    assert history[0]['elo'] == 1450
+    assert history[0]['date'].endswith('+00:00')
+
+
+def test_match_history_includes_map_and_result(client, monkeypatch):
+    from app.services.faceit import players, matches
+
+    async def lookup(_steam_id):
+        return {'player_id': 'faceit-player'}
+    async def history(_player_id, offset, limit):
+        return {'items': [
+            {'match_id': 'm1', 'finished_at': 1700000000, 'status': 'FINISHED',
+             'results': {'winner': 'faction1', 'score': {'faction1': 13, 'faction2': 8}},
+             'teams': {'faction1': {'players': [{'player_id': 'faceit-player'}]}}},
+        ]}
+    async def match_stats(_match_id):
+        return {'rounds': [{'round_stats': {'Map': 'de_inferno'}}]}
+
+    monkeypatch.setattr(players, 'by_steam', lookup)
+    monkeypatch.setattr(matches, 'history', history)
+    monkeypatch.setattr(matches, 'statistics', match_stats)
+    client.cookies.set('cs2_session', 'token')
+    client.post('/v1/accounts/faceit', headers={'x-csrf-token': 'csrf'})
+    response = client.get('/v1/matches')
+    assert response.status_code == 200
+    item = response.json()['items'][0]
+    assert item['map'] == 'de_inferno'
+    assert item['result'] == 'Victory'

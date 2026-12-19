@@ -215,7 +215,7 @@ def faceit_id(user):
 
 
 @app.get("/v1/stats")
-async def stats(user: User = Depends(current_user)):
+async def stats(user: User = Depends(current_user), db: DBSession = Depends(db_session)):
     pid = faceit_id(user)
     profile = await players.player(pid)
     try:
@@ -229,6 +229,13 @@ async def stats(user: User = Depends(current_user)):
             "matches": None, "streak": None, "maps": [],
         }
     game = profile.get("games", {}).get("cs2", {})
+    elo = game.get("faceit_elo")
+    if isinstance(elo, int) and not isinstance(elo, bool):
+        latest = db.scalar(select(Snapshot).where(Snapshot.user_id == user.id).order_by(Snapshot.recorded_at.desc()).limit(1))
+        now = datetime.now(timezone.utc)
+        if not latest or utc(latest.recorded_at) <= now - timedelta(minutes=55):
+            db.add(Snapshot(user_id=user.id, elo=elo, recorded_at=now))
+            db.commit()
     return {
         **data,
         "elo": game.get("faceit_elo"),
@@ -249,7 +256,7 @@ def snapshots(
             Snapshot.recorded_at >= datetime.now(timezone.utc) - timedelta(days=days)
         )
     rows = db.scalars(query.order_by(Snapshot.recorded_at)).all()
-    return [{"elo": s.elo, "date": s.recorded_at.isoformat()} for s in rows]
+    return [{"elo": s.elo, "date": utc(s.recorded_at).isoformat()} for s in rows]
 
 
 @app.get("/v1/matches")
@@ -258,12 +265,16 @@ async def match_history(
     limit: int = Query(20, ge=1, le=100),
     user: User = Depends(current_user),
 ):
-    raw = await matches.history(faceit_id(user), offset, limit)
+    pid = faceit_id(user)
+    raw = await matches.history(pid, offset, limit)
+    map_names = await matches.history_maps(raw.get("items", []))
     return {
         "source": "faceit",
         "items": [
             {
                 "id": m["match_id"],
+                "map": map_names.get(m["match_id"]),
+                "result": matches.history_result(m, pid),
                 "date": m.get("finished_at"),
                 "status": m.get("status"),
                 "score": m.get("results", {}).get("score"),

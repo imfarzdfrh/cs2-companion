@@ -1708,3 +1708,11 @@ select { min-height: 48px; font-size: 16px; }
 .match-hero { background-size: cover; background-position: center; color: #fff; }
 
 .account-hint { margin: -5px 2px 20px; color: var(--muted); font-size: 10px; line-height: 1.6; }
+.chart-summary { display: flex; flex-wrap: wrap; align-items: baseline; gap: 12px; }
+.elo-change { color: #35a981; font-size: 14px; font-weight: 800; }
+.elo-change.negative { color: #e5887e; }
+:root[data-theme='light'] .elo-change { color: #177b5b; }
+:root[data-theme='light'] .elo-change.negative { color: #a63f35; }
+.elo-change small { display: block; margin-top: 3px; font-size: 9px; color: var(--muted); font-weight: 500; }
+.chart-dates { display: flex; justify-content: space-between; gap: 8px; color: var(--muted); font-size: 10px; margin-bottom: 14px; }
+.chart-empty { padding-block: 25px; }

@@ -29,10 +29,10 @@ export interface Stats {
 }
 export interface Match {
   id: string
-  map?: string
-  result?: 'Victory' | 'Defeat'
+  map?: string | null
+  result?: 'Victory' | 'Defeat' | null
   score: string | Record<string, number> | null
-  date: number
+  date: number | null
   url?: string
   status?: string
 }
