@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { mapName } from '../../utils/maps'
 import { Search } from 'lucide-vue-next'
 import type { Match } from '../../../../../packages/types'
 const store = useCompanion(),
@@ -28,7 +29,7 @@ const filtered = computed(() =>
   items.value.filter(
     (m) =>
       (filter.value === 'All' || m.result === filter.value) &&
-      ((m.map || '') + m.id).toLowerCase().includes(query.value.toLowerCase())
+      (mapName(m.map) + ' ' + (m.map || '') + ' ' + m.id).toLowerCase().includes(query.value.toLowerCase())
   )
 )
 onMounted(() => load())

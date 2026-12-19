@@ -135,6 +135,12 @@ export const useCompanion = defineStore('companion', () => {
     return initTask
   }
 
+  function beginSteamLogin() {
+    // A successful full-page Steam redirect must restore the real session, not a saved demo.
+    demo.value = false
+    removeStorage('cs2-demo')
+  }
+
   function startDemo() {
     demo.value = true
     profile.value = null
@@ -183,32 +189,32 @@ export const useCompanion = defineStore('companion', () => {
 
   const demoCatalog: CatalogItem[] = [
     {
-      id: 'amber',
-      name: 'Amber Circuit',
+      id: 'ak47-redline',
+      name: 'AK-47 | Redline',
       weapon: 'Rifle',
-      rarity: 'Concept',
-      exterior: 'Not applicable',
-      image: '/art/rifle.svg',
+      rarity: 'Skin',
+      exterior: 'Not specified',
+      image: '/skins/ak47-redline.png',
       owned: false,
       price: null,
     },
     {
-      id: 'blue',
-      name: 'Midnight Signal',
+      id: 'awp-asiimov',
+      name: 'AWP | Asiimov',
       weapon: 'Sniper',
-      rarity: 'Concept',
-      exterior: 'Not applicable',
-      image: '/art/sniper.svg',
+      rarity: 'Skin',
+      exterior: 'Not specified',
+      image: '/skins/awp-asiimov.png',
       owned: false,
       price: null,
     },
     {
-      id: 'gold',
-      name: 'Golden Hour',
+      id: 'm4a1s-printstream',
+      name: 'M4A1-S | Printstream',
       weapon: 'Rifle',
-      rarity: 'Concept',
-      exterior: 'Not applicable',
-      image: '/art/rifle.svg',
+      rarity: 'Skin',
+      exterior: 'Not specified',
+      image: '/skins/m4a1s-printstream.png',
       owned: false,
       price: null,
     },
@@ -269,6 +275,7 @@ export const useCompanion = defineStore('companion', () => {
     refreshProfile,
     setTheme,
     startDemo,
+    beginSteamLogin,
     logout,
     toggleFavorite,
     stats,

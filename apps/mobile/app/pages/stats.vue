@@ -6,34 +6,46 @@ const store = useCompanion(),
   points = ref<{ elo: number; date: string }[]>([]),
   error = ref(''),
   loading = ref(true)
+let loadVersion = 0
 async function load() {
+  const version = ++loadVersion
   loading.value = true
   error.value = ''
   try {
-    data.value = await store.stats()
-    points.value = store.demo
+    const stats = await store.stats()
+    const history = store.demo
       ? [1680, 1710, 1692, 1750, 1740, 1782, 1810, 1790, 1842].map((elo, i) => ({
           elo,
           date: new Date(Date.UTC(2026, 9, 10 + i)).toISOString(),
         }))
-      : await store.api('/v1/snapshots?days=' + days.value)
+      : await store.api<{ elo: number; date: string }[]>('/v1/snapshots?days=' + days.value)
+    if (version !== loadVersion) return
+    data.value = stats
+    points.value = history.filter((p) => Number.isFinite(p.elo) && Number.isFinite(Date.parse(p.date)))
+      .sort((a, b) => Date.parse(a.date) - Date.parse(b.date))
   } catch (e) {
-    error.value = (e as Error).message
+    if (version === loadVersion) error.value = (e as Error).message
   } finally {
-    loading.value = false
+    if (version === loadVersion) loading.value = false
   }
 }
-const line = computed(() => {
+const coordinates = computed(() => {
   const values = points.value.map((p) => p.elo)
-  const min = Math.min(...values) - 20,
-    max = Math.max(...values) + 20
-  return values
-    .map(
-      (v, i) =>
-        `${20 + (i * 300) / Math.max(1, values.length - 1)},${135 - ((v - min) / (max - min)) * 105}`
-    )
-    .join(' ')
+  if (!values.length) return []
+  const min = Math.min(...values) - 20, max = Math.max(...values) + 20
+  const start = Date.parse(points.value[0]!.date), end = Date.parse(points.value[points.value.length - 1]!.date)
+  return points.value.map((p, i) => ({
+    x: start === end ? 20 + (i * 300) / Math.max(1, values.length - 1) : 20 + ((Date.parse(p.date) - start) / (end - start)) * 300,
+    y: 135 - ((p.elo - min) / (max - min)) * 105,
+    elo: p.elo,
+    date: p.date,
+  }))
 })
+const line = computed(() => coordinates.value.map((p) => `${p.x},${p.y}`).join(' '))
+const change = computed(() => points.value.length > 1 ? points.value[points.value.length - 1]!.elo - points.value[0]!.elo : null)
+function shortDate(date: string) {
+  return new Date(date).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })
+}
 onMounted(load)
 watch(days, load)
 </script>
@@ -63,8 +75,10 @@ watch(days, load)
         <div class="section-title">
           <span>FACEIT ELO</span><span class="pill">LEVEL {{ data?.level ?? '—' }}</span>
         </div>
-        <strong class="big-number">{{ data?.elo ?? '—' }}</strong
-        ><svg
+        <div class="chart-summary"><strong class="big-number">{{ data?.elo ?? '—' }}</strong>
+          <span v-if="change !== null" class="elo-change" :class="{ negative: change < 0 }">{{ change > 0 ? '+' : '' }}{{ change }} ELO <small>in selected period</small></span>
+        </div>
+        <svg
           v-if="points.length > 1"
           viewBox="0 0 340 160"
           role="img"
@@ -86,15 +100,17 @@ watch(days, load)
             stroke-linecap="round"
             stroke-linejoin="round"
           />
+          <circle v-for="(point, index) in coordinates" :key="index" :cx="point.x" :cy="point.y" r="3" fill="#f2a633"><title>{{ shortDate(point.date) }}: {{ point.elo }} ELO</title></circle>
         </svg>
-        <p v-else class="empty">
-          History starts with your first sync. At least two snapshots are needed.
+        <div v-if="points.length > 1" class="chart-dates"><span>{{ shortDate(points[0]!.date) }}</span><span>{{ shortDate(points[points.length - 1]!.date) }}</span></div>
+        <p v-else class="empty chart-empty">
+          {{ points.length === 1 ? 'First ELO snapshot recorded. The chart appears after another observation.' : 'No snapshots in this period yet.' }}
         </p>
         <p class="fine-print">
           {{
             store.demo
               ? 'Illustrative demo history; period buttons do not represent live measurements.'
-              : 'Recorded snapshots, not per-match ELO changes.'
+              : 'Recorded observations over time, not per-match ELO changes. Open the app later or run the sync worker to collect more.'
           }}
         </p>
       </div>

@@ -4,6 +4,7 @@ import { House, ChartNoAxesCombined, Crosshair, Box, UserRound, Bell, ArrowLeft 
 const store = useCompanion()
 const route = useRoute()
 const shellReady = ref(false)
+const splashDone = ref(false)
 
 const tabs = [
   { to: '/', label: 'Home', icon: House },
@@ -17,12 +18,17 @@ const isWelcome = computed(() => route.path === '/welcome')
 const isMatchDetail = computed(() => /^\/matches\/[^/]+$/.test(route.path))
 
 onMounted(async () => {
+  // Keep the brand visible briefly while the session is restored.
+  const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  const splash = new Promise<void>((resolve) => setTimeout(resolve, reducedMotion ? 0 : 1700))
   try {
     await store.init(isWelcome.value)
     if (!store.profile && !store.demo && !isWelcome.value) {
       await navigateTo('/welcome', { replace: true })
     }
   } finally {
+    await splash
+    splashDone.value = true
     shellReady.value = true
   }
 })
@@ -41,7 +47,7 @@ watch(
 <template>
   <div class="app-frame">
     <div class="phone-content">
-      <template v-if="shellReady && store.ready">
+      <template v-if="splashDone && shellReady && store.ready">
         <header v-if="!isWelcome" class="app-header">
           <NuxtLink
             v-if="isMatchDetail"
@@ -52,10 +58,11 @@ watch(
             <ArrowLeft :size="21" />
           </NuxtLink>
           <NuxtLink v-else to="/" class="wordmark" aria-label="CS2 Companion home">
-            CS2<span>COMPANION</span>
+            <BrandMark class="header-brand-mark" />
+            <span class="header-brand-copy"><b>CS2 <i>COMPANION</i></b><small>YOUR TACTICAL DASHBOARD</small></span>
           </NuxtLink>
           <NuxtLink to="/notifications" class="icon-button" aria-label="Notifications">
-            <Bell :size="21" />
+            <Bell :size="20" />
           </NuxtLink>
         </header>
 
@@ -95,10 +102,8 @@ watch(
         </nav>
       </template>
 
-      <div v-else class="boot" role="status" aria-live="polite">
-        <span class="brand-mark">//</span>
-        <span class="boot-spinner" aria-hidden="true" />
-        <p>Preparing your companion…</p>
+      <div v-else class="brand-splash" role="status" aria-label="Loading CS2 Companion">
+        <BrandMark class="splash-mark" />
       </div>
     </div>
 

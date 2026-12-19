@@ -6,7 +6,7 @@ test('demo navigation, theme persistence and favorites', async ({ page }) => {
   await page.getByRole('navigation').getByRole('link', { name: 'Inventory' }).click()
   await page.getByRole('button', { name: 'Add favorite', exact: true }).click()
   await page.getByRole('button', { name: 'Favorites', exact: true }).click()
-  await expect(page.getByRole('button', { name: 'Amber Circuit Rifle · Concept' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'AK-47 | Redline Rifle · Skin' })).toBeVisible()
   await page.getByRole('navigation').getByRole('link', { name: 'Profile' }).click()
   await page.getByRole('button', { name: 'light', exact: true }).click()
   await page.reload()
@@ -35,6 +35,8 @@ test('website renders honest download state', async ({ page }) => {
 })
 
 test('major screens fit a phone in both themes', async ({ page }) => {
+  // This test reloads ten screens, including the animated startup on each load.
+  test.setTimeout(90_000)
   await page.addInitScript(() => localStorage.setItem('cs2-demo', 'true'))
   for (const theme of ['dark', 'light']) {
     await page.goto('/profile')
@@ -80,7 +82,7 @@ test('saved demo starts instantly without requesting the backend', async ({ page
 test('an unreachable API sends a fresh visitor to welcome and demo still works', async ({ page }) => {
   await page.route('**/v1/me', (route) => route.abort())
   await page.goto('/stats')
-  await expect(page.getByRole('heading', { name: /Your stats/ })).toBeVisible()
+  await expect(page.getByRole('heading', { name: /Your game/ })).toBeVisible()
   await expect(page.getByText(/API server could not be reached/)).toBeVisible()
   await page.getByRole('button', { name: 'Explore demo' }).click()
   await expect(page.getByText('DEMO MODE · SAMPLE DATA')).toBeVisible()
@@ -127,7 +129,7 @@ test('welcome content remains reachable on short phone screens', async ({ page }
 test('inventory preview modal remains fixed to the viewport while the page animates', async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem('cs2-demo', 'true'))
   await page.goto('/inventory')
-  await page.getByRole('button', { name: 'View illustration' }).click()
+  await page.getByRole('button', { name: 'View skin render' }).click()
   const bounds = await page.locator('.modal-backdrop').evaluate((element) => {
     const rect = element.getBoundingClientRect()
     return { position: getComputedStyle(element).position, left: rect.left, width: rect.width }
@@ -145,4 +147,26 @@ test('corrupt local preferences do not break the profile screen', async ({ page 
   await page.goto('/profile')
   await expect(page.getByRole('heading', { name: 'Your profile' })).toBeVisible()
   await expect(page.getByRole('checkbox', { name: 'Sound' })).toBeChecked()
+})
+
+
+test('brand splash leads to Steam sign in and demo', async ({ page }) => {
+  await page.route('**/v1/me', (route) => route.fulfill({ status: 401, body: '{}' }))
+  await page.goto('/')
+  await expect(page.getByRole('status', { name: 'Loading CS2 Companion' })).toBeVisible()
+  await expect(page.getByRole('img', { name: 'CS2 Companion logo' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: /Your game/ })).toBeVisible()
+  await expect(page.getByRole('link', { name: 'Continue with Steam' })).toHaveAttribute('href', /\/v1\/auth\/steam$/)
+  await expect(page.getByRole('button', { name: 'Explore demo' })).toBeVisible()
+})
+
+test('Steam sign in clears saved demo before leaving the app', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('cs2-demo', 'true'))
+  await page.goto('/welcome')
+  const steam = page.getByRole('link', { name: 'Continue with Steam' })
+  await expect(steam).toBeVisible()
+  // Prevent navigation while still exercising the click handler.
+  await steam.evaluate((element) => element.addEventListener('click', (event) => event.preventDefault()))
+  await steam.click()
+  expect(await page.evaluate(() => localStorage.getItem('cs2-demo'))).toBeNull()
 })

@@ -10,9 +10,9 @@ Sources: [authentication and public data](https://docs.faceit.com/docs/data-api/
 2. Put it only in backend `FACEIT_API_KEY`.
 3. Sign in with Steam, then select Connect FACEIT. The backend resolves public CS2 player data using the verified SteamID via `GET /players?game=cs2&game_player_id=...`.
 4. Inspect statistics and history. Keep not-found/private/unavailable states visible.
-5. Start the worker to collect ELO snapshots hourly. The first snapshot is the beginning of our history; no backfilled ELO is invented.
+5. Opening Home or Stats records an ELO observation at most once per 55 minutes. Run the worker to collect snapshots hourly even while the app is closed. At least two observations are needed for a chart; no backfilled or per-match ELO is invented.
 
-Implemented upstream endpoints: player lookup and profile; `/players/{id}/stats/cs2`; `/players/{id}/history`; `/matches/{id}`; `/matches/{id}/stats`. Pagination, timeouts, bounded retry, cache and normalized errors are implemented. Pydantic validates player, lifetime statistics and history DTOs. Match detail normalization is intentionally tolerant of missing fields.
+Implemented upstream endpoints: player lookup and profile; `/players/{id}/stats/cs2`; `/players/{id}/history`; `/matches/{id}`; `/matches/{id}/stats`. Pagination, timeouts, bounded retry, cache and normalized errors are implemented. History enriches up to 20 matches per response with played maps from match statistics, with bounded concurrency and a timeout; unavailable maps remain unknown. Pydantic validates player, lifetime statistics and history DTOs. Match detail normalization is intentionally tolerant of missing fields.
 
 Public SteamID association is **not** FACEIT OAuth consent. FACEIT Connect credentials are reserved in `.env.example`, but OAuth code/token flows are not implemented. [FACEIT Connect](https://docs.faceit.com/getting-started/authentication/oauth2/) requires an application consent screen, client, redirect URI and authorization-code/PKCE implementation before user-authorized scopes are used.
 

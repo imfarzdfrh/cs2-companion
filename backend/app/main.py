@@ -215,11 +215,27 @@ def faceit_id(user):
 
 
 @app.get("/v1/stats")
-async def stats(user: User = Depends(current_user)):
+async def stats(user: User = Depends(current_user), db: DBSession = Depends(db_session)):
     pid = faceit_id(user)
     profile = await players.player(pid)
-    data = await statistics.statistics(pid)
+    try:
+        data = await statistics.statistics(pid)
+    except HTTPException as error:
+        if error.status_code != 404:
+            raise
+        # A player can have a CS2 profile but no lifetime stats yet.
+        data = {
+            "source": "faceit", "kd": None, "winRate": None, "hs": None,
+            "matches": None, "streak": None, "maps": [],
+        }
     game = profile.get("games", {}).get("cs2", {})
+    elo = game.get("faceit_elo")
+    if isinstance(elo, int) and not isinstance(elo, bool):
+        latest = db.scalar(select(Snapshot).where(Snapshot.user_id == user.id).order_by(Snapshot.recorded_at.desc()).limit(1))
+        now = datetime.now(timezone.utc)
+        if not latest or utc(latest.recorded_at) <= now - timedelta(minutes=55):
+            db.add(Snapshot(user_id=user.id, elo=elo, recorded_at=now))
+            db.commit()
     return {
         **data,
         "elo": game.get("faceit_elo"),
@@ -240,7 +256,7 @@ def snapshots(
             Snapshot.recorded_at >= datetime.now(timezone.utc) - timedelta(days=days)
         )
     rows = db.scalars(query.order_by(Snapshot.recorded_at)).all()
-    return [{"elo": s.elo, "date": s.recorded_at.isoformat()} for s in rows]
+    return [{"elo": s.elo, "date": utc(s.recorded_at).isoformat()} for s in rows]
 
 
 @app.get("/v1/matches")
@@ -249,12 +265,16 @@ async def match_history(
     limit: int = Query(20, ge=1, le=100),
     user: User = Depends(current_user),
 ):
-    raw = await matches.history(faceit_id(user), offset, limit)
+    pid = faceit_id(user)
+    raw = await matches.history(pid, offset, limit)
+    map_names = await matches.history_maps(raw.get("items", []))
     return {
         "source": "faceit",
         "items": [
             {
                 "id": m["match_id"],
+                "map": map_names.get(m["match_id"]),
+                "result": matches.history_result(m, pid),
                 "date": m.get("finished_at"),
                 "status": m.get("status"),
                 "score": m.get("results", {}).get("score"),
@@ -280,32 +300,32 @@ async def match_detail(match_id: str, user: User = Depends(current_user)):
 
 CATALOG = [
     {
-        "id": "amber",
-        "name": "Amber Circuit",
+        "id": "ak47-redline",
+        "name": "AK-47 | Redline",
         "weapon": "Rifle",
-        "rarity": "Concept",
-        "exterior": "Not applicable",
-        "image": "/art/rifle.svg",
+        "rarity": "Skin",
+        "exterior": "Not specified",
+        "image": "/skins/ak47-redline.png",
         "owned": False,
         "price": None,
     },
     {
-        "id": "blue",
-        "name": "Midnight Signal",
+        "id": "awp-asiimov",
+        "name": "AWP | Asiimov",
         "weapon": "Sniper",
-        "rarity": "Concept",
-        "exterior": "Not applicable",
-        "image": "/art/sniper.svg",
+        "rarity": "Skin",
+        "exterior": "Not specified",
+        "image": "/skins/awp-asiimov.png",
         "owned": False,
         "price": None,
     },
     {
-        "id": "gold",
-        "name": "Golden Hour",
+        "id": "m4a1s-printstream",
+        "name": "M4A1-S | Printstream",
         "weapon": "Rifle",
-        "rarity": "Concept",
-        "exterior": "Not applicable",
-        "image": "/art/rifle.svg",
+        "rarity": "Skin",
+        "exterior": "Not specified",
+        "image": "/skins/m4a1s-printstream.png",
         "owned": False,
         "price": None,
     },
@@ -315,7 +335,7 @@ CATALOG = [
 @app.get("/v1/catalog")
 def catalog():
     return {
-        "source": "original concept illustrations; not tradable CS2 items",
+        "source": "curated CS2 skin renders; not personal inventory or live prices",
         "items": CATALOG,
     }
 

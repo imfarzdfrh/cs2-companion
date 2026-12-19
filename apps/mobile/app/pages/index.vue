@@ -27,26 +27,24 @@ const modes = [
 </script>
 <template>
   <section class="page dashboard">
-    <div class="greeting">
-      <div>
-        <p>Good to see you,</p>
-        <h1>{{ store.profile?.nickname || 'Player' }} <span class="tiny-star">✦</span></h1>
+    <div class="dashboard-intro">
+      <div><span class="dashboard-overline"><span /> PLAYER OVERVIEW</span>
+        <h1>Welcome back,<br /><strong>{{ store.profile?.nickname || 'Player' }}</strong><span class="tiny-star"> ✦</span></h1>
+        <p>Your game. Your story. Your next move.</p>
       </div>
-      <NuxtLink to="/profile" class="avatar"
-        ><img v-if="store.profile?.avatar" :src="store.profile.avatar" alt="Steam avatar" /><span
-          v-else
-          >P</span
-        ></NuxtLink
-      >
+      <NuxtLink to="/profile" class="avatar" aria-label="Your profile">
+        <img v-if="store.profile?.avatar" :src="store.profile.avatar" alt="Steam avatar" /><span v-else>P</span>
+      </NuxtLink>
     </div>
-    <NuxtLink to="/inventory" class="promo"
-      ><div>
-        <span class="eyebrow">THE CONCEPT COLLECTION</span>
-        <h2>Find your signature.</h2>
-        <p>Explore the catalog <ArrowUpRight :size="14" /></p>
+    <NuxtLink to="/inventory" class="tactical-hero">
+      <div class="tactical-hero-content">
+        <span class="hero-label"><span /> THE SKIN COLLECTION</span>
+        <h2>GEAR UP.<br /><em>STAND OUT.</em></h2>
+        <p>Explore CS2 skins <ArrowUpRight :size="15" /></p>
       </div>
-      <img src="/art/sniper.svg" alt="Original golden sniper concept illustration"
-    /></NuxtLink>
+      <span class="hero-index">01 / 03</span>
+    </NuxtLink>
+    <div class="dashboard-section-label"><span>GAME MODES</span><small>OVERVIEW</small></div>
     <div class="modes">
       <button
         v-for="mode in modes"
@@ -63,7 +61,7 @@ const modes = [
     </div>
     <AsyncState :loading="loading" :error="error" @retry="load"
       ><div class="section-title">
-        <h2>Your stats</h2>
+        <h2>Your stats <span class="section-accent">//</span></h2>
         <NuxtLink to="/stats"
           >{{ store.demo ? 'Sample' : 'FACEIT' }} <ChevronRight :size="14"
         /></NuxtLink>
@@ -91,7 +89,7 @@ const modes = [
         <ChevronRight :size="18"
       /></NuxtLink>
       <div class="section-title">
-        <h2>Recent matches</h2>
+        <h2>Recent matches <span class="section-accent">//</span></h2>
         <NuxtLink to="/matches">View all <ChevronRight :size="14" /></NuxtLink>
       </div>
       <div class="match-list">

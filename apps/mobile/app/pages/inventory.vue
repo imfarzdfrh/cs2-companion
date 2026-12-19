@@ -62,7 +62,7 @@ onUnmounted(() => {
         {{ t }}
       </button>
     </div>
-    <p class="fine-print">Original concept catalog · not your Steam inventory</p>
+    <p class="fine-print">Curated CS2 skins · not your Steam inventory</p>
     <div v-if="tab === 'Loadouts'" class="panel empty">
       <Box :size="36" />
       <h2>Your loadout, coming later</h2>
@@ -72,7 +72,7 @@ onUnmounted(() => {
       ><template v-if="selected"
         ><div class="skin-showcase">
           <div class="skin-topline">
-            <span class="eyebrow">CONCEPT COLLECTION / 01</span
+            <span class="eyebrow">CS2 SKIN COLLECTION</span
             ><button
               class="icon-button"
               :aria-label="
@@ -86,11 +86,11 @@ onUnmounted(() => {
               />
             </button>
           </div>
-          <img :src="selected.image" :alt="selected.name + ' original illustration'" />
+          <img :src="selected.image" :alt="selected.name + ' skin render'" />
           <div>
             <span class="eyebrow">{{ selected.weapon }}</span>
             <h2>{{ selected.name }}</h2>
-            <p>Original illustration · Concept finish</p>
+            <p>Game render · Not an owned item</p>
           </div>
         </div>
         <div class="skin-thumbnails">
@@ -106,7 +106,7 @@ onUnmounted(() => {
           </button>
         </div>
         <button class="button secondary" @click="preview = true">
-          <Box :size="18" /> View illustration <ChevronRight :size="16" />
+          <Box :size="18" /> View skin render <ChevronRight :size="16" />
         </button>
         <div class="panel price-panel">
           <div>
@@ -119,7 +119,7 @@ onUnmounted(() => {
         ><Search :size="18" /><input
           v-model="query"
           aria-label="Search catalog"
-          placeholder="Find a concept finish…" /></label
+          placeholder="Find a skin…" /></label
       ><select v-model="category" aria-label="Weapon category">
         <option>All</option>
         <option>Rifle</option>
@@ -142,7 +142,7 @@ onUnmounted(() => {
         <button class="icon-button" aria-label="Close preview" @click="preview = false">✕</button>
         <h2 id="preview-title">{{ selected.name }}</h2>
         <img :src="selected.image" :alt="selected.name" />
-        <p>This is a 2D concept illustration. No 3D model is available.</p>
+        <p>This is a representative 2D game render, not your personal item. No 3D model is available.</p>
         <button class="button primary" @click="preview = false">Done</button>
       </section>
     </div>

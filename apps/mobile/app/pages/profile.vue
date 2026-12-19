@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { ShieldCheck, Link, LogOut, ChevronRight, SunMoon } from 'lucide-vue-next'
+import { ApiError } from '../../../../packages/api-client'
 const store = useCompanion(),
   sound = ref(true),
   vibration = ref(true),
@@ -11,7 +12,13 @@ async function connect() {
     await store.refreshProfile()
     store.message('FACEIT public account linked using your verified SteamID')
   } catch (e) {
-    store.message((e as Error).message)
+    if (e instanceof ApiError && e.status === 404) {
+      store.message('No FACEIT CS2 account found for this Steam account. Check the account linked in FACEIT and try again.')
+    } else if (e instanceof ApiError && e.status === 503) {
+      store.message('FACEIT is not configured or is temporarily unavailable. Check the server configuration and try again.')
+    } else {
+      store.message((e as Error).message || 'Could not connect FACEIT. Please try again.')
+    }
   } finally {
     busy.value = false
   }
@@ -103,6 +110,7 @@ onMounted(() => {
         ><span v-else class="pill">DEMO</span>
       </div>
     </div>
+    <p class="account-hint">FACEIT data is matched using your verified Steam ID. This is a public data lookup, not a FACEIT sign-in.</p>
     <div class="section-title">
       <h2>Appearance</h2>
       <SunMoon :size="18" />

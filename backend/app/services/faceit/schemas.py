@@ -1,3 +1,4 @@
+from typing import Any
 from pydantic import BaseModel, ConfigDict, Field
 
 
@@ -14,7 +15,7 @@ class Player(BaseModel):
 
 
 class Statistics(BaseModel):
-    lifetime: dict[str, str] = Field(default_factory=dict)
+    lifetime: dict[str, Any] = Field(default_factory=dict)
     segments: list[dict] = Field(default_factory=list)
 
 
@@ -23,6 +24,7 @@ class HistoryItem(BaseModel):
     finished_at: int | None = None
     status: str | None = None
     results: dict = Field(default_factory=dict)
+    teams: dict = Field(default_factory=dict)
 
 
 class History(BaseModel):

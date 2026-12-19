@@ -1,8 +1,20 @@
+import math
 from pydantic import ValidationError
 from fastapi import HTTPException
 from .schemas import Statistics
 from urllib.parse import quote
 from .client import faceit
+
+
+def scalar_stat(value):
+    """FACEIT may include lists and numbers; expose only displayable scalar metrics."""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, str):
+        return value if value.strip() else None
+    if isinstance(value, (int, float)) and math.isfinite(value):
+        return str(value)
+    return None
 
 
 async def statistics(player_id):
@@ -11,11 +23,11 @@ async def statistics(player_id):
     lifetime = raw.get("lifetime", {})
     return {
         "source": "faceit",
-        "kd": lifetime.get("Average K/D Ratio"),
-        "winRate": lifetime.get("Win Rate %"),
-        "hs": lifetime.get("Average Headshots %"),
-        "matches": lifetime.get("Matches"),
-        "streak": lifetime.get("Current Win Streak"),
+        "kd": scalar_stat(lifetime.get("Average K/D Ratio")),
+        "winRate": scalar_stat(lifetime.get("Win Rate %")),
+        "hs": scalar_stat(lifetime.get("Average Headshots %")),
+        "matches": scalar_stat(lifetime.get("Matches")),
+        "streak": scalar_stat(lifetime.get("Current Win Streak")),
         "maps": raw.get("segments", []),
     }
 

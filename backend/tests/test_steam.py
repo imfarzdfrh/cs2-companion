@@ -65,3 +65,33 @@ async def test_provider_rejects_signature():
             httpx.MockTransport(lambda r: httpx.Response(200, text="is_valid:false")),
         )
     assert error.value.status_code == 401
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", [403, 429, 503])
+async def test_provider_http_errors_are_safely_logged(status, caplog):
+    data = callback()
+    with pytest.raises(HTTPException) as error:
+        await verify(
+            data,
+            data["openid.return_to"],
+            httpx.MockTransport(lambda request: httpx.Response(status, text="sensitive")),
+        )
+    assert error.value.status_code == 502
+    assert f"Steam verification failed: HTTP {status}" in caplog.text
+    assert "sensitive" not in caplog.text
+    assert data["openid.claimed_id"] not in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_provider_network_errors_are_safely_logged(caplog):
+    data = callback()
+
+    def fail(request):
+        raise httpx.ConnectError("sensitive proxy details", request=request)
+
+    with pytest.raises(HTTPException) as error:
+        await verify(data, data["openid.return_to"], httpx.MockTransport(fail))
+    assert error.value.status_code == 502
+    assert "Steam verification failed: ConnectError" in caplog.text
+    assert "sensitive" not in caplog.text

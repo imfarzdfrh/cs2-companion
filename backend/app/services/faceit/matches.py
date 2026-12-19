@@ -1,3 +1,4 @@
+import asyncio
 from pydantic import ValidationError
 from fastapi import HTTPException
 from .schemas import History
@@ -27,6 +28,69 @@ def validate(data):
         return History.model_validate(data).model_dump()
     except ValidationError:
         raise HTTPException(502, "Invalid FACEIT History response") from None
+
+
+def played_map(stats):
+    """Read the actual played map from match statistics, not the map voting pool."""
+    rounds = stats.get("rounds")
+    if not isinstance(rounds, list):
+        return None
+    maps = []
+    for round_ in rounds:
+        if not isinstance(round_, dict):
+            continue
+        round_stats = round_.get("round_stats")
+        name = round_stats.get("Map") if isinstance(round_stats, dict) else None
+        if isinstance(name, str) and name.strip():
+            maps.append(name.strip())
+    # A series can contain multiple maps; do not pretend the first one is the whole match.
+    return maps[0] if maps and len(set(maps)) == 1 else None
+
+
+async def history_maps(items):
+    """Enrich at most 20 rows, bounded in concurrency and time; history still works on failure."""
+    semaphore = asyncio.Semaphore(4)
+
+    async def fetch(item):
+        try:
+            async with semaphore:
+                return await statistics(item["match_id"])
+        except (HTTPException, ValueError, TypeError):
+            return None
+
+    selected = items[:20]
+    tasks = [asyncio.create_task(fetch(item)) for item in selected]
+    try:
+        done, pending = await asyncio.wait(tasks, timeout=7) if tasks else (set(), set())
+        for task in pending:
+            task.cancel()
+        if pending:
+            await asyncio.gather(*pending, return_exceptions=True)
+        return {
+            item["match_id"]: played_map(task.result())
+            for item, task in zip(selected, tasks)
+            if task in done and not task.cancelled() and task.exception() is None
+            and isinstance(task.result(), dict)
+        }
+    finally:
+        for task in tasks:
+            if not task.done():
+                task.cancel()
+
+
+def history_result(item, player_id):
+    teams = item.get("teams") or {}
+    if not isinstance(teams, dict):
+        return None
+    for key, team in teams.items():
+        if not isinstance(team, dict):
+            continue
+        roster = team.get("players") or team.get("roster") or []
+        if isinstance(roster, list) and any(isinstance(p, dict) and p.get("player_id") == player_id for p in roster):
+            winner = (item.get("results") or {}).get("winner")
+            if winner:
+                return "Victory" if winner == key else "Defeat"
+    return None
 
 
 def normalize_details(record, stats, player_id):
@@ -64,7 +128,7 @@ def normalize_details(record, stats, player_id):
     return {
         "source": "faceit",
         "id": record.get("match_id"),
-        "map": picked[0] if picked else None,
+        "map": played_map(stats) or (picked[0] if len(picked) == 1 and isinstance(picked[0], str) and picked[0].startswith(("de_", "cs_")) else None),
         "result": result,
         "status": record.get("status"),
         "score": score,
