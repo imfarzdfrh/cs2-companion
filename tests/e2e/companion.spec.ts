@@ -35,6 +35,8 @@ test('website renders honest download state', async ({ page }) => {
 })
 
 test('major screens fit a phone in both themes', async ({ page }) => {
+  // This test reloads ten screens, including the animated startup on each load.
+  test.setTimeout(90_000)
   await page.addInitScript(() => localStorage.setItem('cs2-demo', 'true'))
   for (const theme of ['dark', 'light']) {
     await page.goto('/profile')
