@@ -56,14 +56,14 @@ def test_auth_required(client):
 
 def test_csrf_and_favorite_persistence(client):
     client.cookies.set("cs2_session", "token")
-    assert client.put("/v1/favorites/amber").status_code == 403
+    assert client.put("/v1/favorites/ak47-redline").status_code == 403
     headers = {"x-csrf-token": "csrf"}
-    assert client.put("/v1/favorites/amber", headers=headers).status_code == 200
-    assert client.get("/v1/favorites").json() == ["amber"]
-    assert client.put("/v1/favorites/amber", headers=headers).status_code == 200
-    assert client.get("/v1/favorites").json() == ["amber"]
+    assert client.put("/v1/favorites/ak47-redline", headers=headers).status_code == 200
+    assert client.get("/v1/favorites").json() == ["ak47-redline"]
+    assert client.put("/v1/favorites/ak47-redline", headers=headers).status_code == 200
+    assert client.get("/v1/favorites").json() == ["ak47-redline"]
     assert client.put("/v1/favorites/unknown", headers=headers).status_code == 404
-    assert client.delete("/v1/favorites/amber", headers=headers).status_code == 200
+    assert client.delete("/v1/favorites/ak47-redline", headers=headers).status_code == 200
     assert client.get("/v1/favorites").json() == []
 
 

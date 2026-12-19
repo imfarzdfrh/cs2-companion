@@ -18,7 +18,7 @@ const needsLanConfig = computed(() => {
 
 <template>
   <section class="login-screen">
-    <div class="login-topline"><span>CS2 COMPANION</span><span>YOUR GAME. ELEVATED.</span></div>
+    <div class="login-topline"><span>CS2 COMPANION</span></div>
 
     <div class="login-hero">
       <div class="hero-orbit orbit-one" aria-hidden="true" />
@@ -26,7 +26,6 @@ const needsLanConfig = computed(() => {
       <div class="hero-cross cross-one" aria-hidden="true">+</div>
       <div class="hero-cross cross-two" aria-hidden="true">+</div>
       <div class="hero-mark-wrap"><BrandMark class="login-mark" /></div>
-      <div class="hero-caption"><span /> BUILT FOR THE GAME <span /></div>
     </div>
 
     <div class="login-content">

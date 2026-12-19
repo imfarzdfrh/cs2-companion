@@ -38,9 +38,9 @@ const modes = [
     </div>
     <NuxtLink to="/inventory" class="tactical-hero">
       <div class="tactical-hero-content">
-        <span class="hero-label"><span /> THE CONCEPT COLLECTION</span>
+        <span class="hero-label"><span /> THE SKIN COLLECTION</span>
         <h2>GEAR UP.<br /><em>STAND OUT.</em></h2>
-        <p>Explore original concepts <ArrowUpRight :size="15" /></p>
+        <p>Explore CS2 skins <ArrowUpRight :size="15" /></p>
       </div>
       <span class="hero-index">01 / 03</span>
     </NuxtLink>

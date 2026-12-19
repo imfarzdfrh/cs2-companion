@@ -6,7 +6,7 @@ test('demo navigation, theme persistence and favorites', async ({ page }) => {
   await page.getByRole('navigation').getByRole('link', { name: 'Inventory' }).click()
   await page.getByRole('button', { name: 'Add favorite', exact: true }).click()
   await page.getByRole('button', { name: 'Favorites', exact: true }).click()
-  await expect(page.getByRole('button', { name: 'Amber Circuit Rifle · Concept' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'AK-47 | Redline Rifle · Skin' })).toBeVisible()
   await page.getByRole('navigation').getByRole('link', { name: 'Profile' }).click()
   await page.getByRole('button', { name: 'light', exact: true }).click()
   await page.reload()
@@ -127,7 +127,7 @@ test('welcome content remains reachable on short phone screens', async ({ page }
 test('inventory preview modal remains fixed to the viewport while the page animates', async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem('cs2-demo', 'true'))
   await page.goto('/inventory')
-  await page.getByRole('button', { name: 'View illustration' }).click()
+  await page.getByRole('button', { name: 'View skin render' }).click()
   const bounds = await page.locator('.modal-backdrop').evaluate((element) => {
     const rect = element.getBoundingClientRect()
     return { position: getComputedStyle(element).position, left: rect.left, width: rect.width }

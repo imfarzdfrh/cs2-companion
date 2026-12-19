@@ -280,32 +280,32 @@ async def match_detail(match_id: str, user: User = Depends(current_user)):
 
 CATALOG = [
     {
-        "id": "amber",
-        "name": "Amber Circuit",
+        "id": "ak47-redline",
+        "name": "AK-47 | Redline",
         "weapon": "Rifle",
-        "rarity": "Concept",
-        "exterior": "Not applicable",
-        "image": "/art/rifle.svg",
+        "rarity": "Skin",
+        "exterior": "Not specified",
+        "image": "/skins/ak47-redline.png",
         "owned": False,
         "price": None,
     },
     {
-        "id": "blue",
-        "name": "Midnight Signal",
+        "id": "awp-asiimov",
+        "name": "AWP | Asiimov",
         "weapon": "Sniper",
-        "rarity": "Concept",
-        "exterior": "Not applicable",
-        "image": "/art/sniper.svg",
+        "rarity": "Skin",
+        "exterior": "Not specified",
+        "image": "/skins/awp-asiimov.png",
         "owned": False,
         "price": None,
     },
     {
-        "id": "gold",
-        "name": "Golden Hour",
+        "id": "m4a1s-printstream",
+        "name": "M4A1-S | Printstream",
         "weapon": "Rifle",
-        "rarity": "Concept",
-        "exterior": "Not applicable",
-        "image": "/art/rifle.svg",
+        "rarity": "Skin",
+        "exterior": "Not specified",
+        "image": "/skins/m4a1s-printstream.png",
         "owned": False,
         "price": None,
     },
@@ -315,7 +315,7 @@ CATALOG = [
 @app.get("/v1/catalog")
 def catalog():
     return {
-        "source": "original concept illustrations; not tradable CS2 items",
+        "source": "curated CS2 skin renders; not personal inventory or live prices",
         "items": CATALOG,
     }
 
