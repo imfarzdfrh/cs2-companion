@@ -80,7 +80,7 @@ test('saved demo starts instantly without requesting the backend', async ({ page
 test('an unreachable API sends a fresh visitor to welcome and demo still works', async ({ page }) => {
   await page.route('**/v1/me', (route) => route.abort())
   await page.goto('/stats')
-  await expect(page.getByRole('heading', { name: /Your stats/ })).toBeVisible()
+  await expect(page.getByRole('heading', { name: /Your game/ })).toBeVisible()
   await expect(page.getByText(/API server could not be reached/)).toBeVisible()
   await page.getByRole('button', { name: 'Explore demo' }).click()
   await expect(page.getByText('DEMO MODE · SAMPLE DATA')).toBeVisible()
@@ -145,4 +145,15 @@ test('corrupt local preferences do not break the profile screen', async ({ page 
   await page.goto('/profile')
   await expect(page.getByRole('heading', { name: 'Your profile' })).toBeVisible()
   await expect(page.getByRole('checkbox', { name: 'Sound' })).toBeChecked()
+})
+
+
+test('brand splash leads to Steam sign in and demo', async ({ page }) => {
+  await page.route('**/v1/me', (route) => route.fulfill({ status: 401, body: '{}' }))
+  await page.goto('/')
+  await expect(page.getByRole('status', { name: 'Loading CS2 Companion' })).toBeVisible()
+  await expect(page.getByRole('img', { name: 'CS2 Companion logo' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: /Your game/ })).toBeVisible()
+  await expect(page.getByRole('link', { name: 'Continue with Steam' })).toHaveAttribute('href', /\/v1\/auth\/steam$/)
+  await expect(page.getByRole('button', { name: 'Explore demo' })).toBeVisible()
 })
