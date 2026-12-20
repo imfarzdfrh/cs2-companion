@@ -1,5 +1,6 @@
 import hashlib
 import json
+import logging
 import secrets
 import time
 from collections import defaultdict, deque
@@ -25,6 +26,40 @@ from app.api.security import current_user, digest, utc
 from app.services.steam import auth, profiles
 from app.services.faceit import players, statistics, matches, matchmaking
 from app.services.faceit.webhooks import verify_header, SUPPORTED_EVENTS
+
+class AuthAccessLogFilter(logging.Filter):
+    """Redact the Steam callback query string from uvicorn access logs.
+
+    The access log records the full request path including the query, which
+    for the Steam callback carries the single-use login state and OpenID
+    parameters. Strip everything after ``?`` for that route only; all other
+    log lines pass through unchanged.
+    """
+
+    def filter(self, record):
+        args = record.args
+        if (
+            isinstance(args, tuple)
+            and len(args) >= 3
+            and isinstance(args[2], str)
+            and "/v1/auth/steam/callback" in args[2]
+            and "?" in args[2]
+        ):
+            record.args = (
+                args[0],
+                args[1],
+                args[2].split("?", 1)[0] + "?[redacted]",
+                *args[3:],
+            )
+        return True
+
+
+logging.getLogger("uvicorn.access").addFilter(AuthAccessLogFilter())
+# httpx/httpcore log full request URLs at INFO/DEBUG. Steam profile request
+# URLs carry the API key as a query parameter, so keep these loggers at
+# WARNING regardless of the operator's root logging level.
+logging.getLogger("httpx").setLevel(logging.WARNING)
+logging.getLogger("httpcore").setLevel(logging.WARNING)
 
 app = FastAPI(title="CS2 Companion", version="0.1.0")
 app.add_middleware(
