@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import { Shield, ShieldCheck, Swords, Dices, ArrowUpRight, ChevronRight } from 'lucide-vue-next'
+import { ArrowUpRight, ChevronRight, Crosshair, Target, Trophy } from 'lucide-vue-next'
 import type { Stats, Match } from '../../../../packages/types'
-const store = useCompanion(),
-  stats = ref<Stats | null>(null),
-  matches = ref<Match[]>([]),
-  loading = ref(true),
-  error = ref('')
+
+const store = useCompanion()
+const stats = ref<Stats | null>(null)
+const matches = ref<Match[]>([])
+const loading = ref(true)
+const error = ref('')
 async function load() {
   loading.value = true
   error.value = ''
@@ -18,91 +19,52 @@ async function load() {
   }
 }
 onMounted(load)
-const modes = [
-  { name: 'Competitive', icon: Shield },
-  { name: 'Premier', icon: ShieldCheck },
-  { name: 'Wingman', icon: Swords },
-  { name: 'Casual', icon: Dices },
-]
+const metrics = computed(() => [
+  { label: 'K/D ratio', value: stats.value?.kd, icon: Crosshair },
+  { label: 'Win rate', value: stats.value?.winRate != null ? stats.value.winRate + '%' : null, icon: Trophy },
+  { label: 'Headshots', value: stats.value?.hs != null ? stats.value.hs + '%' : null, icon: Target },
+])
 </script>
+
 <template>
   <section class="page dashboard">
-    <div class="dashboard-intro">
-      <div><span class="dashboard-overline"><span /> PLAYER OVERVIEW</span>
-        <h1>Welcome back,<br /><strong>{{ store.profile?.nickname || 'Player' }}</strong><span class="tiny-star"> ✦</span></h1>
-        <p>Your game. Your story. Your next move.</p>
-      </div>
-      <NuxtLink to="/profile" class="avatar" aria-label="Your profile">
-        <img v-if="store.profile?.avatar" :src="store.profile.avatar" alt="Steam avatar" /><span v-else>P</span>
+    <div class="player-intro">
+      <NuxtLink to="/profile" class="avatar player-avatar" aria-label="Your profile">
+        <img v-if="store.profile?.avatar" :src="store.profile.avatar" alt="" />
+        <span v-else>{{ (store.profile?.nickname || 'Player').charAt(0).toUpperCase() }}</span>
       </NuxtLink>
+      <div class="player-identity">
+        <span class="player-kicker">PLAYER DASHBOARD</span>
+        <h1>{{ store.profile?.nickname || 'Player' }}</h1>
+      </div>
+      <NuxtLink class="player-profile-link" to="/profile" aria-label="Open profile"><ChevronRight :size="22" /></NuxtLink>
     </div>
-    <NuxtLink to="/inventory" class="tactical-hero">
-      <div class="tactical-hero-content">
-        <span class="hero-label"><span /> THE SKIN COLLECTION</span>
-        <h2>GEAR UP.<br /><em>STAND OUT.</em></h2>
-        <p>Explore CS2 skins <ArrowUpRight :size="15" /></p>
-      </div>
-      <span class="hero-index">01 / 03</span>
-    </NuxtLink>
-    <div class="dashboard-section-label"><span>GAME MODES</span><small>OVERVIEW</small></div>
-    <div class="modes">
-      <button
-        v-for="mode in modes"
-        :key="mode.name"
-        @click="
-          store.message(
-            mode.name +
-              ' statistics are not available from the configured providers. FACEIT data is separate.'
-          )
-        "
-      >
-        <component :is="mode.icon" /><span>{{ mode.name }}</span>
-      </button>
-    </div>
-    <AsyncState :loading="loading" :error="error" @retry="load"
-      ><div class="section-title">
-        <h2>Your stats <span class="section-accent">//</span></h2>
-        <NuxtLink to="/stats"
-          >{{ store.demo ? 'Sample' : 'FACEIT' }} <ChevronRight :size="14"
-        /></NuxtLink>
-      </div>
-      <div class="stat-grid">
-        <div class="stat-card">
-          <small>K/D ratio</small><strong class="blue">{{ stats?.kd || '—' }}</strong>
-        </div>
-        <div class="stat-card">
-          <small>Win rate</small
-          ><strong class="gold">{{ stats?.winRate != null ? stats.winRate + '%' : '—' }}</strong>
-        </div>
-        <div class="stat-card">
-          <small>Headshots</small><strong>{{ stats?.hs != null ? stats.hs + '%' : '—' }}</strong>
+
+    <AsyncState :loading="loading" :error="error" @retry="load">
+      <!-- No aria-label: the card's visible rating text must stay the accessible name (WCAG 2.5.3). -->
+      <NuxtLink to="/stats" class="rank-link">
+        <RankDisplay :level="stats?.level ?? null" :elo="stats?.elo ?? null" />
+      </NuxtLink>
+      <div class="section-title dashboard-section"><h2>Performance</h2><NuxtLink to="/stats">All stats <ChevronRight :size="15" /></NuxtLink></div>
+      <div class="stat-grid dashboard-metrics">
+        <div v-for="metric in metrics" :key="metric.label" class="stat-card">
+          <component :is="metric.icon" :size="18" aria-hidden="true" />
+          <strong>{{ metric.value ?? '—' }}</strong>
+          <small>{{ metric.label }}</small>
         </div>
       </div>
-      <NuxtLink to="/stats" class="elo-card"
-        ><span class="level-badge">{{ stats?.level || '—' }}</span>
-        <div>
-          <small>FACEIT LEVEL</small><b>{{ stats?.elo ?? '—' }} <span>ELO</span></b>
-        </div>
-        <div v-if="store.demo" class="mini-bars" aria-hidden="true">
-          <i v-for="n in 12" :key="n" :style="{ height: 12 + ((n * 7) % 35) + 'px' }" />
-        </div>
-        <ChevronRight :size="18"
-      /></NuxtLink>
-      <div class="section-title">
-        <h2>Recent matches <span class="section-accent">//</span></h2>
-        <NuxtLink to="/matches">View all <ChevronRight :size="14" /></NuxtLink>
-      </div>
-      <div class="match-list">
+      <div class="section-title dashboard-section"><h2>Recent matches</h2><NuxtLink to="/matches">View all <ChevronRight :size="15" /></NuxtLink></div>
+      <div class="match-list dashboard-matches">
         <MatchRow v-for="match in matches.slice(0, 3)" :key="match.id" :match="match" />
         <p v-if="!matches.length" class="empty">No matches available.</p>
-      </div></AsyncState
-    ><NuxtLink class="companion-callout" to="/companion"
-      ><span class="status-dot muted" />
-      <div>
-        <strong>Match companion</strong>
-        <p>See connection & supported features</p>
       </div>
-      <ChevronRight :size="18"
-    /></NuxtLink>
+    </AsyncState>
+    <NuxtLink to="/inventory" class="catalog-promo">
+      <div><span>SKIN CATALOG</span><h2>Explore the collection</h2><p>Browse CS2 weapon skins <ArrowUpRight :size="14" /></p></div>
+      <img src="/skins/ak47-redline.png" alt="" loading="lazy" />
+    </NuxtLink>
+    <NuxtLink class="companion-callout" to="/companion">
+      <span class="status-dot muted" /><div><strong>Match companion</strong><p>See connection & supported features</p></div><ChevronRight :size="18" />
+    </NuxtLink>
   </section>
 </template>

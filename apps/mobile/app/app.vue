@@ -14,8 +14,10 @@ const tabs = [
   { to: '/profile', label: 'Profile', icon: UserRound },
 ]
 
-const isWelcome = computed(() => route.path === '/welcome')
-const isMatchDetail = computed(() => /^\/matches\/[^/]+$/.test(route.path))
+const normalizedPath = computed(() => route.path.replace(/\/+$/, '') || '/')
+const activeTab = computed(() => tabs.findIndex((tab) => normalizedPath.value === tab.to || (tab.to !== '/' && normalizedPath.value.startsWith(tab.to + '/'))))
+const isWelcome = computed(() => normalizedPath.value === '/welcome')
+const isMatchDetail = computed(() => /^\/matches\/[^/]+$/.test(normalizedPath.value))
 
 onMounted(async () => {
   // Keep the brand visible briefly while the session is restored.
@@ -34,7 +36,7 @@ onMounted(async () => {
 })
 
 watch(
-  () => route.path,
+  () => normalizedPath.value,
   async (path) => {
     if (!shellReady.value || path === '/welcome') return
     if (!store.profile && !store.demo) {
@@ -59,44 +61,45 @@ watch(
           </NuxtLink>
           <NuxtLink v-else to="/" class="wordmark" aria-label="CS2 Companion home">
             <BrandMark class="header-brand-mark" />
-            <span class="header-brand-copy"><b>CS2 <i>COMPANION</i></b><small>YOUR TACTICAL DASHBOARD</small></span>
+            <span class="header-brand-copy"><b>CS2 <i>COMPANION</i></b></span>
           </NuxtLink>
           <NuxtLink to="/notifications" class="icon-button" aria-label="Notifications">
             <Bell :size="20" />
           </NuxtLink>
         </header>
 
-        <div v-if="store.demo && !isWelcome" class="demo-strip">
+        <aside v-if="store.demo && !isWelcome" class="demo-strip" aria-label="Demo mode notice">
           <span class="status-dot" />
           <span>DEMO MODE · SAMPLE DATA</span>
           <NuxtLink to="/welcome">Connect account ↗</NuxtLink>
-        </div>
+        </aside>
 
-        <div v-else-if="store.connectionIssue && !isWelcome" class="connection-strip" role="status">
+        <aside v-else-if="store.connectionIssue && !isWelcome" class="connection-strip" role="status" aria-label="Server connection status">
           <span class="status-dot muted" />
           <span>Server unavailable · showing connection options</span>
           <NuxtLink to="/welcome">Details</NuxtLink>
-        </div>
+        </aside>
 
         <main id="main-content">
           <NuxtPage />
         </main>
 
         <nav v-if="!isWelcome" class="bottom-nav" aria-label="Main navigation">
+          <span v-if="activeTab >= 0" class="nav-indicator" :style="{ '--tab': activeTab }" aria-hidden="true" />
           <NuxtLink
-            v-for="tab in tabs"
+            v-for="(tab, index) in tabs"
             :key="tab.to"
             :to="tab.to"
             :class="{
-              selected: route.path === tab.to || (tab.to !== '/' && route.path.startsWith(tab.to)),
+              selected: activeTab === index,
             }"
             :aria-current="
-              route.path === tab.to || (tab.to !== '/' && route.path.startsWith(tab.to))
+              activeTab === index
                 ? 'page'
                 : undefined
             "
           >
-            <component :is="tab.icon" :size="21" />
+            <span class="nav-icon"><component :is="tab.icon" :size="22" /></span>
             <span>{{ tab.label }}</span>
           </NuxtLink>
         </nav>

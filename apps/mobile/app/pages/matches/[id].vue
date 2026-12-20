@@ -65,7 +65,7 @@ onMounted(load)
       ><div class="match-hero" :style="mapBanner(match?.map) ? { backgroundImage: `linear-gradient(0deg, #101518ed, #10151870), url(${mapBanner(match?.map)})` } : undefined">
         <span class="eyebrow">{{ store.demo ? 'SAMPLE MATCH' : 'FACEIT MATCH' }}</span>
         <h1>{{ match?.map ? mapName(match.map) : 'Match details' }}</h1>
-        <strong :class="match?.result === 'Defeat' ? 'loss' : 'win'">{{
+        <strong :class="{ loss: match?.result === 'Defeat', win: match?.result === 'Victory' }">{{
           match?.result || match?.status || 'Official record'
         }}</strong>
         <div class="scoreboard">{{ score }}</div>

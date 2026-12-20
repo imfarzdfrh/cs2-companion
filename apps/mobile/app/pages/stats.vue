@@ -71,11 +71,10 @@ watch(days, load)
       </button>
     </div>
     <AsyncState :loading="loading" :error="error" @retry="load"
-      ><div class="panel chart-panel">
-        <div class="section-title">
-          <span>FACEIT ELO</span><span class="pill">LEVEL {{ data?.level ?? '—' }}</span>
-        </div>
-        <div class="chart-summary"><strong class="big-number">{{ data?.elo ?? '—' }}</strong>
+      ><RankDisplay :level="data?.level ?? null" :elo="data?.elo ?? null" compact />
+      <div class="panel chart-panel">
+        <div class="section-title"><h2>ELO history</h2></div>
+        <div class="chart-summary">
           <span v-if="change !== null" class="elo-change" :class="{ negative: change < 0 }">{{ change > 0 ? '+' : '' }}{{ change }} ELO <small>in selected period</small></span>
         </div>
         <svg
