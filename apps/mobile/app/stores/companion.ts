@@ -7,7 +7,7 @@ export const useCompanion = defineStore('companion', () => {
   const profile = ref<Profile | null>(null)
   const demo = ref(false)
   const ready = ref(false)
-  const theme = ref('system')
+  const theme = ref('dark')
   const favorites = ref<string[]>([])
   const toast = ref('')
   const search = ref('')
@@ -90,7 +90,7 @@ export const useCompanion = defineStore('companion', () => {
         const savedTheme = readStorage('cs2-theme')
         theme.value = ['system', 'dark', 'light'].includes(savedTheme || '')
           ? savedTheme!
-          : 'system'
+          : 'dark'
         themeMedia = window.matchMedia('(prefers-color-scheme: dark)')
         themeMedia.addEventListener('change', applyTheme)
         applyTheme()

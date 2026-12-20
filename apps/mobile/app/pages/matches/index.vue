@@ -45,7 +45,7 @@ onMounted(() => load())
         placeholder="Search map or match ID"
         aria-label="Search matches"
     /></label>
-    <div v-if="store.demo" class="segmented">
+    <div class="segmented">
       <button
         v-for="value in ['All', 'Victory', 'Defeat']"
         :key="value"
