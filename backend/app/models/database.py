@@ -60,10 +60,23 @@ class Favorite(Base):
 
 class Snapshot(Base):
     __tablename__ = "snapshots"
+    # dedupe_key (user:faceit:55-minute bucket) is unique when present, which
+    # makes concurrent recording collapse to a single row at the database
+    # level on both PostgreSQL and SQLite. Legacy rows keep NULL until the
+    # 0002 migration backfills them.
+    __table_args__ = (
+        UniqueConstraint("dedupe_key", name="uq_snapshots_dedupe_key"),
+    )
     id: Mapped[int] = mapped_column(primary_key=True)
     user_id: Mapped[int] = mapped_column(
         ForeignKey("users.id", ondelete="CASCADE"), index=True
     )
+    # FACEIT account the ELO was observed for. Snapshots are only ever shown
+    # for the account currently linked to the user.
+    faceit_id: Mapped[str | None] = mapped_column(
+        String(100), nullable=True, index=True
+    )
+    dedupe_key: Mapped[str | None] = mapped_column(String(220), nullable=True)
     elo: Mapped[int] = mapped_column(Integer)
     recorded_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=now, index=True

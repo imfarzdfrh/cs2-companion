@@ -26,6 +26,7 @@ from app.api.security import current_user, digest, utc
 from app.services.steam import auth, profiles
 from app.services.faceit import players, statistics, matches, matchmaking
 from app.services.faceit.webhooks import verify_header, SUPPORTED_EVENTS
+from app.services.elo import record_snapshot
 
 class AuthAccessLogFilter(logging.Filter):
     """Redact the Steam callback query string from uvicorn access logs.
@@ -266,11 +267,14 @@ async def stats(user: User = Depends(current_user), db: DBSession = Depends(db_s
     game = profile.get("games", {}).get("cs2", {})
     elo = game.get("faceit_elo")
     if isinstance(elo, int) and not isinstance(elo, bool):
-        latest = db.scalar(select(Snapshot).where(Snapshot.user_id == user.id).order_by(Snapshot.recorded_at.desc()).limit(1))
-        now = datetime.now(timezone.utc)
-        if not latest or utc(latest.recorded_at) <= now - timedelta(minutes=55):
-            db.add(Snapshot(user_id=user.id, elo=elo, recorded_at=now))
-            db.commit()
+        # Best effort and race-safe: recording re-validates that `pid` is
+        # still the linked account (it may have changed while the FACEIT
+        # calls above were in flight) and deduplicates concurrent calls.
+        # A chart-recording failure must never break the stats response.
+        try:
+            record_snapshot(db, user.id, pid, elo)
+        except Exception:
+            db.rollback()
     return {
         **data,
         "elo": game.get("faceit_elo"),
@@ -285,7 +289,14 @@ def snapshots(
     user: User = Depends(current_user),
     db: DBSession = Depends(db_session),
 ):
-    query = select(Snapshot).where(Snapshot.user_id == user.id)
+    # Only the currently linked account's history is attributable to the
+    # user-facing chart. With no linked account there is nothing to show;
+    # rows for a previously linked account reappear if it is relinked.
+    if not user.faceit_id:
+        return []
+    query = select(Snapshot).where(
+        Snapshot.user_id == user.id, Snapshot.faceit_id == user.faceit_id
+    )
     if days:
         query = query.where(
             Snapshot.recorded_at >= datetime.now(timezone.utc) - timedelta(days=days)
