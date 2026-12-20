@@ -23,6 +23,11 @@ async def statistics(match_id):
     return await faceit.get(f"matches/{quote(match_id, safe='')}/stats")
 
 
+async def detail_bundle(match_id):
+    """Fetch match record + statistics concurrently (bounded by the client)."""
+    return await asyncio.gather(details(match_id), statistics(match_id))
+
+
 def validate(data):
     try:
         return History.model_validate(data).model_dump()
@@ -48,7 +53,13 @@ def played_map(stats):
 
 
 async def history_maps(items):
-    """Enrich at most 20 rows, bounded in concurrency and time; history still works on failure."""
+    """Enrich at most 20 rows, bounded in concurrency and time; history still works on failure.
+
+    Duplicate match IDs are fetched once, and non-finished items are skipped
+    (they have no played-map statistics, so fetching would only burn upstream
+    quota on a 404). Finished-match stats are cached by the client for an
+    hour, so repeat page loads are served without new upstream calls.
+    """
     semaphore = asyncio.Semaphore(4)
 
     async def fetch(item):
@@ -58,7 +69,19 @@ async def history_maps(items):
         except (HTTPException, ValueError, TypeError):
             return None
 
-    selected = items[:20]
+    seen = set()
+    selected = []
+    for item in items:
+        match_id = item.get("match_id")
+        if not match_id or match_id in seen:
+            continue
+        status = item.get("status")
+        if isinstance(status, str) and status.strip() and status.strip().upper() != "FINISHED":
+            continue
+        seen.add(match_id)
+        selected.append(item)
+        if len(selected) >= 20:
+            break
     tasks = [asyncio.create_task(fetch(item)) for item in selected]
     try:
         done, pending = await asyncio.wait(tasks, timeout=7) if tasks else (set(), set())

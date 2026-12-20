@@ -337,11 +337,8 @@ async def match_history(
 async def match_detail(match_id: str, user: User = Depends(current_user)):
     if len(match_id) > 100:
         raise HTTPException(422, "Invalid match ID")
-    return matches.normalize_details(
-        await matches.details(match_id),
-        await matches.statistics(match_id),
-        user.faceit_id,
-    )
+    record, stats = await matches.detail_bundle(match_id)
+    return matches.normalize_details(record, stats, user.faceit_id)
 
 
 CATALOG = [
