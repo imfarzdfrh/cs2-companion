@@ -14,9 +14,10 @@ const tabs = [
   { to: '/profile', label: 'Profile', icon: UserRound },
 ]
 
-const activeTab = computed(() => tabs.findIndex((tab) => route.path === tab.to || (tab.to !== '/' && route.path.startsWith(tab.to + '/'))))
-const isWelcome = computed(() => route.path === '/welcome')
-const isMatchDetail = computed(() => /^\/matches\/[^/]+$/.test(route.path))
+const normalizedPath = computed(() => route.path.replace(/\/+$/, '') || '/')
+const activeTab = computed(() => tabs.findIndex((tab) => normalizedPath.value === tab.to || (tab.to !== '/' && normalizedPath.value.startsWith(tab.to + '/'))))
+const isWelcome = computed(() => normalizedPath.value === '/welcome')
+const isMatchDetail = computed(() => /^\/matches\/[^/]+$/.test(normalizedPath.value))
 
 onMounted(async () => {
   // Keep the brand visible briefly while the session is restored.
@@ -35,7 +36,7 @@ onMounted(async () => {
 })
 
 watch(
-  () => route.path,
+  () => normalizedPath.value,
   async (path) => {
     if (!shellReady.value || path === '/welcome') return
     if (!store.profile && !store.demo) {

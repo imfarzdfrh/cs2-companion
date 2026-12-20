@@ -192,3 +192,10 @@ test('tactical dashboard exposes real sample rating and animated nav selection',
   await expect(page.getByRole('heading', { name: 'Dust II' })).toBeVisible()
   await expect(page.getByRole('navigation').getByRole('link', { name: 'Matches' })).toHaveAttribute('aria-current', 'page')
 })
+
+test('welcome with a trailing slash remains outside the dashboard shell', async ({ page }) => {
+  await page.goto('/welcome/')
+  await expect(page.getByRole('heading', { name: /Your game/ })).toBeVisible()
+  await expect(page.getByRole('navigation', { name: 'Main navigation' })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Explore demo' })).toBeVisible()
+})
