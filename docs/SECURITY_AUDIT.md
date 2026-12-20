@@ -43,6 +43,12 @@ flagged packages never run in production:
 - Capacitor suite updated within the 8.x line (`8.2.0 → 8.7.1`, app `8.1.2`,
   browser `8.0.5`) to clear GHSA-rvm3-566m-v7fv (patched ≥ 8.3.5). No APK work
   was done in this phase; the bump only keeps the lockfile patched.
+- `@nuxt/cli 4.0.3` via override (non-security): cli 4.0.1 crashes
+  `nuxt dev` when `@nuxt/schema` 4.6.4 resolves `devServer.host` to `{}`
+  with no `HOST` env (`options.hostname.toLowerCase is not a function`);
+  4.0.3 adds the `typeof === "string"` guard. Found via the Playwright
+  `webServer` startup failure in CI; both dev servers verified locally
+  after the bump (HTTP 200).
 - `pnpm-workspace.yaml` **overrides** force patched releases for transitive
   packages whose parent ranges exclude the fix: `cross-spawn 7.1.2`,
   `esbuild 0.28.2`, `semver 7.8.6` / `6.3.2`, `serialize-javascript 7.1.5`,
