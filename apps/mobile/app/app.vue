@@ -68,17 +68,17 @@ watch(
           </NuxtLink>
         </header>
 
-        <div v-if="store.demo && !isWelcome" class="demo-strip">
+        <aside v-if="store.demo && !isWelcome" class="demo-strip" aria-label="Demo mode notice">
           <span class="status-dot" />
           <span>DEMO MODE · SAMPLE DATA</span>
           <NuxtLink to="/welcome">Connect account ↗</NuxtLink>
-        </div>
+        </aside>
 
-        <div v-else-if="store.connectionIssue && !isWelcome" class="connection-strip" role="status">
+        <aside v-else-if="store.connectionIssue && !isWelcome" class="connection-strip" role="status" aria-label="Server connection status">
           <span class="status-dot muted" />
           <span>Server unavailable · showing connection options</span>
           <NuxtLink to="/welcome">Details</NuxtLink>
-        </div>
+        </aside>
 
         <main id="main-content">
           <NuxtPage />

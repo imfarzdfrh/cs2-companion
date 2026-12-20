@@ -41,7 +41,8 @@ const metrics = computed(() => [
     </div>
 
     <AsyncState :loading="loading" :error="error" @retry="load">
-      <NuxtLink to="/stats" class="rank-link" aria-label="View FACEIT rating and statistics">
+      <!-- No aria-label: the card's visible rating text must stay the accessible name (WCAG 2.5.3). -->
+      <NuxtLink to="/stats" class="rank-link">
         <RankDisplay :level="stats?.level ?? null" :elo="stats?.elo ?? null" />
       </NuxtLink>
       <div class="section-title dashboard-section"><h2>Performance</h2><NuxtLink to="/stats">All stats <ChevronRight :size="15" /></NuxtLink></div>

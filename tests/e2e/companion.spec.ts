@@ -183,7 +183,7 @@ test('tactical dashboard exposes real sample rating and animated nav selection',
   await expect(rating.locator('.rank-segments .filled')).toHaveCount(8)
   await expect(page.getByRole('navigation').getByRole('link', { name: 'Home' })).toHaveAttribute('aria-current', 'page')
   await expect(page.locator('.rank-ring')).toHaveCSS('animation-name', 'none')
-  await page.getByRole('link', { name: 'View FACEIT rating and statistics' }).click()
+  await page.locator('.rank-link').click()
   await expect(page.getByRole('heading', { name: 'Your progress' })).toBeVisible()
   await expect(page.getByRole('navigation').getByRole('link', { name: 'Stats' })).toHaveAttribute('aria-current', 'page')
   await expect(page.getByRole('img', { name: 'ELO snapshot history' })).toBeVisible()
