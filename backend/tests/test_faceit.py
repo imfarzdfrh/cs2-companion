@@ -177,3 +177,36 @@ def test_match_detail_prefers_played_map_over_voting_identifier():
     record = {'voting': {'map': {'pick': ['opaque-map-id']}}, 'teams': {}, 'results': {}}
     result = normalize_details(record, {'rounds': [{'round_stats': {'Map': 'de_mirage'}, 'teams': []}]}, 'player')
     assert result['map'] == 'de_mirage'
+
+
+@pytest.mark.asyncio
+async def test_map_segments_keep_only_scalar_stats(monkeypatch):
+    from app.services.faceit import statistics
+
+    async def get(path, params=None):
+        return {
+            "lifetime": {},
+            "segments": [
+                {
+                    "type": "Map",
+                    "label": "de_mirage",
+                    "stats": {
+                        "Matches": "12",
+                        "Win Rate %": 57,
+                        "Nested": {"a": 1},
+                        "Flag": True,
+                        "List": [1, 2],
+                    },
+                }
+            ],
+        }
+
+    monkeypatch.setattr(statistics.faceit, "get", get)
+    result = await statistics.statistics("faceit-player")
+    assert result["maps"] == [
+        {
+            "type": "Map",
+            "label": "de_mirage",
+            "stats": {"Matches": "12", "Win Rate %": "57"},
+        }
+    ]
