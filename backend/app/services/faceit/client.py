@@ -11,6 +11,14 @@ from app.core.config import settings
 
 MAX_CACHE_ENTRIES = 500
 DEFAULT_MAX_CONCURRENT = 8
+# Longest Retry-After we are willing to actually wait out inside one
+# request. If upstream asks for longer, fail fast with 503 instead of
+# knowingly retrying early (which would just earn another 429) or tying
+# up a request slot for minutes: the caller can retry after the delay.
+MAX_RETRY_WAIT = 30.0
+# Matches whose statistics are not yet complete are cached at most this
+# long, even when the caller asked for the finished-match TTL.
+INCOMPLETE_STATS_TTL = 60
 
 
 def default_ttl(path):
@@ -29,6 +37,63 @@ def default_ttl(path):
     if "/stats/" in normalized:
         return 120
     return 60
+
+
+def _is_match_stats_path(path):
+    normalized = "/" + path.strip("/")
+    return normalized.startswith("/matches/") and normalized.endswith("/stats")
+
+
+def match_stats_complete(data):
+    """True when a match-statistics payload is complete enough to be
+    treated as immutable.
+
+    A FINISHED match can transiently return HTTP 200 with empty or partial
+    statistics while FACEIT finishes publishing them. Such payloads must
+    not receive the long finished-match TTL, or the map/rows would stay
+    missing for an hour. Completeness here means: a non-empty rounds list
+    where every round has a named map (round_stats.Map), a teams list, and
+    at least one team carrying players.
+    """
+    if not isinstance(data, dict):
+        return False
+    rounds = data.get("rounds")
+    if not isinstance(rounds, list) or not rounds:
+        return False
+    for round_ in rounds:
+        if not isinstance(round_, dict):
+            return False
+        round_stats = round_.get("round_stats")
+        if not isinstance(round_stats, dict) or not str(
+            round_stats.get("Map") or ""
+        ).strip():
+            return False
+        teams = round_.get("teams")
+        if not isinstance(teams, list) or not teams:
+            return False
+        if not any(
+            isinstance(team, dict)
+            and isinstance(team.get("players"), list)
+            and team["players"]
+            for team in teams
+        ):
+            return False
+    return True
+
+
+def effective_store_ttl(path, data, requested_ttl):
+    """TTL to actually store under, after the completeness gate.
+
+    The gate is intrinsic to the resource (match statistics), so it holds
+    identically for the caller that started a coalesced fetch and for any
+    concurrent short/long-TTL caller that joined it: incomplete match
+    statistics are capped at INCOMPLETE_STATS_TTL regardless of the TTL
+    any caller requested. Complete payloads keep the requested TTL.
+    """
+    ttl = requested_ttl if requested_ttl is not None else default_ttl(path)
+    if _is_match_stats_path(path) and not match_stats_complete(data):
+        ttl = min(ttl, INCOMPLETE_STATS_TTL)
+    return ttl
 
 
 def _parse_retry_after(raw):
@@ -50,14 +115,15 @@ def _parse_retry_after(raw):
 
 
 def _retry_delay(response, attempt):
-    """Bounded wait before retrying a 429/5xx: honor Retry-After when the
-    provider sends a parseable one (clamped to 30s), otherwise exponential
+    """Wait before the next retry attempt: the provider's Retry-After when
+    parseable (delta-seconds or HTTP-date, returned uncapped — the caller
+    decides whether waiting it out is acceptable), otherwise exponential
     backoff from 0.2s."""
     raw = response.headers.get("Retry-After")
     if raw:
         delay = _parse_retry_after(raw)
         if delay is not None:
-            return min(max(delay, 0.0), 30.0)
+            return max(delay, 0.0)
     return 0.2 * 2**attempt
 
 
@@ -145,7 +211,18 @@ class FaceitClient:
                         continue
                     if response.status_code == 429 or response.status_code >= 500:
                         if attempt < 2:
-                            await asyncio.sleep(_retry_delay(response, attempt))
+                            delay = _retry_delay(response, attempt)
+                            if delay > MAX_RETRY_WAIT:
+                                # Upstream asked us to wait longer than we
+                                # ever wait inline. Retrying sooner would
+                                # knowingly violate its rate-limit signal,
+                                # so surface a retryable 503 now; a later
+                                # caller request (after the delay) refetches.
+                                raise HTTPException(
+                                    503,
+                                    "FACEIT temporarily unavailable; retry later",
+                                )
+                            await asyncio.sleep(delay)
                             continue
                         raise HTTPException(
                             503, "FACEIT temporarily unavailable; retry later"
@@ -160,7 +237,9 @@ class FaceitClient:
                         raise HTTPException(502, "Invalid FACEIT response") from None
                     if not isinstance(data, dict):
                         raise HTTPException(502, "Invalid FACEIT response")
-                    self._store(cache_key, data, ttl if ttl is not None else default_ttl(path))
+                    self._store(
+                        cache_key, data, effective_store_ttl(path, data, ttl)
+                    )
                     return data
 
     def _store(self, cache_key, data, ttl):

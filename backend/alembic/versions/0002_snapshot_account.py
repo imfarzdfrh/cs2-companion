@@ -1,21 +1,25 @@
 """Attribute snapshots to a FACEIT account and deduplicate recording.
 
-Adds ``snapshots.faceit_id``, a unique ``dedupe_key``
-(user:<owner>:55-minute bucket), and ``users.legacy_faceit_id``.
+Adds ``snapshots.faceit_id`` and a unique ``dedupe_key``
+(user:<owner>:55-minute bucket).
 
-Backfill policy (revised during PR review, before first merge): legacy
-snapshots are NOT retro-attributed to whatever account happens to be
-linked now — a user who switched accounts before this migration would
-show the previous account's ELO under the new one. Instead legacy rows
-keep ``faceit_id=NULL`` (owner unknown) and the account linked at
-migration time is recorded once on the user (``legacy_faceit_id``).
-Legacy rows are only ever displayed/counted while that account is still
-the linked one. Legacy dedupe keys use a ``legacy`` sentinel owner.
+Attribution policy: snapshots recorded before this migration have no
+reliable owner. The account linked at migration time proves nothing about
+rows recorded earlier (the user may have switched accounts before the
+migration ran), so legacy rows keep ``faceit_id=NULL`` forever unless
+reliable evidence attributes them later. They are preserved byte-for-byte
+(values and timestamps) but are never shown in an account chart and never
+counted by interval checks. Legacy dedupe keys use a ``legacy`` sentinel
+owner purely to keep the unique constraint meaningful; no account is
+implied.
 
-Note: this revision was amended before the PR merged. A local database
-that already applied an earlier draft of 0002 must be rebuilt
-(downgrade base, upgrade head) — acceptable pre-merge; production applies
-this migration exactly once, as written here.
+Downgrade warning: downgrading drops ``faceit_id`` and ``dedupe_key`` —
+the attribution metadata. Snapshot rows themselves survive, but which
+account each row was observed for becomes unrecoverable, and re-upgrading
+cannot restore it. Never downgrade a database containing valuable data
+for any reason (including "rebuild" advice): run downgrades only on
+disposable test databases, or on a restored backup you can afford to lose
+attribution on.
 """
 
 from alembic import op
@@ -38,11 +42,9 @@ def upgrade():
     op.add_column(
         "snapshots", sa.Column("dedupe_key", sa.String(220), nullable=True)
     )
-    op.add_column(
-        "users", sa.Column("legacy_faceit_id", sa.String(100), nullable=True)
-    )
-    # Whoever is linked at migration time owns the pre-migration history.
-    op.execute("UPDATE users SET legacy_faceit_id = faceit_id")
+    # Legacy rows stay unattributed (faceit_id=NULL). Their dedupe keys use
+    # a "legacy" sentinel owner so the unique constraint holds without
+    # implying any account ever owned them.
     bind = op.get_bind()
     rows = bind.execute(
         sa.text(
@@ -81,10 +83,11 @@ def upgrade():
 
 
 def downgrade():
+    # Drops attribution metadata only; snapshot rows/values/timestamps are
+    # preserved. See the module docstring: never downgrade a database
+    # whose attribution you still need.
     with op.batch_alter_table("snapshots") as batch:
         batch.drop_constraint("uq_snapshots_dedupe_key", type_="unique")
         batch.drop_index("ix_snapshots_faceit_id")
         batch.drop_column("dedupe_key")
         batch.drop_column("faceit_id")
-    with op.batch_alter_table("users") as batch:
-        batch.drop_column("legacy_faceit_id")

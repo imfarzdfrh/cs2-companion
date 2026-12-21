@@ -16,16 +16,13 @@ async def sync_once():
             select(
                 User.id,
                 User.faceit_id,
-                User.legacy_faceit_id,
                 User.settings,
             ).where(User.faceit_id.is_not(None))
         ).all()
-    for user_id, faceit_id, legacy_faceit_id, user_settings in targets:
+    for user_id, faceit_id, user_settings in targets:
         try:
             with SessionLocal() as db:
-                if has_recent_snapshot(
-                    db, user_id, faceit_id, legacy_owner=legacy_faceit_id
-                ):
+                if has_recent_snapshot(db, user_id, faceit_id):
                     continue
             data = await player(faceit_id)
             elo = data.get("games", {}).get("cs2", {}).get("faceit_elo")

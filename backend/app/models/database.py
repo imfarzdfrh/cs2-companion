@@ -1,3 +1,4 @@
+import logging
 from datetime import datetime, timezone
 from sqlalchemy import (
     create_engine,
@@ -30,13 +31,6 @@ class User(Base):
     avatar: Mapped[str] = mapped_column(String(500), default="")
     faceit_id: Mapped[str | None] = mapped_column(
         String(100), nullable=True, index=True
-    )
-    # FACEIT account linked at the time of the 0002 migration. Pre-migration
-    # snapshots have faceit_id=NULL (owner unknown); they are only ever shown
-    # when this still equals the currently linked account. Never retro-guessed
-    # per snapshot row.
-    legacy_faceit_id: Mapped[str | None] = mapped_column(
-        String(100), nullable=True
     )
     settings: Mapped[dict] = mapped_column(JSON, default=dict)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
@@ -81,8 +75,9 @@ class Snapshot(Base):
     )
     # FACEIT account the ELO was observed for. Snapshots are only ever shown
     # for the account currently linked to the user. NULL means the row
-    # predates migration 0002; its effective owner is
-    # users.legacy_faceit_id (see elo.has_recent_snapshot / /v1/snapshots).
+    # predates migration 0002 and its owner is unknown: such rows are
+    # preserved but never attributed, displayed, or counted in interval
+    # checks (see elo.has_recent_snapshot / /v1/snapshots).
     faceit_id: Mapped[str | None] = mapped_column(
         String(100), nullable=True, index=True
     )
@@ -106,9 +101,20 @@ class Notification(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
 
 
+# SQLAlchemy's engine/pool loggers emit compiled SQL *with bound parameter
+# values* at INFO/DEBUG. Statements in this app bind session/CSRF-adjacent
+# values, so keep those loggers at WARNING (all parameter-bearing lines are
+# INFO/DEBUG) and pass hide_parameters=True as a second layer in case a
+# deployment ever enables echo. Database exception *responses* are likewise
+# sanitized by the SQLAlchemyError handler in main.py.
+logging.getLogger("sqlalchemy.engine").setLevel(logging.WARNING)
+logging.getLogger("sqlalchemy.pool").setLevel(logging.WARNING)
+
 _is_sqlite = settings.database_url.startswith("sqlite")
 engine = create_engine(
     settings.database_url,
+    echo=False,
+    hide_parameters=True,
     connect_args=(
         {"check_same_thread": False, "timeout": 30} if _is_sqlite else {}
     ),

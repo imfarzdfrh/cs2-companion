@@ -1,3 +1,4 @@
+import asyncio
 import hashlib
 import json
 import logging
@@ -9,13 +10,14 @@ from fastapi import FastAPI, Depends, HTTPException, Request, Query
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import RedirectResponse, JSONResponse
 from pydantic import BaseModel, Field
-from sqlalchemy import or_, select, text, delete
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy import select, text, delete
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session as DBSession
 from app.core.config import settings
 from app.models.database import (
     User,
     Session,
+    SessionLocal,
     LoginState,
     Favorite,
     Snapshot,
@@ -63,6 +65,23 @@ logging.getLogger("httpx").setLevel(logging.WARNING)
 logging.getLogger("httpcore").setLevel(logging.WARNING)
 
 app = FastAPI(title="CS2 Companion", version="0.1.0")
+
+
+@app.exception_handler(SQLAlchemyError)
+async def database_error_handler(request, exc):
+    """Return a generic 500 for database failures without leaking SQL text.
+
+    SQLAlchemy exception messages embed the failing statement and its bound
+    parameters (session/CSRF-adjacent values among them). Letting them reach
+    the default error path would put those parameters into logs (via the
+    formatted traceback) even though the response body stays generic. Log
+    only the exception class name here; the exception is fully handled, so
+    no traceback of it is emitted anywhere.
+    """
+    logging.getLogger("app.database").warning(
+        "Database operation failed (%s)", type(exc).__name__
+    )
+    return JSONResponse(status_code=500, content={"detail": "Database error"})
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[settings.mobile_url, "https://localhost"],
@@ -250,8 +269,25 @@ def faceit_id(user):
     return user.faceit_id
 
 
+def _record_stats_snapshot(user_id, faceit_id, elo):
+    """Best-effort snapshot recording on a worker thread with its own session.
+
+    Runs detached from the request session: synchronous DB work (including
+    possible row-lock waits) must never block the event loop, and ORM
+    sessions must never be shared across threads. The ``with`` block closes
+    the session (rolling back any still-open transaction) on every path, so
+    locks are always released. Failures are swallowed by design: recording
+    must never break the stats response.
+    """
+    try:
+        with SessionLocal() as db:
+            record_snapshot(db, user_id, faceit_id, elo)
+    except Exception:
+        pass
+
+
 @app.get("/v1/stats")
-async def stats(user: User = Depends(current_user), db: DBSession = Depends(db_session)):
+async def stats(user: User = Depends(current_user)):
     pid = faceit_id(user)
     profile = await players.player(pid)
     try:
@@ -270,11 +306,18 @@ async def stats(user: User = Depends(current_user), db: DBSession = Depends(db_s
         # Best effort and race-safe: recording re-validates that `pid` is
         # still the linked account (it may have changed while the FACEIT
         # calls above were in flight) and deduplicates concurrent calls.
-        # A chart-recording failure must never break the stats response.
+        # It runs in a worker thread with a fresh, properly scoped session
+        # so lock waits cannot block the event loop; the wait is bounded
+        # so a stalled recording cannot stall this response either (the
+        # thread finishes or fails safely in the background). A
+        # chart-recording failure must never break the stats response.
         try:
-            record_snapshot(db, user.id, pid, elo)
+            await asyncio.wait_for(
+                asyncio.to_thread(_record_stats_snapshot, user.id, pid, elo),
+                timeout=10,
+            )
         except Exception:
-            db.rollback()
+            pass
     return {
         **data,
         "elo": game.get("faceit_elo"),
@@ -289,19 +332,17 @@ def snapshots(
     user: User = Depends(current_user),
     db: DBSession = Depends(db_session),
 ):
-    # Only the currently linked account's history is attributable to the
-    # user-facing chart. With no linked account there is nothing to show;
-    # rows for a previously linked account reappear if it is relinked.
-    # Pre-migration rows (faceit_id NULL) are included only while the
-    # account that owned them at migration time (legacy_faceit_id) is the
-    # linked one — they are never reassigned to a different account.
+    # Only rows explicitly attributed to the currently linked account are
+    # attributable to the user-facing chart. With no linked account there
+    # is nothing to show; attributed rows for a previously linked account
+    # reappear if it is relinked. Pre-migration rows (faceit_id NULL) have
+    # unknown owners: they are preserved in the database but never shown
+    # for any account — attribution is never guessed.
     if not user.faceit_id:
         return []
-    visibility = [Snapshot.faceit_id == user.faceit_id]
-    if user.legacy_faceit_id == user.faceit_id:
-        visibility.append(Snapshot.faceit_id.is_(None))
     query = select(Snapshot).where(
-        Snapshot.user_id == user.id, or_(*visibility)
+        Snapshot.user_id == user.id,
+        Snapshot.faceit_id == user.faceit_id,
     )
     if days:
         query = query.where(

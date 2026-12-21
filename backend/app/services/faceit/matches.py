@@ -57,9 +57,13 @@ async def history_maps(items):
 
     Duplicate match IDs are fetched once, and non-finished items are skipped
     (they have no played-map statistics, so fetching would only burn upstream
-    quota on a 404). Only items explicitly marked FINISHED get the long
-    (1 hour) stats TTL — their statistics are immutable. Items with unknown
-    status use the short default TTL, since the match may still be live.
+    quota on a 404). Only items explicitly marked FINISHED request the long
+    (1 hour) stats TTL. The client additionally gates that TTL on payload
+    completeness (see client.match_stats_complete): a finished match whose
+    statistics are still publishing is cached only briefly, so a later
+    request picks the completed payload up instead of serving the partial
+    one for an hour. Items with unknown status use the short default TTL,
+    since the match may still be live.
     """
     semaphore = asyncio.Semaphore(4)
 
