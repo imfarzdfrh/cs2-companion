@@ -7,17 +7,27 @@ const store = useCompanion(),
   items = ref<Match[]>([]),
   query = ref(''),
   filter = ref('All'),
-  loading = ref(true),
+  loadingInitial = ref(true),
+  loadingMore = ref(false),
   error = ref(''),
+  moreError = ref(''),
   offset = ref(0),
   hasMore = ref(true)
 let loadVersion = 0
 async function load(more = false) {
   // Concurrent pagination clicks must not fire overlapping offset requests.
-  if (more && loading.value) return
+  if (more && loadingMore.value) return
+  if (!more && loadingInitial.value) return
+  if (!more) {
+    items.value = []
+    offset.value = 0
+    hasMore.value = true
+  }
   const version = ++loadVersion
-  loading.value = true
-  error.value = ''
+  if (more) loadingMore.value = true
+  else loadingInitial.value = true
+  if (more) moreError.value = ''
+  else error.value = ''
   try {
     const next = more ? nextMatchOffset(offset.value) : 0
     if (more && next === null) {
@@ -25,10 +35,18 @@ async function load(more = false) {
       hasMore.value = false
       return
     }
-    const batch = await store.matches(next ?? 0)
+    const response = await store.matches(next ?? 0)
     if (version !== loadVersion) return
+    const batch: Match[] = []
+    const batchIds = new Set<string>()
+    for (const match of response) {
+      if (!batchIds.has(match.id)) {
+        batchIds.add(match.id)
+        batch.push(match)
+      }
+    }
     if (more) {
-      // Deduplicate: a retried or overlapping page must not create double rows.
+      // Preserve existing order while discarding intra-page and cross-page duplicates.
       const seen = new Set(items.value.map((match) => match.id))
       items.value = [...items.value, ...batch.filter((match) => !seen.has(match.id))]
     } else {
@@ -37,9 +55,15 @@ async function load(more = false) {
     offset.value = next ?? 0
     hasMore.value = batch.length === MATCH_PAGE_SIZE && nextMatchOffset(offset.value) !== null
   } catch (e) {
-    if (version === loadVersion) error.value = (e as Error).message
+    if (version === loadVersion) {
+      if (more) moreError.value = (e as Error).message
+      else error.value = (e as Error).message
+    }
   } finally {
-    if (version === loadVersion) loading.value = false
+    if (version === loadVersion) {
+      loadingInitial.value = false
+      loadingMore.value = false
+    }
   }
 }
 const filtered = computed(() =>
@@ -74,7 +98,7 @@ onMounted(() => load())
         {{ value }}
       </button>
     </div>
-    <AsyncState :loading="loading" :error="error" @retry="load()"
+    <AsyncState :loading="loadingInitial" :error="error" @retry="load()"
       ><div class="section-title">
         <h2>{{ store.demo ? 'SAMPLE MATCHES' : 'FACEIT MATCHES' }}</h2>
         <small>{{ filtered.length }} of {{ items.length }} loaded</small>
@@ -91,7 +115,8 @@ onMounted(() => load())
             : 'No matches found. Try another search.'
         }}
       </p>
-      <button v-if="hasMore" class="button secondary" :disabled="loading" @click="load(true)">
+      <p v-if="moreError" class="error" role="alert">{{ moreError }}</p>
+      <button v-if="hasMore" class="button secondary" :disabled="loadingMore" @click="load(true)">
         Load more
       </button></AsyncState
     >

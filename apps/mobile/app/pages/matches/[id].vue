@@ -65,6 +65,10 @@ const score = computed(() =>
     ? Object.values(match.value.score).join(' : ')
     : match.value?.score || '—'
 )
+watch(() => route.params.id, () => load())
+onBeforeUnmount(() => {
+  loadVersion += 1
+})
 onMounted(load)
 </script>
 <template>

@@ -17,10 +17,13 @@ export const useCompanion = defineStore('companion', () => {
   // Bumped whenever local favorites/session state changes so late network
   // responses from an earlier epoch can never overwrite newer user actions.
   let favoritesEpoch = 0
+  let sessionEpoch = 0
+  let favoritesHydration: Promise<void> | null = null
   let toastTimer: ReturnType<typeof setTimeout> | undefined
   const pendingFavoriteToggles = new Map<string, Promise<void>>()
 
   function invalidateSessionState() {
+    sessionEpoch += 1
     favoritesEpoch += 1
     profile.value = null
     favorites.value = []
@@ -106,7 +109,10 @@ export const useCompanion = defineStore('companion', () => {
   }
 
   async function refreshProfile() {
-    profile.value = await api<Profile>('/v1/me')
+    const epoch = sessionEpoch
+    const result = await api<Profile>('/v1/me')
+    if (epoch !== sessionEpoch || demo.value) return profile.value
+    profile.value = result
     connectionIssue.value = false
     return profile.value
   }
@@ -147,20 +153,23 @@ export const useCompanion = defineStore('companion', () => {
         }
 
         try {
-          profile.value = await bootstrapApi<Profile>('/v1/me')
+          const epoch = sessionEpoch
+          const session = await bootstrapApi<Profile>('/v1/me')
+          if (epoch !== sessionEpoch || demo.value) return
+          profile.value = session
           connectionIssue.value = false
           // Favorites are secondary data; do not delay the first screen for them.
-          const epoch = favoritesEpoch
-          void api<string[]>('/v1/favorites')
+          const favoriteEpoch = favoritesEpoch
+          favoritesHydration = api<string[]>('/v1/favorites')
             .then((items) => {
-              // Discard stale responses: only apply when no mutation, logout,
-              // demo switch or session invalidation happened since this request.
-              if (epoch !== favoritesEpoch || demo.value || !profile.value) return
+              if (favoriteEpoch !== favoritesEpoch || epoch !== sessionEpoch || demo.value || !profile.value) return
               favorites.value = Array.from(new Set(items))
             })
             .catch(() => {
               // A favorites failure must not block the dashboard.
             })
+          await favoritesHydration
+          favoritesHydration = null
         } catch (error) {
           profile.value = null
           favorites.value = []
@@ -219,8 +228,8 @@ export const useCompanion = defineStore('companion', () => {
       // signed-in state visible and let the user retry explicitly.
       message(
         error instanceof ApiError && error.status === 403
-          ? 'Could not sign out: security token rejected. Your session is still active. Try again.'
-          : 'Could not sign out — the server could not be reached. Your session is still active. Try again.'
+          ? 'Could not confirm sign-out: the server rejected the security token. Revocation was not confirmed; retry sign-out.'
+          : 'Could not confirm sign-out because the server response was unavailable. Your session status is unknown; retry sign-out.'
       )
     } finally {
       loggingOut.value = false
@@ -233,14 +242,17 @@ export const useCompanion = defineStore('companion', () => {
     const previous = pendingFavoriteToggles.get(id) ?? Promise.resolve()
     const task = previous
       .then(async () => {
-        // Any in-flight initialization response is now older than this action.
+        const generation = sessionEpoch
+        const inDemo = demo.value
+        if (!inDemo && favoritesHydration) await favoritesHydration
+        if (generation !== sessionEpoch || inDemo !== demo.value) return
+        // A mutation may begin only after authoritative server state is hydrated.
         favoritesEpoch += 1
         const exists = favorites.value.includes(id)
-        if (!demo.value) {
+        if (!inDemo) {
           await api('/v1/favorites/' + encodeURIComponent(id), exists ? 'DELETE' : 'PUT')
         }
-        // A logout or demo transition during the request must not resurrect state.
-        if (!demo.value && !profile.value) return
+        if (generation !== sessionEpoch || inDemo !== demo.value || (!inDemo && !profile.value)) return
         const current = favorites.value.includes(id)
         favorites.value = current
           ? favorites.value.filter((item) => item !== id)
