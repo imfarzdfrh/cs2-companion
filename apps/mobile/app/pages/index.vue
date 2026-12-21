@@ -5,18 +5,43 @@ import type { Stats, Match } from '../../../../packages/types'
 const store = useCompanion()
 const stats = ref<Stats | null>(null)
 const matches = ref<Match[]>([])
-const loading = ref(true)
-const error = ref('')
-async function load() {
-  loading.value = true
-  error.value = ''
+// Stats and match history load independently: a failure in one section must
+// never hide the other section's successful data.
+const statsLoading = ref(true)
+const statsError = ref('')
+const matchesLoading = ref(true)
+const matchesError = ref('')
+let statsVersion = 0
+let matchesVersion = 0
+async function loadStats() {
+  const version = ++statsVersion
+  statsLoading.value = true
+  statsError.value = ''
   try {
-    ;[stats.value, matches.value] = await Promise.all([store.stats(), store.matches()])
+    const data = await store.stats()
+    if (version === statsVersion) stats.value = data
   } catch (e) {
-    error.value = (e as Error).message
+    if (version === statsVersion) statsError.value = (e as Error).message
   } finally {
-    loading.value = false
+    if (version === statsVersion) statsLoading.value = false
   }
+}
+async function loadMatches() {
+  const version = ++matchesVersion
+  matchesLoading.value = true
+  matchesError.value = ''
+  try {
+    const data = await store.matches()
+    if (version === matchesVersion) matches.value = data
+  } catch (e) {
+    if (version === matchesVersion) matchesError.value = (e as Error).message
+  } finally {
+    if (version === matchesVersion) matchesLoading.value = false
+  }
+}
+function load() {
+  void loadStats()
+  void loadMatches()
 }
 onMounted(load)
 const metrics = computed(() => [
@@ -40,7 +65,7 @@ const metrics = computed(() => [
       <NuxtLink class="player-profile-link" to="/profile" aria-label="Open profile"><ChevronRight :size="22" /></NuxtLink>
     </div>
 
-    <AsyncState :loading="loading" :error="error" @retry="load">
+    <AsyncState :loading="statsLoading" :error="statsError" @retry="loadStats">
       <!-- No aria-label: the card's visible rating text must stay the accessible name (WCAG 2.5.3). -->
       <NuxtLink to="/stats" class="rank-link">
         <RankDisplay :level="stats?.level ?? null" :elo="stats?.elo ?? null" />
@@ -53,6 +78,8 @@ const metrics = computed(() => [
           <small>{{ metric.label }}</small>
         </div>
       </div>
+    </AsyncState>
+    <AsyncState :loading="matchesLoading" :error="matchesError" @retry="loadMatches">
       <div class="section-title dashboard-section"><h2>Recent matches</h2><NuxtLink to="/matches">View all <ChevronRight :size="15" /></NuxtLink></div>
       <div class="match-list dashboard-matches">
         <MatchRow v-for="match in matches.slice(0, 3)" :key="match.id" :match="match" />

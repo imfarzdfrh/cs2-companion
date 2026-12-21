@@ -58,3 +58,59 @@ test('invalid successful JSON responses are not silently accepted', async () => 
       error instanceof ApiError && error.status === 200 && error.message.includes('invalid response')
   )
 })
+
+test('request timeouts surface a friendly ApiError, never a raw AbortError', async () => {
+  globalThis.fetch = (_input, init) =>
+    new Promise((_resolve, reject) => {
+      init?.signal?.addEventListener('abort', () => reject(init?.signal?.reason))
+    })
+  await assert.rejects(
+    () => createApi('https://api.test', () => '', 10)('/v1/stats'),
+    (error: unknown) =>
+      error instanceof ApiError &&
+      error.status === 0 &&
+      error.message === 'Request timed out. Please try again.'
+  )
+})
+
+test('401 invalidates the session through the callback exactly once, then throws', async () => {
+  let calls = 0
+  globalThis.fetch = async () => new Response('{"detail":"Token expired"}', { status: 401 })
+  await assert.rejects(
+    () =>
+      createApi('https://api.test', () => '', 15000, () => {
+        calls += 1
+      })('/v1/me'),
+    (error: unknown) =>
+      error instanceof ApiError && error.status === 401 && error.message === 'Token expired'
+  )
+  assert.equal(calls, 1)
+})
+
+test('403 (CSRF/security rejection) never triggers session invalidation', async () => {
+  let calls = 0
+  globalThis.fetch = async () => new Response('{"detail":"Missing CSRF token"}', { status: 403 })
+  await assert.rejects(
+    () =>
+      createApi('https://api.test', () => '', 15000, () => {
+        calls += 1
+      })('/v1/settings', 'PUT', { theme: 'dark' }),
+    (error: unknown) =>
+      error instanceof ApiError && error.status === 403 && error.message === 'Missing CSRF token'
+  )
+  assert.equal(calls, 0)
+})
+
+test('server errors other than 401 never trigger session invalidation', async () => {
+  let calls = 0
+  globalThis.fetch = async () => new Response('{"detail":"Provider unavailable"}', { status: 503 })
+  await assert.rejects(
+    () =>
+      createApi('https://api.test', () => '', 15000, () => {
+        calls += 1
+      })('/v1/stats'),
+    (error: unknown) =>
+      error instanceof ApiError && error.status === 503 && error.message === 'Provider unavailable'
+  )
+  assert.equal(calls, 0)
+})

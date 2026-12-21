@@ -82,6 +82,15 @@ async def database_error_handler(request, exc):
         "Database operation failed (%s)", type(exc).__name__
     )
     return JSONResponse(status_code=500, content={"detail": "Database error"})
+
+
+# CORS for the local mobile origin (Vite dev server on Nuxt).
+# NOTE: "https://localhost" is intentional and required — not a leftover dev
+# allowance. The Capacitor Android build packages the app into the WebView and
+# serves it from the WebView's built-in secure local origin (no server.url is
+# configured in apps/mobile/capacitor.config.ts; see docs/ANDROID.md), so
+# native-side API requests carry Origin: https://localhost. Removing this
+# entry would break the installed mobile app while web/dev stay unaffected.
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[settings.mobile_url, "https://localhost"],

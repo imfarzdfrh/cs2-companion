@@ -1,28 +1,68 @@
 <script setup lang="ts">
 import { mapName } from '../../utils/maps'
+import { nextMatchOffset, MATCH_PAGE_SIZE } from '../../utils/pagination'
 import { Search } from 'lucide-vue-next'
 import type { Match } from '../../../../../packages/types'
 const store = useCompanion(),
   items = ref<Match[]>([]),
   query = ref(''),
   filter = ref('All'),
-  loading = ref(true),
+  loadingInitial = ref(false),
+  loadingMore = ref(false),
   error = ref(''),
+  moreError = ref(''),
   offset = ref(0),
   hasMore = ref(true)
+let loadVersion = 0
 async function load(more = false) {
-  loading.value = true
-  error.value = ''
+  // Concurrent pagination clicks must not fire overlapping offset requests.
+  if (loadingInitial.value || loadingMore.value || (more && !hasMore.value)) return
+  if (!more) {
+    items.value = []
+    offset.value = 0
+    hasMore.value = true
+  }
+  const version = ++loadVersion
+  if (more) loadingMore.value = true
+  else loadingInitial.value = true
+  if (more) moreError.value = ''
+  else error.value = ''
   try {
-    const next = more ? offset.value + 20 : 0
-    const batch = await store.matches(next)
-    items.value = more ? [...items.value, ...batch] : batch
-    offset.value = next
-    hasMore.value = batch.length === 20
+    const next = more ? nextMatchOffset(offset.value) : 0
+    if (more && next === null) {
+      // The backend rejects offsets above its documented maximum.
+      hasMore.value = false
+      return
+    }
+    const response = await store.matches(next ?? 0)
+    if (version !== loadVersion) return
+    const batch: Match[] = []
+    const batchIds = new Set<string>()
+    for (const match of response) {
+      if (!batchIds.has(match.id)) {
+        batchIds.add(match.id)
+        batch.push(match)
+      }
+    }
+    if (more) {
+      // Preserve existing order while discarding intra-page and cross-page duplicates.
+      const seen = new Set(items.value.map((match) => match.id))
+      items.value = [...items.value, ...batch.filter((match) => !seen.has(match.id))]
+    } else {
+      items.value = batch
+    }
+    offset.value = next ?? 0
+    hasMore.value = response.length === MATCH_PAGE_SIZE && nextMatchOffset(offset.value) !== null
   } catch (e) {
-    error.value = (e as Error).message
+    if (version === loadVersion) {
+      if (more) moreError.value = (e as Error).message
+      else error.value = (e as Error).message
+    }
   } finally {
-    loading.value = false
+    if (version === loadVersion) {
+      loadingInitial.value = false
+      loadingMore.value = false
+    }
   }
 }
 const filtered = computed(() =>
@@ -32,6 +72,10 @@ const filtered = computed(() =>
       (mapName(m.map) + ' ' + (m.map || '') + ' ' + m.id).toLowerCase().includes(query.value.toLowerCase())
   )
 )
+const narrowing = computed(() => filter.value !== 'All' || query.value.trim().length > 0)
+onBeforeUnmount(() => {
+  loadVersion += 1
+})
 onMounted(() => load())
 </script>
 <template>
@@ -56,14 +100,25 @@ onMounted(() => load())
         {{ value }}
       </button>
     </div>
-    <AsyncState :loading="loading" :error="error" @retry="load()"
+    <AsyncState :loading="loadingInitial" :error="error" @retry="load()"
       ><div class="section-title">
         <h2>{{ store.demo ? 'SAMPLE MATCHES' : 'FACEIT MATCHES' }}</h2>
-        <small>{{ filtered.length }} matches</small>
+        <small>{{ filtered.length }} of {{ items.length }} loaded</small>
       </div>
+      <p v-if="narrowing && items.length" class="fine-print">
+        Search and filters apply to the {{ items.length }} matches loaded so far, not your
+        entire FACEIT history.
+      </p>
       <MatchRow v-for="match in filtered" :key="match.id" :match="match" />
-      <p v-if="!filtered.length" class="empty">No matches found. Try another search.</p>
-      <button v-if="hasMore" class="button secondary" @click="load(true)">
+      <p v-if="!filtered.length" class="empty">
+        {{
+          items.length
+            ? 'No loaded matches match your search or filter.'
+            : 'No matches found. Try another search.'
+        }}
+      </p>
+      <p v-if="moreError" class="error" role="alert">{{ moreError }}</p>
+      <button v-if="hasMore" class="button secondary" :disabled="loadingMore" @click="load(true)">
         Load more
       </button></AsyncState
     >
