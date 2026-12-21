@@ -21,14 +21,16 @@ const route = useRoute(),
   match = ref<MatchDetail | null>(null),
   error = ref(''),
   loading = ref(true)
+let loadVersion = 0
 async function load() {
+  const version = ++loadVersion
   loading.value = true
   error.value = ''
   try {
     if (store.demo) {
       const found = store.demoMatches.find((m) => m.id === route.params.id)
       if (!found) throw new Error('Sample match not found')
-      match.value = {
+      const data: MatchDetail = {
         ...found,
         players: [
           {
@@ -44,12 +46,18 @@ async function load() {
         eloChange: null,
         timeline: null,
       }
-    } else
-      match.value = await store.api('/v1/matches/' + encodeURIComponent(String(route.params.id)))
+      if (version === loadVersion) match.value = data
+    } else {
+      const data = await store.api<MatchDetail>(
+        '/v1/matches/' + encodeURIComponent(String(route.params.id))
+      )
+      // A newer load (e.g. navigation to another match) supersedes this response.
+      if (version === loadVersion) match.value = data
+    }
   } catch (e) {
-    error.value = (e as Error).message
+    if (version === loadVersion) error.value = (e as Error).message
   } finally {
-    loading.value = false
+    if (version === loadVersion) loading.value = false
   }
 }
 const score = computed(() =>
