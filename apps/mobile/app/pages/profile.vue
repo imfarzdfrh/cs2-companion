@@ -139,7 +139,8 @@ onMounted(() => {
       ><span>Match companion capabilities</span><ChevronRight :size="18" /></NuxtLink
     ><button
       class="button text-button"
-      @click="store.logout().catch((e) => store.message(e.message))"
+      :disabled="store.loggingOut"
+      @click="store.logout()"
     >
       <LogOut :size="18" /> {{ store.demo ? 'Exit demo' : 'Sign out' }}
     </button>

@@ -12,9 +12,36 @@ export const useCompanion = defineStore('companion', () => {
   const toast = ref('')
   const search = ref('')
   const connectionIssue = ref(false)
+  const loggingOut = ref(false)
 
-  const api = createApi(config.public.apiBase, () => profile.value?.csrf || '')
-  const bootstrapApi = createApi(config.public.apiBase, () => profile.value?.csrf || '', 4500)
+  // Bumped whenever local favorites/session state changes so late network
+  // responses from an earlier epoch can never overwrite newer user actions.
+  let favoritesEpoch = 0
+  let toastTimer: ReturnType<typeof setTimeout> | undefined
+  const pendingFavoriteToggles = new Map<string, Promise<void>>()
+
+  function invalidateSessionState() {
+    favoritesEpoch += 1
+    profile.value = null
+    favorites.value = []
+    connectionIssue.value = false
+    removeStorage('cs2-demo')
+    removeStorage('cs2-favorites')
+  }
+
+  // Centralized 401 handling for authenticated requests: an expired session
+  // must clear private state and return to Welcome exactly once. 403 never
+  // reaches this path, demo mode is never enabled here, and the guard on
+  // profile.value prevents redirect loops from repeated 401s.
+  function handleUnauthorized() {
+    if (demo.value || !profile.value) return
+    invalidateSessionState()
+    message('Your session expired. Please sign in again.')
+    void navigateTo('/welcome', { replace: true })
+  }
+
+  const api = createApi(config.public.apiBase, () => profile.value?.csrf || '', 15000, handleUnauthorized)
+  const bootstrapApi = createApi(config.public.apiBase, () => profile.value?.csrf || '', 4500, handleUnauthorized)
   let initTask: Promise<void> | null = null
   let themeMedia: MediaQueryList | null = null
 
@@ -44,7 +71,10 @@ export const useCompanion = defineStore('companion', () => {
 
   function message(value: string) {
     toast.value = value
-    setTimeout(() => {
+    // Single active timer: a newer message replaces the previous schedule so
+    // overlapping toasts can never clear each other early or linger.
+    if (toastTimer) clearTimeout(toastTimer)
+    toastTimer = setTimeout(() => {
       if (toast.value === value) toast.value = ''
     }, 4000)
   }
@@ -104,9 +134,14 @@ export const useCompanion = defineStore('companion', () => {
             restoreDemoFavorites()
           } else {
             // Keep the welcome screen instant; verify backend reachability in the background.
+            // Ignore late callbacks once a session or demo has been established.
             void bootstrapApi<{ status: string }>('/health')
-              .then(() => { connectionIssue.value = false })
-              .catch(() => { connectionIssue.value = true })
+              .then(() => {
+                if (!profile.value && !demo.value) connectionIssue.value = false
+              })
+              .catch(() => {
+                if (!profile.value && !demo.value) connectionIssue.value = true
+              })
           }
           return
         }
@@ -115,9 +150,13 @@ export const useCompanion = defineStore('companion', () => {
           profile.value = await bootstrapApi<Profile>('/v1/me')
           connectionIssue.value = false
           // Favorites are secondary data; do not delay the first screen for them.
+          const epoch = favoritesEpoch
           void api<string[]>('/v1/favorites')
             .then((items) => {
-              if (!demo.value && profile.value) favorites.value = items
+              // Discard stale responses: only apply when no mutation, logout,
+              // demo switch or session invalidation happened since this request.
+              if (epoch !== favoritesEpoch || demo.value || !profile.value) return
+              favorites.value = Array.from(new Set(items))
             })
             .catch(() => {
               // A favorites failure must not block the dashboard.
@@ -142,6 +181,7 @@ export const useCompanion = defineStore('companion', () => {
   }
 
   function startDemo() {
+    favoritesEpoch += 1
     demo.value = true
     profile.value = null
     connectionIssue.value = false
@@ -152,32 +192,69 @@ export const useCompanion = defineStore('companion', () => {
   }
 
   async function logout() {
-    try {
-      if (profile.value) await api('/v1/auth/logout', 'POST')
-    } finally {
-      profile.value = null
+    if (loggingOut.value) return
+    if (demo.value || !profile.value) {
+      // Demo or already-cleared state: local cleanup only, no server claim.
+      invalidateSessionState()
       demo.value = false
-      favorites.value = []
-      connectionIssue.value = false
-      removeStorage('cs2-demo')
-      removeStorage('cs2-favorites')
+      message('Signed out.')
       void navigateTo('/welcome')
+      return
+    }
+    loggingOut.value = true
+    try {
+      await api('/v1/auth/logout', 'POST')
+      // Confirmed revocation: the server deleted the session and the cookie.
+      invalidateSessionState()
+      demo.value = false
+      message('Signed out.')
+      void navigateTo('/welcome')
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 401) {
+        // Session was already invalid server-side; handleUnauthorized has
+        // already cleared local state and redirected. Nothing to claim.
+        return
+      }
+      // Honest failure: the server session may still be valid, so keep the
+      // signed-in state visible and let the user retry explicitly.
+      message(
+        error instanceof ApiError && error.status === 403
+          ? 'Could not sign out: security token rejected. Your session is still active. Try again.'
+          : 'Could not sign out — the server could not be reached. Your session is still active. Try again.'
+      )
+    } finally {
+      loggingOut.value = false
     }
   }
 
   async function toggleFavorite(id: string) {
-    const exists = favorites.value.includes(id)
-    try {
-      if (!demo.value) {
-        await api('/v1/favorites/' + encodeURIComponent(id), exists ? 'DELETE' : 'PUT')
-      }
-      favorites.value = exists
-        ? favorites.value.filter((item) => item !== id)
-        : [...favorites.value, id]
-      if (demo.value) writeStorage('cs2-favorites', JSON.stringify(favorites.value))
-    } catch (error) {
-      message((error as Error).message || 'Could not update favorite')
-    }
+    // Serialize mutations per item: concurrent taps on the same id re-read the
+    // current state inside the chain instead of racing on a stale snapshot.
+    const previous = pendingFavoriteToggles.get(id) ?? Promise.resolve()
+    const task = previous
+      .then(async () => {
+        // Any in-flight initialization response is now older than this action.
+        favoritesEpoch += 1
+        const exists = favorites.value.includes(id)
+        if (!demo.value) {
+          await api('/v1/favorites/' + encodeURIComponent(id), exists ? 'DELETE' : 'PUT')
+        }
+        // A logout or demo transition during the request must not resurrect state.
+        if (!demo.value && !profile.value) return
+        const current = favorites.value.includes(id)
+        favorites.value = current
+          ? favorites.value.filter((item) => item !== id)
+          : [...favorites.value, id]
+        if (demo.value) writeStorage('cs2-favorites', JSON.stringify(favorites.value))
+      })
+      .catch((error) => {
+        // 401 was already reported by the centralized session handler.
+        if (error instanceof ApiError && error.status === 401) return
+        message((error as Error).message || 'Could not update favorite')
+      })
+    pendingFavoriteToggles.set(id, task)
+    await task
+    if (pendingFavoriteToggles.get(id) === task) pendingFavoriteToggles.delete(id)
   }
 
   const demoMatches: Match[] = [
@@ -269,6 +346,7 @@ export const useCompanion = defineStore('companion', () => {
     toast,
     search,
     connectionIssue,
+    loggingOut,
     api,
     message,
     init,
