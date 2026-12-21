@@ -5,12 +5,16 @@ account is ever guessed for them, and no legacy-ownership column exists),
 and downgrade/upgrade cycles on disposable databases must preserve the
 rows on both engines while dropping/restoring attribution metadata.
 
-SQLite runs everywhere. PostgreSQL runs when SEEDED_PG_DATABASE_URL is set
-(CI provides it; the local sandbox usually cannot).
+SQLite runs everywhere (tmp_path). PostgreSQL runs when
+SEEDED_PG_DATABASE_URL is set (CI provides it): the URL is used only as
+an admin endpoint to create a fresh ephemeral database owned by the
+test, which is dropped afterwards — destructive commands never target
+the configured database itself.
 """
 
 import os
 import sqlite3
+import uuid
 import subprocess
 import sys
 from datetime import datetime, timedelta, timezone
@@ -110,54 +114,106 @@ def test_seeded_sqlite_migration(tmp_path):
 
 @pytest.mark.skipif(not PG_URL, reason="SEEDED_PG_DATABASE_URL not set")
 def test_seeded_postgres_migration():
-    from sqlalchemy import create_engine, text
+    """Seeded migration on a throwaway database created by this test.
 
-    _alembic(PG_URL, "upgrade", "0001")
-    engine = create_engine(PG_URL)
-    with engine.begin() as conn:
-        conn.execute(text("DELETE FROM snapshots"))
-        conn.execute(text("DELETE FROM users"))
-        conn.execute(
-            text(
-                "INSERT INTO users(id, steam_id, nickname, avatar, faceit_id, settings, created_at)"
-                " VALUES (1, '76561198000000000', 'A', '', 'faceit-a', '{}', :now)"
-            ),
-            {"now": T1},
-        )
-        for elo, moment in ((1000, T1), (1005, T2)):
+    SEEDED_PG_DATABASE_URL serves only as the admin endpoint (its own
+    database is never touched beyond CREATE/DROP of a uniquely named
+    sibling). Before every destructive step the connected database name
+    is verified to be exactly the ephemeral one created above; cleanup
+    runs in `finally`. If the account cannot create databases the test
+    skips without having modified anything.
+    """
+    from sqlalchemy import create_engine, text
+    from sqlalchemy.engine import make_url
+
+    dbname = f"cs2seed_{uuid.uuid4().hex[:12]}"
+    assert dbname.startswith("cs2seed_") and len(dbname) == 20
+    admin = create_engine(
+        make_url(PG_URL).set(database="postgres"), isolation_level="AUTOCOMMIT"
+    )
+    created = False
+    try:
+        with admin.begin() as conn:
+            conn.execute(text(f'CREATE DATABASE "{dbname}"'))
+            created = True
+            owner = conn.execute(
+                text("SELECT datname FROM pg_database WHERE datname = :n"),
+                {"n": dbname},
+            ).scalar()
+        assert owner == dbname  # ownership: exactly our ephemeral database
+    except Exception:
+        if created:
+            with admin.begin() as conn:
+                conn.execute(text(f'DROP DATABASE IF EXISTS "{dbname}"'))
+        admin.dispose()
+        pytest.skip("cannot create an ephemeral PostgreSQL database")
+
+    url = str(make_url(PG_URL).set(database=dbname))
+    assert make_url(url).database == dbname
+    engine = create_engine(url)
+    try:
+        def assert_current_db():
+            with engine.connect() as conn:
+                current = conn.execute(
+                    text("SELECT current_database()")
+                ).scalar()
+            assert current == dbname
+
+        _alembic(url, "upgrade", "0001")
+        assert_current_db()
+        with engine.begin() as conn:
             conn.execute(
                 text(
-                    "INSERT INTO snapshots(user_id, elo, recorded_at)"
-                    " VALUES (1, :elo, :when)"
+                    "INSERT INTO users(id, steam_id, nickname, avatar, faceit_id, settings, created_at)"
+                    " VALUES (1, '76561198000000000', 'A', '', 'faceit-a', '{}', :now)"
                 ),
-                {"elo": elo, "when": moment},
+                {"now": T1},
             )
-
-    _alembic(PG_URL, "upgrade", "head")
-
-    with engine.connect() as conn:
-        user_cols = {
-            r[0]
-            for r in conn.execute(
-                text(
-                    "SELECT column_name FROM information_schema.columns"
-                    " WHERE table_name = 'users'"
+            for elo, moment in ((1000, T1), (1005, T2)):
+                conn.execute(
+                    text(
+                        "INSERT INTO snapshots(user_id, elo, recorded_at)"
+                        " VALUES (1, :elo, :when)"
+                    ),
+                    {"elo": elo, "when": moment},
                 )
-            )
-        }
-        assert "legacy_faceit_id" not in user_cols
-        rows = conn.execute(
-            text(
-                "SELECT faceit_id, dedupe_key, elo FROM snapshots ORDER BY id"
-            )
-        ).fetchall()
-        assert [r[2] for r in rows] == [1000, 1005]
-        assert all(faceit_id is None for faceit_id, _key, _elo in rows)
-        assert rows[0][1].startswith("1:legacy:")
-        assert rows[1][1].endswith(":dup2")
 
-    _alembic(PG_URL, "downgrade", "0001")
-    with engine.connect() as conn:
-        assert conn.execute(text("SELECT COUNT(*) FROM snapshots")).scalar() == 2
-    _alembic(PG_URL, "upgrade", "head")
-    engine.dispose()
+        _alembic(url, "upgrade", "head")
+        assert_current_db()
+
+        with engine.connect() as conn:
+            user_cols = {
+                r[0]
+                for r in conn.execute(
+                    text(
+                        "SELECT column_name FROM information_schema.columns"
+                        " WHERE table_name = 'users'"
+                    )
+                )
+            }
+            assert "legacy_faceit_id" not in user_cols
+            rows = conn.execute(
+                text(
+                    "SELECT faceit_id, dedupe_key, elo FROM snapshots ORDER BY id"
+                )
+            ).fetchall()
+            assert [r[2] for r in rows] == [1000, 1005]
+            assert all(faceit_id is None for faceit_id, _key, _elo in rows)
+            assert rows[0][1].startswith("1:legacy:")
+            assert rows[1][1].endswith(":dup2")
+
+        # Destructive step: re-verify ownership immediately beforehand.
+        assert_current_db()
+        _alembic(url, "downgrade", "0001")
+        assert_current_db()
+        with engine.connect() as conn:
+            assert conn.execute(text("SELECT COUNT(*) FROM snapshots")).scalar() == 2
+        _alembic(url, "upgrade", "head")
+    finally:
+        engine.dispose()
+        with admin.begin() as conn:
+            try:
+                conn.execute(text(f'DROP DATABASE "{dbname}" WITH (FORCE)'))
+            except Exception:
+                conn.execute(text(f'DROP DATABASE "{dbname}"'))
+        admin.dispose()

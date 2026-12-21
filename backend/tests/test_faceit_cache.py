@@ -249,11 +249,39 @@ COMPLETE_STATS = {
     "rounds": [
         {
             "round_stats": {"Map": "de_inferno"},
-            "teams": [{"players": [{"player_id": "p1"}]}],
+            "teams": [
+                {"players": [{"player_id": "p1", "player_stats": {"Kills": "3"}}]},
+                {"players": [{"player_id": "p2", "player_stats": {"Kills": "1"}}]},
+            ],
+        }
+    ]
+}
+# One team fully published, the other still empty: partially published.
+PARTIAL_STATS = {
+    "rounds": [
+        {
+            "round_stats": {"Map": "de_inferno"},
+            "teams": [
+                {"players": [{"player_id": "p1", "player_stats": {"Kills": "3"}}]},
+                {"players": []},
+            ],
         }
     ]
 }
 INCOMPLETE_STATS = {"rounds": []}
+
+
+class FakeClock:
+    """Deterministic monotonic clock for cooldown/expiry tests."""
+
+    def __init__(self, start=1000.0):
+        self.t = start
+
+    def __call__(self):
+        return self.t
+
+    def advance(self, seconds):
+        self.t += seconds
 
 
 def _cached_ttl(client, path):
@@ -285,6 +313,61 @@ def test_match_stats_complete_predicate():
         ]
     }
     assert not match_stats_complete(mixed)
+    # Round-trip regression (R3-F02): one populated team + one empty team
+    # is partially published, NOT complete.
+    assert not match_stats_complete(PARTIAL_STATS)
+    # Every team populated but a player missing player_stats: incomplete.
+    assert not match_stats_complete(
+        {
+            "rounds": [
+                {
+                    "round_stats": {"Map": "de_inferno"},
+                    "teams": [
+                        {"players": [{"player_id": "p1"}]},
+                        {
+                            "players": [
+                                {"player_id": "p2", "player_stats": {"Kills": "1"}}
+                            ]
+                        },
+                    ],
+                }
+            ]
+        }
+    )
+    # Empty player_stats dict: still publishing.
+    assert not match_stats_complete(
+        {
+            "rounds": [
+                {
+                    "round_stats": {"Map": "de_inferno"},
+                    "teams": [
+                        {"players": [{"player_id": "p1", "player_stats": {}}]}
+                    ],
+                }
+            ]
+        }
+    )
+    # Malformed Map values are not a named map.
+    for bad_map in (123, "", "   ", None, ["de_inferno"]):
+        assert not match_stats_complete(
+            {
+                "rounds": [
+                    {
+                        "round_stats": {"Map": bad_map},
+                        "teams": [
+                            {
+                                "players": [
+                                    {
+                                        "player_id": "p1",
+                                        "player_stats": {"Kills": "1"},
+                                    }
+                                ]
+                            }
+                        ],
+                    }
+                ]
+            }
+        ), bad_map
 
 
 @pytest.mark.asyncio
@@ -364,7 +447,8 @@ async def test_concurrent_short_and_long_ttl_callers_share_short_store_when_inco
 async def test_retry_after_beyond_max_wait_fails_fast_without_early_retry():
     # Retry-After beyond the inline wait cap: fail fast with a retryable
     # 503 instead of sleeping a clamped 30s and knowingly retrying before
-    # the upstream-requested delay.
+    # the upstream-requested delay. A separate immediate request must
+    # also honour the cooldown instead of going upstream again.
     import time as _time
 
     calls = []
@@ -376,7 +460,8 @@ async def test_retry_after_beyond_max_wait_fails_fast_without_early_retry():
             return httpx.Response(429, headers={"Retry-After": "120"}, json={})
         return httpx.Response(200, json={"ok": True})
 
-    client = FaceitClient(KEY, httpx.MockTransport(handler))
+    clock = FakeClock()
+    client = FaceitClient(KEY, httpx.MockTransport(handler), clock=clock)
     start = _time.monotonic()
     with pytest.raises(HTTPException) as error:
         await client.get("players/x")
@@ -384,6 +469,95 @@ async def test_retry_after_beyond_max_wait_fails_fast_without_early_retry():
     assert _time.monotonic() - start < 1.0
     assert len(calls) == 1
 
+    # Cooldown active: no second upstream request yet.
+    with pytest.raises(HTTPException) as error:
+        await client.get("players/x")
+    assert error.value.status_code == 503
+    assert len(calls) == 1
+
+    clock.advance(121)
     state["limited"] = False
     assert await client.get("players/x") == {"ok": True}
     assert len(calls) == 2
+
+
+@pytest.mark.asyncio
+async def test_partially_published_stats_not_long_cached_then_complete():
+    # R3-F02 regression: one populated team + one empty team must not be
+    # cached for an hour; once publishing completes, the long TTL applies.
+    import time as _time
+
+    state = {"complete": False}
+    calls = []
+
+    def handler(request):
+        calls.append(1)
+        return httpx.Response(
+            200, json=COMPLETE_STATS if state["complete"] else PARTIAL_STATS
+        )
+
+    client = FaceitClient(KEY, httpx.MockTransport(handler))
+    assert await client.get("matches/m1/stats", ttl=3600) == PARTIAL_STATS
+    assert _cached_ttl(client, "matches/m1/stats") <= INCOMPLETE_STATS_TTL + 1
+
+    state["complete"] = True
+    key = ("matches/m1/stats", ())
+    client.cache[key] = (_time.monotonic() - 1, client.cache[key][1])
+    assert await client.get("matches/m1/stats", ttl=3600) == COMPLETE_STATS
+    assert _cached_ttl(client, "matches/m1/stats") > 3500
+    assert len(calls) == 2
+
+
+@pytest.mark.asyncio
+async def test_cooldown_blocks_subsequent_requests_until_retry_after_passes():
+    # R3-F03: after a 429 with Retry-After: 120, separate requests (any
+    # path) must not hit upstream again until the delay has passed;
+    # a later success clears the cooldown.
+    clock = FakeClock()
+    calls = []
+
+    def handler(request):
+        calls.append(1)
+        if len(calls) == 1:
+            return httpx.Response(429, headers={"Retry-After": "120"}, json={})
+        return httpx.Response(200, json={"ok": True})
+
+    client = FaceitClient(KEY, httpx.MockTransport(handler), clock=clock)
+    with pytest.raises(HTTPException) as error:
+        await client.get("players/x")
+    assert error.value.status_code == 503
+    assert KEY not in error.value.detail
+
+    with pytest.raises(HTTPException):
+        await client.get("players/y")  # different path: still cooling down
+    clock.advance(119)
+    with pytest.raises(HTTPException):
+        await client.get("players/y")
+    assert len(calls) == 1
+
+    clock.advance(2)
+    assert await client.get("players/y") == {"ok": True}
+    assert len(calls) == 2
+    # Cooldown cleared by the success: fresh paths flow again.
+    assert await client.get("players/z") == {"ok": True}
+    assert len(calls) == 3
+
+
+@pytest.mark.asyncio
+async def test_cooldown_does_not_block_fresh_cached_responses():
+    clock = FakeClock()
+    calls = []
+
+    def handler(request):
+        calls.append(request.url.path)
+        if request.url.path.endswith("players/x"):
+            return httpx.Response(429, headers={"Retry-After": "120"}, json={})
+        return httpx.Response(200, json={"ok": True})
+
+    client = FaceitClient(KEY, httpx.MockTransport(handler), clock=clock)
+    assert await client.get("players/y") == {"ok": True}  # prime cache
+    with pytest.raises(HTTPException):
+        await client.get("players/x")  # activates the cooldown
+    # Fresh cache entries stay usable during the cooldown (no upstream).
+    assert await client.get("players/y") == {"ok": True}
+    assert sum("players/y" in seen for seen in calls) == 1

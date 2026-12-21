@@ -724,3 +724,67 @@ def test_postgres_adjacent_buckets_record_once(pg_factory):
         assert not thread.is_alive()
     assert len(_snapshots(factory)) == 1
     engine.dispose()
+
+
+def test_postgres_stats_requests_do_not_starve_the_pool(pg_factory, monkeypatch):
+    """R3-F01: concurrent /v1/stats must not deadlock the connection pool.
+
+    The pool is squeezed to a single connection shared by the request
+    (auth) sessions and the recording worker threads. If a request held
+    its auth connection while awaiting recording, the recording thread
+    could never check out a connection (bounded pool_timeout -> snapshot
+    silently lost, response delayed ~10s). The handler releases the
+    request connection before awaiting recording, so all requests
+    succeed quickly and exactly one snapshot is recorded.
+    """
+    from app.services.faceit import players, statistics as faceit_statistics
+
+    factory, pg_engine = pg_factory
+    _seed(factory)  # faceit-a linked + session token "token"
+    small_engine = create_engine(
+        pg_engine.url, pool_size=1, max_overflow=0, pool_timeout=10
+    )
+    small_factory = sessionmaker(small_engine)
+
+    def override():
+        with small_factory() as db:
+            yield db
+
+    async def player(_player_id):
+        return {
+            "nickname": "P",
+            "games": {"cs2": {"faceit_elo": 1500, "skill_level": 6}},
+        }
+
+    async def stats_payload(_player_id):
+        return {
+            "source": "faceit", "kd": None, "winRate": None, "hs": None,
+            "matches": None, "streak": None, "maps": [],
+        }
+
+    monkeypatch.setattr(players, "player", player)
+    monkeypatch.setattr(faceit_statistics, "statistics", stats_payload)
+    monkeypatch.setattr("app.main.SessionLocal", small_factory)
+    app.dependency_overrides[db_session] = override
+    buckets.clear()
+    try:
+        def fetch_once(_):
+            with TestClient(app) as thread_client:
+                thread_client.cookies.set("cs2_session", "token")
+                return thread_client.get("/v1/stats").status_code
+
+        import time as _time
+
+        start = _time.monotonic()
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            statuses = list(pool.map(fetch_once, range(4)))
+        elapsed = _time.monotonic() - start
+        assert statuses == [200] * 4
+        # Bounded latency: starvation would stall each request on the
+        # 10s pool/recording timeouts instead of completing promptly.
+        assert elapsed < 15, f"stats requests took {elapsed:.1f}s (pool starvation?)"
+        assert _snapshots(factory) == [("faceit-a", 1500)]
+    finally:
+        app.dependency_overrides.clear()
+        small_engine.dispose()
+        pg_engine.dispose()
