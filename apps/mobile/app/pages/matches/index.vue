@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { mapName } from '../../utils/maps'
-import { nextMatchOffset, MATCH_PAGE_SIZE } from '../../utils/pagination'
+import { nextMatchOffset, MATCH_PAGE_SIZE, appendUniqueMatches } from '../../utils/pagination'
 import { Search } from 'lucide-vue-next'
 import type { Match } from '../../../../../packages/types'
 const store = useCompanion(),
@@ -36,21 +36,10 @@ async function load(more = false) {
     }
     const response = await store.matches(next ?? 0)
     if (version !== loadVersion) return
-    const batch: Match[] = []
-    const batchIds = new Set<string>()
-    for (const match of response) {
-      if (!batchIds.has(match.id)) {
-        batchIds.add(match.id)
-        batch.push(match)
-      }
-    }
-    if (more) {
-      // Preserve existing order while discarding intra-page and cross-page duplicates.
-      const seen = new Set(items.value.map((match) => match.id))
-      items.value = [...items.value, ...batch.filter((match) => !seen.has(match.id))]
-    } else {
-      items.value = batch
-    }
+    // Deduplicate inside the batch and across already-loaded pages (first
+    // occurrence wins, order preserved). hasMore uses the RAW response
+    // length: offset advancement is offset-based, not unique-count-based.
+    items.value = appendUniqueMatches(more ? items.value : [], response)
     offset.value = next ?? 0
     hasMore.value = response.length === MATCH_PAGE_SIZE && nextMatchOffset(offset.value) !== null
   } catch (e) {
@@ -117,8 +106,24 @@ onMounted(() => load())
             : 'No matches found. Try another search.'
         }}
       </p>
-      <p v-if="moreError" class="error" role="alert">{{ moreError }}</p>
-      <button v-if="hasMore" class="button secondary" :disabled="loadingMore" @click="load(true)">
+      <div v-if="moreError" class="panel error" role="alert">
+        <p>{{ moreError }}</p>
+      </div>
+      <button
+        v-if="moreError && hasMore"
+        class="button secondary"
+        :disabled="loadingMore"
+        aria-label="Load more (retry loading more)"
+        @click="load(true)"
+      >
+        Retry loading more
+      </button>
+      <button
+        v-else-if="hasMore"
+        class="button secondary"
+        :disabled="loadingMore"
+        @click="load(true)"
+      >
         Load more
       </button></AsyncState
     >

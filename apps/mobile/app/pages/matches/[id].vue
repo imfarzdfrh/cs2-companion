@@ -24,11 +24,16 @@ const route = useRoute(),
 let loadVersion = 0
 async function load() {
   const version = ++loadVersion
+  // Remember which match this load belongs to: a response is applied only
+  // while it is still the latest load AND the route still points at the
+  // same match, so a previous match can never appear under a new URL.
+  const requestedId = String(route.params.id)
+  const isCurrent = () => version === loadVersion && String(route.params.id) === requestedId
   loading.value = true
   error.value = ''
   try {
     if (store.demo) {
-      const found = store.demoMatches.find((m) => m.id === route.params.id)
+      const found = store.demoMatches.find((m) => m.id === requestedId)
       if (!found) throw new Error('Sample match not found')
       const data: MatchDetail = {
         ...found,
@@ -46,18 +51,18 @@ async function load() {
         eloChange: null,
         timeline: null,
       }
-      if (version === loadVersion) match.value = data
+      if (isCurrent()) match.value = data
     } else {
       const data = await store.api<MatchDetail>(
-        '/v1/matches/' + encodeURIComponent(String(route.params.id))
+        '/v1/matches/' + encodeURIComponent(requestedId)
       )
-      // A newer load (e.g. navigation to another match) supersedes this response.
-      if (version === loadVersion) match.value = data
+      // A newer load (navigation to another match) supersedes this response.
+      if (isCurrent()) match.value = data
     }
   } catch (e) {
-    if (version === loadVersion) error.value = (e as Error).message
+    if (isCurrent()) error.value = (e as Error).message
   } finally {
-    if (version === loadVersion) loading.value = false
+    if (isCurrent()) loading.value = false
   }
 }
 const score = computed(() =>
@@ -65,7 +70,12 @@ const score = computed(() =>
     ? Object.values(match.value.score).join(' : ')
     : match.value?.score || '—'
 )
-watch(() => route.params.id, () => load())
+// On param change (this page component may be reused), drop the previous
+// match immediately instead of showing it under the new match's URL.
+watch(() => route.params.id, () => {
+  match.value = null
+  void load()
+})
 onBeforeUnmount(() => {
   loadVersion += 1
 })

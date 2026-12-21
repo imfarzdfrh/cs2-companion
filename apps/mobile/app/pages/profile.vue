@@ -11,6 +11,10 @@ async function connect() {
     await store.api('/v1/accounts/faceit', 'POST')
     if (await store.refreshProfile()) {
       store.message('FACEIT public account linked using your verified SteamID')
+    } else {
+      // Refresh discarded because the session changed while it was in
+      // flight (e.g. signed out) — do not claim the link succeeded.
+      store.message('FACEIT link was not confirmed because the session changed. Please sign in again.')
     }
   } catch (e) {
     if (e instanceof ApiError && e.status === 404) {
@@ -112,6 +116,12 @@ onMounted(() => {
       </div>
     </div>
     <p class="account-hint">FACEIT data is matched using your verified Steam ID. This is a public data lookup, not a FACEIT sign-in.</p>
+    <div v-if="store.sessionUncertain" class="panel error" role="alert">
+      <p>
+        Sign-out status unconfirmed — the server may already have ended this session. Nothing was
+        cleared on this device. Use Sign out below to retry confirmation.
+      </p>
+    </div>
     <div class="section-title">
       <h2>Appearance</h2>
       <SunMoon :size="18" />
