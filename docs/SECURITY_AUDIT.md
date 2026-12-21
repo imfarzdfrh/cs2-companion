@@ -181,6 +181,20 @@ round-1/2 behaviour:
   `current_database()` before every destructive step, and DROPs it in
   `finally` (skipping cleanly if it cannot create one).
 
+## Round-4 remediation (rate-limit cooldown hardening)
+
+The round-3 cooldown could still be bypassed (R4-F01): a fetch queued
+on the upstream semaphore issued its attempt without rechecking, and a
+concurrent success cleared another request's deadline. Fixes in
+`faceit/client.py`: the cooldown is rechecked after semaphore
+acquisition and before *every* upstream attempt (retries included);
+successes no longer clear the deadline (it stands until the clock
+passes it); cooldown rejections return a generic 503 with a
+`Retry-After` header. Fresh cache hits and coalescing are preserved.
+Deterministic regressions cover queued-fetch bypass, concurrent-success
+clearing, and retry-vs-concurrent-cooldown interleavings with a
+controlled clock and mocked transport.
+
 ## Residual risk accepted (documented, not hidden)
 
 - **2 moderate `minimatch` advisories remain** (GHSA-g3hv-75wg-m249,
@@ -211,7 +225,7 @@ round-1/2 behaviour:
   state is 2 moderate dev-only advisories (above).
 - `pnpm typecheck`, `pnpm lint`, `pnpm test` (8 tests), `pnpm build`
   (mobile static + website SSR) — pass locally and in CI.
-- `pytest -q` — 91 passed + 5 skipped locally (Python 3.11 sandbox). The
+- `pytest -q` — 94 passed + 5 skipped locally (Python 3.11 sandbox). The
   skips are the PostgreSQL-gated tests (seeded migration + 4 concurrency
   tests), which CI runs on 3.12 with `SEEDED_PG_DATABASE_URL` /
   `PG_TEST_DATABASE_URL` set. Includes ELO concurrency/atomicity on
