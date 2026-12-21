@@ -150,6 +150,37 @@ their fixes (same PR, no UI redesign, no new dependencies):
   `pip-audit` re-run on the round-2 head (2 moderate minimatch, backend
   clean). No unrelated dependency upgrades were made.
 
+## Round-3 remediation (focused review)
+
+Four remaining findings on the round-2 head; fixes preserve all accepted
+round-1/2 behaviour:
+
+- **Pool starvation (R3-F01):** `/v1/stats` now captures immutable
+  primitives (`user.id`, linked FACEIT id) and rolls back the request
+  session — releasing its pooled connection — *before* any network awaits
+  or the recording worker thread. Previously each concurrent stats
+  request held its auth connection while its recording thread waited for
+  a second one from the same pool. A new PostgreSQL API-level regression
+  squeezes the pool to one connection across 4 concurrent requests and
+  asserts bounded latency plus exactly one recorded snapshot.
+- **Completeness strictness (R3-F02):** `match_stats_complete` now
+  requires *every* team in *every* round to have players and *every*
+  player to carry a non-empty `player_stats` dict, and `Map` must be a
+  non-empty string (malformed values such as numbers are incomplete).
+  One populated + one empty team is therefore short-TTL only.
+- **Cross-request Retry-After (R3-F03):** the client keeps a bounded
+  process-local cooldown (cap 300s, injectable clock): after a 429 with a
+  parseable Retry-After, subsequent uncached requests fail fast with a
+  generic 503 instead of immediately hitting upstream again; fresh cached
+  responses still serve; the next success clears the cooldown. No
+  distributed infrastructure added.
+- **Migration-test safety (R3-F04):** the seeded PostgreSQL migration
+  test no longer deletes rows in the database named by
+  `SEEDED_PG_DATABASE_URL`. That URL is now only an admin endpoint: the
+  test CREATEs a uniquely named ephemeral database, verifies
+  `current_database()` before every destructive step, and DROPs it in
+  `finally` (skipping cleanly if it cannot create one).
+
 ## Residual risk accepted (documented, not hidden)
 
 - **2 moderate `minimatch` advisories remain** (GHSA-g3hv-75wg-m249,
@@ -180,8 +211,8 @@ their fixes (same PR, no UI redesign, no new dependencies):
   state is 2 moderate dev-only advisories (above).
 - `pnpm typecheck`, `pnpm lint`, `pnpm test` (8 tests), `pnpm build`
   (mobile static + website SSR) — pass locally and in CI.
-- `pytest -q` — 88 passed + 4 skipped locally (Python 3.11 sandbox). The
-  skips are the PostgreSQL-gated tests (seeded migration + 3 concurrency
+- `pytest -q` — 91 passed + 5 skipped locally (Python 3.11 sandbox). The
+  skips are the PostgreSQL-gated tests (seeded migration + 4 concurrency
   tests), which CI runs on 3.12 with `SEEDED_PG_DATABASE_URL` /
   `PG_TEST_DATABASE_URL` set. Includes ELO concurrency/atomicity on
   SQLite, FACEIT cache completeness/retry/cancellation, sensitive-logging
