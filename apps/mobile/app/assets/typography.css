@@ -297,3 +297,43 @@ svg text {
 html:root .font-sans {
   font-family: var(--cs2-font-family);
 }
+
+:root {
+  font-family: var(--cs2-font-family);
+  font-variant-numeric: lining-nums tabular-nums;
+  font-feature-settings:
+    'tnum' 1,
+    'lnum' 1;
+}
+body {
+  font-family: var(--cs2-font-family);
+}
+button,
+input,
+select,
+textarea {
+  font-family: var(--cs2-font-family);
+}
+h2 {
+  font-size: var(--cs2-size-section);
+}
+.welcome-logo strong,
+.brand-mark {
+  font-weight: var(--cs2-weight-brand);
+}
+.dashboard-intro h1 strong {
+  font-weight: var(--cs2-weight-brand);
+}
+.tactical-hero h2 {
+  font-weight: var(--cs2-weight-brand);
+}
+.modes span,
+.section-title a {
+  font-weight: var(--cs2-weight-navigation);
+}
+.login-topline {
+  font-weight: 700;
+}
+.hero-cross {
+  font-weight: 400;
+}
