@@ -287,8 +287,24 @@ def _record_stats_snapshot(user_id, faceit_id, elo):
 
 
 @app.get("/v1/stats")
-async def stats(user: User = Depends(current_user)):
+async def stats(
+    user: User = Depends(current_user), db: DBSession = Depends(db_session)
+):
+    # Capture immutable primitives, then release the request-scoped DB
+    # connection back to the pool BEFORE any network awaits or the
+    # recording worker thread. The auth dependency (same cached session
+    # as `db` here) checked out a connection for its reads; holding it
+    # across this handler's awaits while the recording thread needs a
+    # second connection from the same pool can starve the pool under
+    # concurrent stats requests (each holding one connection, each
+    # recording thread waiting for another). Rollback ends the auth read
+    # transaction — nothing was written — and returns the connection to
+    # the pool; it also expires ORM attributes, which is why only the
+    # captured int/str values are used below. Dependency teardown still
+    # closes the session normally at response end.
+    user_id = user.id
     pid = faceit_id(user)
+    db.rollback()
     profile = await players.player(pid)
     try:
         data = await statistics.statistics(pid)
@@ -313,7 +329,7 @@ async def stats(user: User = Depends(current_user)):
         # chart-recording failure must never break the stats response.
         try:
             await asyncio.wait_for(
-                asyncio.to_thread(_record_stats_snapshot, user.id, pid, elo),
+                asyncio.to_thread(_record_stats_snapshot, user_id, pid, elo),
                 timeout=10,
             )
         except Exception:

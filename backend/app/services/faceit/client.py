@@ -19,6 +19,10 @@ MAX_RETRY_WAIT = 30.0
 # Matches whose statistics are not yet complete are cached at most this
 # long, even when the caller asked for the finished-match TTL.
 INCOMPLETE_STATS_TTL = 60
+# Upper bound for the cross-request rate-limit cooldown (see FaceitClient):
+# a Retry-After longer than this still blocks new upstream calls up to the
+# cap, keeping the process-local cooldown bounded.
+COOLDOWN_CAP = 300.0
 
 
 def default_ttl(path):
@@ -49,11 +53,22 @@ def match_stats_complete(data):
     treated as immutable.
 
     A FINISHED match can transiently return HTTP 200 with empty or partial
-    statistics while FACEIT finishes publishing them. Such payloads must
-    not receive the long finished-match TTL, or the map/rows would stay
-    missing for an hour. Completeness here means: a non-empty rounds list
-    where every round has a named map (round_stats.Map), a teams list, and
-    at least one team carrying players.
+    statistics while FACEIT finishes publishing them (e.g. one team
+    populated and the other still empty, or players present without their
+    player_stats). Such payloads must not receive the long finished-match
+    TTL, or the missing rows would stay missing for an hour. Completeness
+    is therefore established conservatively — the long TTL is used only
+    when every part of the expected structure is present:
+
+    * a non-empty rounds list;
+    * every round has round_stats.Map as a non-empty *string*;
+    * every round has a non-empty teams list;
+    * every team has a non-empty players list;
+    * every player has a non-empty player_stats dict.
+
+    Anything uncertain (missing/malformed values anywhere) is incomplete
+    and gets the short TTL; a later request can then pick up the fully
+    published payload.
     """
     if not isinstance(data, dict):
         return False
@@ -64,20 +79,24 @@ def match_stats_complete(data):
         if not isinstance(round_, dict):
             return False
         round_stats = round_.get("round_stats")
-        if not isinstance(round_stats, dict) or not str(
-            round_stats.get("Map") or ""
-        ).strip():
+        map_name = round_stats.get("Map") if isinstance(round_stats, dict) else None
+        if not isinstance(map_name, str) or not map_name.strip():
             return False
         teams = round_.get("teams")
         if not isinstance(teams, list) or not teams:
             return False
-        if not any(
-            isinstance(team, dict)
-            and isinstance(team.get("players"), list)
-            and team["players"]
-            for team in teams
-        ):
-            return False
+        for team in teams:
+            if not isinstance(team, dict):
+                return False
+            players = team.get("players")
+            if not isinstance(players, list) or not players:
+                return False
+            for player in players:
+                if not isinstance(player, dict):
+                    return False
+                player_stats = player.get("player_stats")
+                if not isinstance(player_stats, dict) or not player_stats:
+                    return False
     return True
 
 
@@ -140,15 +159,30 @@ class FaceitClient:
       cannot contain the Authorization header or request details.
     """
 
-    def __init__(self, key=None, transport=None, max_concurrent=DEFAULT_MAX_CONCURRENT):
+    def __init__(
+        self,
+        key=None,
+        transport=None,
+        max_concurrent=DEFAULT_MAX_CONCURRENT,
+        clock=None,
+    ):
         self.key = settings.faceit_api_key if key is None else key
         self.transport = transport
         self.max_concurrent = max_concurrent
+        # Monotonic clock source; injectable so cooldown/cache expiry can
+        # be tested deterministically with a controlled clock.
+        self._now = clock if clock is not None else time.monotonic
         self.cache = {}
         self._inflight = {}
         self._inflight_loop = None
         self._semaphore = None
         self._semaphore_loop = None
+        # Process-local upstream rate-limit cooldown deadline (in _now()
+        # units), or None when no cooldown is active. Set from 429
+        # Retry-After headers so later, separate requests cannot
+        # immediately bypass the upstream-requested wait; cleared by the
+        # next successful response. No distributed state involved.
+        self._cooldown_until = None
 
     def _loop_state(self, loop):
         # Tasks/semaphores bind to a loop; reset when the running loop
@@ -166,11 +200,25 @@ class FaceitClient:
             raise HTTPException(503, "FACEIT is not configured")
         cache_key = (path, tuple(sorted((params or {}).items())))
         cached = self.cache.get(cache_key)
-        if cached and cached[0] > time.monotonic():
+        if cached and cached[0] > self._now():
+            # Fresh cached responses remain available during a cooldown.
             return deepcopy(cached[1])
         loop = asyncio.get_running_loop()
         self._loop_state(loop)
         task = self._inflight.get(cache_key)
+        if (
+            task is None
+            and self._cooldown_until is not None
+            and self._now() < self._cooldown_until
+        ):
+            # Rate-limit cooldown from an earlier 429 is still active:
+            # fail fast with a generic retryable error instead of sending
+            # another upstream request that would violate Retry-After.
+            # (Callers already coalesced onto an in-flight fetch above
+            # are unaffected — they share that fetch's outcome.)
+            raise HTTPException(
+                503, "FACEIT temporarily unavailable; retry later"
+            )
         if task is None:
             task = loop.create_task(
                 self._fetch(cache_key, path, params, ttl)
@@ -209,6 +257,8 @@ class FaceitClient:
                             ) from None
                         await asyncio.sleep(0.2 * 2**attempt)
                         continue
+                    if response.status_code == 429:
+                        self._note_rate_limit(response)
                     if response.status_code == 429 or response.status_code >= 500:
                         if attempt < 2:
                             delay = _retry_delay(response, attempt)
@@ -237,13 +287,36 @@ class FaceitClient:
                         raise HTTPException(502, "Invalid FACEIT response") from None
                     if not isinstance(data, dict):
                         raise HTTPException(502, "Invalid FACEIT response")
+                    # A successful response proves the rate limit has
+                    # lifted; clear any cooldown recorded from an earlier
+                    # 429 in this fetch or a previous request.
+                    self._cooldown_until = None
                     self._store(
                         cache_key, data, effective_store_ttl(path, data, ttl)
                     )
                     return data
 
+    def _note_rate_limit(self, response):
+        """Record a cross-request cooldown from a 429 Retry-After header.
+
+        The delay is taken uncapped from the header (same parsing as the
+        in-request retry path) and clamped only by COOLDOWN_CAP, so the
+        stored deadline stays bounded. 429s without a parseable
+        Retry-After set no cooldown — only the existing in-request
+        backoff applies.
+        """
+        raw = response.headers.get("Retry-After")
+        if not raw:
+            return
+        delay = _parse_retry_after(raw)
+        if delay is None:
+            return
+        until = self._now() + min(max(delay, 0.0), COOLDOWN_CAP)
+        if self._cooldown_until is None or until > self._cooldown_until:
+            self._cooldown_until = until
+
     def _store(self, cache_key, data, ttl):
-        now = time.monotonic()
+        now = self._now()
         if ttl > 0:
             # Prune expired entries first, then evict oldest beyond the cap
             # instead of clearing the whole cache on overflow.
