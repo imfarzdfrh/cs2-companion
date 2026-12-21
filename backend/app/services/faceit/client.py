@@ -1,4 +1,5 @@
 import asyncio
+import math
 import time
 from copy import deepcopy
 from datetime import datetime, timezone
@@ -178,10 +179,11 @@ class FaceitClient:
         self._semaphore = None
         self._semaphore_loop = None
         # Process-local upstream rate-limit cooldown deadline (in _now()
-        # units), or None when no cooldown is active. Set from 429
-        # Retry-After headers so later, separate requests cannot
-        # immediately bypass the upstream-requested wait; cleared by the
-        # next successful response. No distributed state involved.
+        # units), or None when no cooldown has been recorded. Set from
+        # 429 Retry-After headers so later, separate requests cannot
+        # immediately bypass the upstream-requested wait. It is never
+        # cleared early by a concurrent success — it simply stops
+        # applying once the clock passes it. No distributed state.
         self._cooldown_until = None
 
     def _loop_state(self, loop):
@@ -206,19 +208,16 @@ class FaceitClient:
         loop = asyncio.get_running_loop()
         self._loop_state(loop)
         task = self._inflight.get(cache_key)
-        if (
-            task is None
-            and self._cooldown_until is not None
-            and self._now() < self._cooldown_until
-        ):
-            # Rate-limit cooldown from an earlier 429 is still active:
-            # fail fast with a generic retryable error instead of sending
-            # another upstream request that would violate Retry-After.
-            # (Callers already coalesced onto an in-flight fetch above
-            # are unaffected — they share that fetch's outcome.)
-            raise HTTPException(
-                503, "FACEIT temporarily unavailable; retry later"
-            )
+        if task is None:
+            # Fast path for brand-new fetches: reject while a rate-limit
+            # cooldown from an earlier 429 is still active instead of
+            # sending an upstream request that would violate Retry-After.
+            # (Callers already coalesced onto an in-flight fetch share
+            # that fetch's outcome; the fetch itself rechecks the
+            # cooldown after acquiring the semaphore, before every
+            # upstream attempt — see _fetch. Queued fetches therefore
+            # cannot bypass a cooldown established while they waited.)
+            self._raise_if_cooling()
         if task is None:
             task = loop.create_task(
                 self._fetch(cache_key, path, params, ttl)
@@ -248,6 +247,12 @@ class FaceitClient:
                 transport=self.transport,
             ) as client:
                 for attempt in range(3):
+                    # Recheck after acquiring the semaphore and before
+                    # EVERY upstream attempt (first try and retries):
+                    # a cooldown established by another concurrent
+                    # request while this fetch was queued (or while it
+                    # slept between retries) must not be bypassed.
+                    self._raise_if_cooling()
                     try:
                         response = await client.get(path, params=params)
                     except httpx.HTTPError:
@@ -266,11 +271,18 @@ class FaceitClient:
                                 # Upstream asked us to wait longer than we
                                 # ever wait inline. Retrying sooner would
                                 # knowingly violate its rate-limit signal,
-                                # so surface a retryable 503 now; a later
-                                # caller request (after the delay) refetches.
+                                # so surface a retryable 503 now (with the
+                                # remaining cooldown as Retry-After); new
+                                # requests stay gated until the deadline,
+                                # and a later caller refetches after it.
                                 raise HTTPException(
                                     503,
                                     "FACEIT temporarily unavailable; retry later",
+                                    headers={
+                                        "Retry-After": str(
+                                            math.ceil(self._cooldown_remaining())
+                                        )
+                                    },
                                 )
                             await asyncio.sleep(delay)
                             continue
@@ -287,14 +299,38 @@ class FaceitClient:
                         raise HTTPException(502, "Invalid FACEIT response") from None
                     if not isinstance(data, dict):
                         raise HTTPException(502, "Invalid FACEIT response")
-                    # A successful response proves the rate limit has
-                    # lifted; clear any cooldown recorded from an earlier
-                    # 429 in this fetch or a previous request.
-                    self._cooldown_until = None
+                    # NOTE: do NOT clear the cooldown here. This request
+                    # may have started before another request established
+                    # an active cooldown via its 429; its success must
+                    # not shorten that deadline. The cooldown stands
+                    # until the clock passes it (checks compare against
+                    # _cooldown_until), at which point requests flow
+                    # again normally.
                     self._store(
                         cache_key, data, effective_store_ttl(path, data, ttl)
                     )
                     return data
+
+    def _cooldown_remaining(self):
+        """Seconds until the active rate-limit cooldown expires (0 if none)."""
+        if self._cooldown_until is None:
+            return 0.0
+        return max(0.0, self._cooldown_until - self._now())
+
+    def _raise_if_cooling(self):
+        """Reject with a generic, retryable 503 while a cooldown is active.
+
+        The response carries Retry-After (whole seconds remaining, capped
+        by construction at COOLDOWN_CAP) so callers can schedule their
+        own retry instead of guessing. No upstream detail is exposed.
+        """
+        remaining = self._cooldown_remaining()
+        if remaining > 0:
+            raise HTTPException(
+                503,
+                "FACEIT temporarily unavailable; retry later",
+                headers={"Retry-After": str(math.ceil(remaining))},
+            )
 
     def _note_rate_limit(self, response):
         """Record a cross-request cooldown from a 429 Retry-After header.
