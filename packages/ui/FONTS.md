@@ -1,0 +1,5 @@
+# Local typography assets
+
+The UI uses Barlow Condensed from the official [Google Fonts specimen](https://fonts.google.com/specimen/Barlow+Condensed). The optimized WOFF2 files in `fonts/` are the Latin and Latin Extended subsets distributed by `@fontsource/barlow-condensed` 5.3.1 (package author: Google Inc.; font copyright: The Barlow Project Authors), with only the normal 400/500/600/700/800 weights and the 800 italic face retained. The original SIL Open Font License 1.1 is included as `fonts/OFL.txt`.
+
+Both Nuxt apps expose this shared directory at `/fonts` through Nitro's public asset pipeline. Filenames include the source package version, and the mobile Nginx config applies a one-year immutable cache to that versioned path. `typography.css` declares the font faces and shared type tokens with a Unicode-range split, so the Latin Extended subset is requested only when a player name needs it. All other scripts use the platform's system-aware sans-serif fallbacks. The 400 and 800 Latin files are the only preloaded faces; all font faces use `font-display: swap`.

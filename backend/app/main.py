@@ -1,5 +1,7 @@
+import asyncio
 import hashlib
 import json
+import logging
 import secrets
 import time
 from collections import defaultdict, deque
@@ -9,12 +11,13 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import RedirectResponse, JSONResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import select, text, delete
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session as DBSession
 from app.core.config import settings
 from app.models.database import (
     User,
     Session,
+    SessionLocal,
     LoginState,
     Favorite,
     Snapshot,
@@ -25,8 +28,62 @@ from app.api.security import current_user, digest, utc
 from app.services.steam import auth, profiles
 from app.services.faceit import players, statistics, matches, matchmaking
 from app.services.faceit.webhooks import verify_header, SUPPORTED_EVENTS
+from app.services.elo import record_snapshot
+
+class AuthAccessLogFilter(logging.Filter):
+    """Redact the Steam callback query string from uvicorn access logs.
+
+    The access log records the full request path including the query, which
+    for the Steam callback carries the single-use login state and OpenID
+    parameters. Strip everything after ``?`` for that route only; all other
+    log lines pass through unchanged.
+    """
+
+    def filter(self, record):
+        args = record.args
+        if (
+            isinstance(args, tuple)
+            and len(args) >= 3
+            and isinstance(args[2], str)
+            and "/v1/auth/steam/callback" in args[2]
+            and "?" in args[2]
+        ):
+            record.args = (
+                args[0],
+                args[1],
+                args[2].split("?", 1)[0] + "?[redacted]",
+                *args[3:],
+            )
+        return True
+
+
+logging.getLogger("uvicorn.access").addFilter(AuthAccessLogFilter())
+# httpx/httpcore log full request URLs at INFO/DEBUG. Steam profile request
+# URLs carry the API key as a query parameter, so keep these loggers at
+# WARNING regardless of the operator's root logging level.
+logging.getLogger("httpx").setLevel(logging.WARNING)
+logging.getLogger("httpcore").setLevel(logging.WARNING)
 
 app = FastAPI(title="CS2 Companion", version="0.1.0")
+
+
+@app.exception_handler(SQLAlchemyError)
+async def database_error_handler(request, exc):
+    """Return a generic 500 for database failures without leaking SQL text.
+
+    SQLAlchemy exception messages embed the failing statement and its bound
+    parameters (session/CSRF-adjacent values among them). Letting them reach
+    the default error path would put those parameters into logs (via the
+    formatted traceback) even though the response body stays generic. Log
+    only the exception class name here; the exception is fully handled, so
+    no traceback of it is emitted anywhere.
+    """
+    logging.getLogger("app.database").warning(
+        "Database operation failed (%s)", type(exc).__name__
+    )
+    return JSONResponse(status_code=500, content={"detail": "Database error"})
+
+
 # CORS for the local mobile origin (Vite dev server on Nuxt).
 # NOTE: "https://localhost" is intentional and required — not a leftover dev
 # allowance. The Capacitor Android build packages the app into the WebView and
@@ -221,9 +278,42 @@ def faceit_id(user):
     return user.faceit_id
 
 
+def _record_stats_snapshot(user_id, faceit_id, elo):
+    """Best-effort snapshot recording on a worker thread with its own session.
+
+    Runs detached from the request session: synchronous DB work (including
+    possible row-lock waits) must never block the event loop, and ORM
+    sessions must never be shared across threads. The ``with`` block closes
+    the session (rolling back any still-open transaction) on every path, so
+    locks are always released. Failures are swallowed by design: recording
+    must never break the stats response.
+    """
+    try:
+        with SessionLocal() as db:
+            record_snapshot(db, user_id, faceit_id, elo)
+    except Exception:
+        pass
+
+
 @app.get("/v1/stats")
-async def stats(user: User = Depends(current_user), db: DBSession = Depends(db_session)):
+async def stats(
+    user: User = Depends(current_user), db: DBSession = Depends(db_session)
+):
+    # Capture immutable primitives, then release the request-scoped DB
+    # connection back to the pool BEFORE any network awaits or the
+    # recording worker thread. The auth dependency (same cached session
+    # as `db` here) checked out a connection for its reads; holding it
+    # across this handler's awaits while the recording thread needs a
+    # second connection from the same pool can starve the pool under
+    # concurrent stats requests (each holding one connection, each
+    # recording thread waiting for another). Rollback ends the auth read
+    # transaction — nothing was written — and returns the connection to
+    # the pool; it also expires ORM attributes, which is why only the
+    # captured int/str values are used below. Dependency teardown still
+    # closes the session normally at response end.
+    user_id = user.id
     pid = faceit_id(user)
+    db.rollback()
     profile = await players.player(pid)
     try:
         data = await statistics.statistics(pid)
@@ -238,11 +328,21 @@ async def stats(user: User = Depends(current_user), db: DBSession = Depends(db_s
     game = profile.get("games", {}).get("cs2", {})
     elo = game.get("faceit_elo")
     if isinstance(elo, int) and not isinstance(elo, bool):
-        latest = db.scalar(select(Snapshot).where(Snapshot.user_id == user.id).order_by(Snapshot.recorded_at.desc()).limit(1))
-        now = datetime.now(timezone.utc)
-        if not latest or utc(latest.recorded_at) <= now - timedelta(minutes=55):
-            db.add(Snapshot(user_id=user.id, elo=elo, recorded_at=now))
-            db.commit()
+        # Best effort and race-safe: recording re-validates that `pid` is
+        # still the linked account (it may have changed while the FACEIT
+        # calls above were in flight) and deduplicates concurrent calls.
+        # It runs in a worker thread with a fresh, properly scoped session
+        # so lock waits cannot block the event loop; the wait is bounded
+        # so a stalled recording cannot stall this response either (the
+        # thread finishes or fails safely in the background). A
+        # chart-recording failure must never break the stats response.
+        try:
+            await asyncio.wait_for(
+                asyncio.to_thread(_record_stats_snapshot, user_id, pid, elo),
+                timeout=10,
+            )
+        except Exception:
+            pass
     return {
         **data,
         "elo": game.get("faceit_elo"),
@@ -257,7 +357,18 @@ def snapshots(
     user: User = Depends(current_user),
     db: DBSession = Depends(db_session),
 ):
-    query = select(Snapshot).where(Snapshot.user_id == user.id)
+    # Only rows explicitly attributed to the currently linked account are
+    # attributable to the user-facing chart. With no linked account there
+    # is nothing to show; attributed rows for a previously linked account
+    # reappear if it is relinked. Pre-migration rows (faceit_id NULL) have
+    # unknown owners: they are preserved in the database but never shown
+    # for any account — attribution is never guessed.
+    if not user.faceit_id:
+        return []
+    query = select(Snapshot).where(
+        Snapshot.user_id == user.id,
+        Snapshot.faceit_id == user.faceit_id,
+    )
     if days:
         query = query.where(
             Snapshot.recorded_at >= datetime.now(timezone.utc) - timedelta(days=days)
@@ -298,11 +409,8 @@ async def match_history(
 async def match_detail(match_id: str, user: User = Depends(current_user)):
     if len(match_id) > 100:
         raise HTTPException(422, "Invalid match ID")
-    return matches.normalize_details(
-        await matches.details(match_id),
-        await matches.statistics(match_id),
-        user.faceit_id,
-    )
+    record, stats = await matches.detail_bundle(match_id)
+    return matches.normalize_details(record, stats, user.faceit_id)
 
 
 CATALOG = [

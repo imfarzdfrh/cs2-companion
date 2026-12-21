@@ -7,7 +7,7 @@ const store = useCompanion(),
   items = ref<Match[]>([]),
   query = ref(''),
   filter = ref('All'),
-  loadingInitial = ref(true),
+  loadingInitial = ref(false),
   loadingMore = ref(false),
   error = ref(''),
   moreError = ref(''),
@@ -16,8 +16,7 @@ const store = useCompanion(),
 let loadVersion = 0
 async function load(more = false) {
   // Concurrent pagination clicks must not fire overlapping offset requests.
-  if (more && loadingMore.value) return
-  if (!more && loadingInitial.value) return
+  if (loadingInitial.value || loadingMore.value || (more && !hasMore.value)) return
   if (!more) {
     items.value = []
     offset.value = 0
@@ -53,7 +52,7 @@ async function load(more = false) {
       items.value = batch
     }
     offset.value = next ?? 0
-    hasMore.value = batch.length === MATCH_PAGE_SIZE && nextMatchOffset(offset.value) !== null
+    hasMore.value = response.length === MATCH_PAGE_SIZE && nextMatchOffset(offset.value) !== null
   } catch (e) {
     if (version === loadVersion) {
       if (more) moreError.value = (e as Error).message
@@ -74,6 +73,9 @@ const filtered = computed(() =>
   )
 )
 const narrowing = computed(() => filter.value !== 'All' || query.value.trim().length > 0)
+onBeforeUnmount(() => {
+  loadVersion += 1
+})
 onMounted(() => load())
 </script>
 <template>

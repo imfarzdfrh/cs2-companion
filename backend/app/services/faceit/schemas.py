@@ -1,10 +1,16 @@
-from typing import Any
+from typing import Annotated, Any
 from pydantic import BaseModel, ConfigDict, Field
+
+# Strict provider validation: FACEIT returns JSON numbers for these fields.
+# Strings, floats and bools are rejected (whole player response becomes a
+# 502) instead of being silently coerced into plausible-looking stats.
+StrictElo = Annotated[int, Field(strict=True, ge=0, le=100000)]
+StrictSkillLevel = Annotated[int, Field(strict=True, ge=0, le=10)]
 
 
 class Game(BaseModel):
-    skill_level: int | None = None
-    faceit_elo: int | None = None
+    skill_level: StrictSkillLevel | None = None
+    faceit_elo: StrictElo | None = None
 
 
 class Player(BaseModel):

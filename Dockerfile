@@ -16,6 +16,9 @@ RUN pnpm build
 FROM nginx:1.27-alpine AS mobile
 COPY --from=build /app/apps/mobile/.output/public /usr/share/nginx/html
 COPY deployment/nginx.conf /etc/nginx/conf.d/default.conf
+COPY deployment/nginx-fonts.conf /etc/nginx/snippets/fonts.conf
+RUN awk '/root \/usr\/share\/nginx\/html;/ { print; print "    include /etc/nginx/snippets/fonts.conf;"; next } { print }' /etc/nginx/conf.d/default.conf > /tmp/default.conf \
+    && mv /tmp/default.conf /etc/nginx/conf.d/default.conf
 EXPOSE 80
 
 FROM node:24-bookworm-slim AS website

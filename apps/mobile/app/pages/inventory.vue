@@ -76,7 +76,7 @@ onUnmounted(() => {
             ><button
               class="icon-button"
               :aria-label="
-                store.favorites.includes(selected.id) ? 'Remove favorite' : 'Add favorite'
+                !store.favoritesReady ? 'Toggle favorite' : store.favorites.includes(selected.id) ? 'Remove favorite' : 'Add favorite'
               "
               @click="store.toggleFavorite(selected.id)"
             >

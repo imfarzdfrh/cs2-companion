@@ -9,8 +9,9 @@ async function connect() {
   busy.value = true
   try {
     await store.api('/v1/accounts/faceit', 'POST')
-    await store.refreshProfile()
-    store.message('FACEIT public account linked using your verified SteamID')
+    if (await store.refreshProfile()) {
+      store.message('FACEIT public account linked using your verified SteamID')
+    }
   } catch (e) {
     if (e instanceof ApiError && e.status === 404) {
       store.message('No FACEIT CS2 account found for this Steam account. Check the account linked in FACEIT and try again.')

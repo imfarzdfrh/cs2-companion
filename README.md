@@ -79,5 +79,8 @@ pnpm exec playwright test
 - [API and data model](docs/API.md)
 - [Architecture and notifications](docs/ARCHITECTURE.md)
 - [Verification and known limitations](docs/VERIFICATION.md)
+- [Dependency security audit](docs/SECURITY_AUDIT.md)
+- [چک‌لیست انتشار وب موبایل](docs/MOBILE_WEB_RELEASE_CHECKLIST_FA.md)
+- [بررسی امکانات آینده](docs/FEATURE_PLANNING_FA.md)
 
 The original repository `cs2-companion-site` returned 404 through the connected GitHub account during audit. Its contents were not inspected, copied or changed. Supplied images guided layout and color only; all bundled illustration SVGs are original development concepts.
