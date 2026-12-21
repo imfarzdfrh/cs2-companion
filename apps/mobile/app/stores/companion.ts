@@ -17,8 +17,16 @@ export const useCompanion = defineStore('companion', () => {
   // True only after a logout request whose outcome is unknown (network
   // failure / timeout / server error): the server may already have revoked
   // the session, so the UI must not claim either signed-in or signed-out.
-  // Cleared on any session reset and reconciled by a successful refresh.
+  // Cleared on any session reset and reconciled only by a validation
+  // request initiated after the uncertain outcome was recorded (see
+  // uncertainGeneration below).
   const sessionUncertain = ref(false)
+  // Bumped every time an uncertain logout outcome is recorded. A profile
+  // refresh may reconcile sessionUncertain only if the generation captured
+  // when it started still matches: a refresh initiated BEFORE the logout
+  // attempt cannot prove anything about a revocation that may have
+  // happened server-side afterwards, however late its success arrives.
+  let uncertainGeneration = 0
 
   // Every queued action and response belongs to the session that issued it.
   let sessionEpoch = 0
@@ -161,13 +169,17 @@ export const useCompanion = defineStore('companion', () => {
   async function refreshProfile() {
     if (demo.value || !profile.value) return null
     const epoch = sessionEpoch
+    const uncertainAtStart = uncertainGeneration
     const result = await api<Profile>('/v1/me')
     if (epoch !== sessionEpoch || demo.value || !profile.value) return null
     profile.value = result
     connectionIssue.value = false
-    // A successful round-trip reconciles any uncertain sign-out state:
-    // the server just confirmed this session is valid.
-    sessionUncertain.value = false
+    // Reconcile an uncertain sign-out state only when this validation was
+    // initiated AFTER that outcome was recorded (same generation). A
+    // refresh started before a failed logout may succeed late with a
+    // pre-revocation snapshot; clearing the uncertainty from it would
+    // falsely claim the session is known-valid again.
+    if (uncertainAtStart === uncertainGeneration) sessionUncertain.value = false
     return profile.value
   }
 
@@ -287,7 +299,9 @@ export const useCompanion = defineStore('companion', () => {
         // be unproven — record the uncertainty (persistent inline notice
         // in the profile) and keep local state untouched for an explicit
         // retry, which either confirms revocation or reconciles it via
-        // a successful profile refresh.
+        // a successful profile refresh. Bumping the generation fences off
+        // any validation requested before this outcome was known.
+        uncertainGeneration += 1
         sessionUncertain.value = true
         message(
           'Could not confirm sign-out because the server response was unavailable. ' +
