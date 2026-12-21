@@ -94,13 +94,82 @@ a real-socket Uvicorn no-secret-in-logs test, seeded migration tests on
 SQLite (locally) and PostgreSQL (CI), and a merge of `main` (PR #6 tactical
 redesign) preserving that design byte-for-byte.
 
+## Round-2 remediation (second independent review)
+
+The second review returned BLOCK on the previous head; the findings and
+their fixes (same PR, no UI redesign, no new dependencies):
+
+- **Historical attribution (P1):** the `users.legacy_faceit_id` mechanism
+  was removed entirely. The account linked at migration time is not
+  evidence for rows recorded earlier (the user may have switched accounts
+  before the migration). Pre-0002 snapshots keep `faceit_id=NULL` forever:
+  preserved in the database, never shown in an account chart, never
+  counted by interval checks. Migration 0002 no longer creates the column;
+  its downgrade drops attribution metadata permanently and is documented
+  as disposable-databases-only (the release checklist's earlier
+  downgrade-based rollback advice was replaced with restore-from-backup).
+- **SQLite atomicity (P1):** WAL/busy-timeout/retry alone did not make
+  check-then-insert atomic (reproduced: recording for the previous account
+  after a relink, and pairs one second apart across dedupe-bucket
+  boundaries). Recording now starts with an explicit `BEGIN IMMEDIATE` on
+  a fresh session — link validation, interval check, insertion and the
+  companion notification write share one write transaction — while
+  PostgreSQL keeps its per-user `SELECT ... FOR UPDATE` (now with a
+  bounded `lock_timeout`) and the unique `dedupe_key` remains as a
+  secondary safeguard. Deterministic regression tests use independent
+  connections with barriers/events: unlink during recording, relink
+  during recording, adjacent-bucket race, API-style vs worker-style
+  simultaneous recording, notification-failure rollback, and retry after
+  lock contention; mirrored against real PostgreSQL in CI.
+- **Event-loop blocking (P1):** `/v1/stats` no longer runs synchronous DB
+  recording on the event loop. It offloads to a worker thread with its
+  own properly scoped session (never shared with the request session),
+  bounded by a 10s wait; the thread always closes its session, releasing
+  locks on every path. Recording remains best-effort and can never break
+  the stats response.
+- **FACEIT cache completeness (P2):** the 1-hour TTL is now gated on
+  payload completeness, not just on the caller's FINISHED claim. A
+  finished match whose statistics are still publishing (HTTP 200 with
+  empty/partial rounds) is cached at most 60s; the long TTL applies only
+  once rounds/maps/players are actually present. The gate is intrinsic to
+  the resource, so concurrent short- and long-TTL callers sharing one
+  coalesced fetch store identically. `Retry-After` beyond the 30s inline
+  cap now fails fast with 503 instead of clamped early retries.
+- **Sensitive-data completion (P2):** SQLAlchemy engine/pool loggers are
+  pinned to WARNING, engines are created with `echo=False` and
+  `hide_parameters=True`, and a global `SQLAlchemyError` handler returns a
+  generic 500 while logging only the exception class name — parameter-
+  bearing exception text (which embeds bound CSRF/session-adjacent values)
+  no longer reaches responses or logs. Covered by failure-injection tests
+  (direct handler + through a real endpoint) alongside the existing
+  real-Uvicorn log-hygiene test. The release checklist now also mandates
+  reverse-proxy access-log query-string redaction for the Steam callback,
+  since application-level redaction cannot cover the proxy's own logs.
+- **Audit documentation (P2):** residual-risk section above corrected
+  (minimatch chains, build-time-only evidence); `pnpm audit` and
+  `pip-audit` re-run on the round-2 head (2 moderate minimatch, backend
+  clean). No unrelated dependency upgrades were made.
+
 ## Residual risk accepted (documented, not hidden)
 
-- **2 moderate `minimatch` advisories remain** in the ESLint dev chain
-  (`eslint-plugin-import-x@4.17.1` requires minimatch 10's `makeRe`).
-  Impact: ReDoS/glob-pattern issues triggered only by patterns in this
-  repository's own trusted lint configuration, executed by developers, never
-  shipped. Revisit when `eslint-plugin-import-x` supports minimatch 11.
+- **2 moderate `minimatch` advisories remain** (GHSA-g3hv-75wg-m249,
+  GHSA-c859-jr93-m5j4; both against `minimatch@10.2.6`). Correction to the
+  original wording: the vulnerable instance is **not** limited to the ESLint
+  chain. `pnpm audit` / `pnpm why minimatch` show it under multiple paths,
+  including `nuxt > @nuxt/nitro-server > nitropack > archiver > readdir-glob >
+  minimatch` (both apps) alongside the ESLint chains
+  (`eslint`, `@typescript-eslint/*`, `eslint-plugin-import-x`, …).
+  Production presence was verified on the round-2 head: the website SSR
+  output (`.output/server/package.json`) contains neither `minimatch`,
+  `readdir-glob` nor `archiver`, and neither build output contains the
+  chain — it is build-time/tooling only (Nitro's build-time archiver use and
+  the lint toolchain), never shipped runtime code. Impact is therefore
+  limited to developer machines processing this repository's own trusted
+  glob/lint configuration. It is not forced to minimatch 11 because
+  `readdir-glob` and `eslint-plugin-import-x@4.17.1` rely on the minimatch
+  10 API (`makeRe`, removed in 11) and would break; revisit when both move.
+  Re-running `pnpm audit` on the round-2 head still shows exactly these 2
+  moderate advisories, and `pip-audit` on the lockfile shows none.
 - Overrides are a maintenance liability: when a parent releases a range that
   includes the fix, remove the corresponding override. Re-run `pnpm audit`
   and `pip-audit` on every dependency change.
@@ -111,11 +180,16 @@ redesign) preserving that design byte-for-byte.
   state is 2 moderate dev-only advisories (above).
 - `pnpm typecheck`, `pnpm lint`, `pnpm test` (8 tests), `pnpm build`
   (mobile static + website SSR) — pass locally and in CI.
-- `pytest -q` — 75 passed + 1 skipped locally (Python 3.11 sandbox; the
-  skip is the PostgreSQL seeded-migration test, which CI runs on 3.12 with
-  `SEEDED_PG_DATABASE_URL` set). Includes ELO concurrency, FACEIT cache/
-  retry/cancellation, sensitive-logging, CORS/cookie/Steam-callback, a
-  real-socket Uvicorn log-hygiene test, and seeded SQLite migration tests.
+- `pytest -q` — 88 passed + 4 skipped locally (Python 3.11 sandbox). The
+  skips are the PostgreSQL-gated tests (seeded migration + 3 concurrency
+  tests), which CI runs on 3.12 with `SEEDED_PG_DATABASE_URL` /
+  `PG_TEST_DATABASE_URL` set. Includes ELO concurrency/atomicity on
+  SQLite, FACEIT cache completeness/retry/cancellation, sensitive-logging
+  and DB-error sanitization, CORS/cookie/Steam-callback, a real-socket
+  Uvicorn log-hygiene test, and seeded SQLite migration tests.
+- Round-2 audits re-run: `pnpm audit` → 2 moderate `minimatch` (GHSA-g3hv,
+  GHSA-c859; build-time only, see residual risk); `pip-audit -r
+  backend/requirements.lock.txt` → no known vulnerabilities.
 - CI (`.github/workflows/ci.yml` + packaging workflow): frontend job
   (typecheck/lint/node tests/builds/Playwright E2E), backend job (pytest +
   seeded PostgreSQL migration + alembic round-trip), and Docker Compose
