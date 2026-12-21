@@ -35,11 +35,16 @@ jobs:
       - name: Run backend tests (surface failures as annotations)
         working-directory: backend
         run: |
-          set -o pipefail
+          # GitHub runs this with `bash -e`; disable it so the annotation
+          # extraction below still runs when pytest fails, then exit with
+          # pytest's own status via PIPESTATUS.
+          set +e
           pytest -q 2>&1 | tee /tmp/pytest-output.txt
+          status=${PIPESTATUS[0]}
           grep -E "^(FAILED|ERROR)" /tmp/pytest-output.txt | while IFS= read -r line; do
             echo "::error::$line"
           done
+          exit $status
         env:
           # Enables the seeded PostgreSQL migration test (skipped without it).
           SEEDED_PG_DATABASE_URL: postgresql+psycopg://companion:test-only@localhost:5432/companion
