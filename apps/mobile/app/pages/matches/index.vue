@@ -1,23 +1,37 @@
 <script setup lang="ts">
 import { mapName } from '../../utils/maps'
-import { nextMatchOffset, MATCH_PAGE_SIZE } from '../../utils/pagination'
+import { nextMatchOffset, MATCH_PAGE_SIZE, appendUniqueMatches } from '../../utils/pagination'
 import { Search } from 'lucide-vue-next'
 import type { Match } from '../../../../../packages/types'
 const store = useCompanion(),
   items = ref<Match[]>([]),
   query = ref(''),
   filter = ref('All'),
-  loading = ref(true),
+  // F-06: initial and load-more states are independent. A load-more failure
+  // must never replace the already-loaded pages with an error panel (the
+  // old single loading/error pair did exactly that), and its retry must
+  // repeat the failed offset instead of reloading from 0.
+  loadingInitial = ref(false),
+  loadingMore = ref(false),
   error = ref(''),
+  moreError = ref(''),
   offset = ref(0),
   hasMore = ref(true)
 let loadVersion = 0
 async function load(more = false) {
   // Concurrent pagination clicks must not fire overlapping offset requests.
-  if (more && loading.value) return
+  // loadingInitial starts false (onMounted passes); load() raises it, so a
+  // duplicate initial call while one is in flight is still swallowed.
+  if (more && (loadingMore.value || loadingInitial.value)) return
+  if (!more && loadingInitial.value) return
   const version = ++loadVersion
-  loading.value = true
-  error.value = ''
+  if (more) {
+    loadingMore.value = true
+    moreError.value = ''
+  } else {
+    loadingInitial.value = true
+    error.value = ''
+  }
   try {
     const next = more ? nextMatchOffset(offset.value) : 0
     if (more && next === null) {
@@ -27,19 +41,22 @@ async function load(more = false) {
     }
     const batch = await store.matches(next ?? 0)
     if (version !== loadVersion) return
-    if (more) {
-      // Deduplicate: a retried or overlapping page must not create double rows.
-      const seen = new Set(items.value.map((match) => match.id))
-      items.value = [...items.value, ...batch.filter((match) => !seen.has(match.id))]
-    } else {
-      items.value = batch
-    }
+    // F-05: deduplicate inside the batch and across already-loaded pages.
+    items.value = appendUniqueMatches(more ? items.value : [], batch)
     offset.value = next ?? 0
     hasMore.value = batch.length === MATCH_PAGE_SIZE && nextMatchOffset(offset.value) !== null
   } catch (e) {
-    if (version === loadVersion) error.value = (e as Error).message
+    if (version !== loadVersion) return
+    // F-06: on load-more failure, items/offset/hasMore stay untouched, so
+    // the list remains visible and "Retry loading more" re-requests the
+    // exact same offset (nextMatchOffset(offset) is unchanged).
+    if (more) moreError.value = (e as Error).message
+    else error.value = (e as Error).message
   } finally {
-    if (version === loadVersion) loading.value = false
+    if (version === loadVersion) {
+      loadingInitial.value = false
+      loadingMore.value = false
+    }
   }
 }
 const filtered = computed(() =>
@@ -51,6 +68,10 @@ const filtered = computed(() =>
 )
 const narrowing = computed(() => filter.value !== 'All' || query.value.trim().length > 0)
 onMounted(() => load())
+onBeforeUnmount(() => {
+  // A response landing after navigation away must not mutate this page.
+  loadVersion += 1
+})
 </script>
 <template>
   <section class="page">
@@ -74,7 +95,7 @@ onMounted(() => load())
         {{ value }}
       </button>
     </div>
-    <AsyncState :loading="loading" :error="error" @retry="load()"
+    <AsyncState :loading="loadingInitial" :error="error" @retry="load()"
       ><div class="section-title">
         <h2>{{ store.demo ? 'SAMPLE MATCHES' : 'FACEIT MATCHES' }}</h2>
         <small>{{ filtered.length }} of {{ items.length }} loaded</small>
@@ -91,7 +112,23 @@ onMounted(() => load())
             : 'No matches found. Try another search.'
         }}
       </p>
-      <button v-if="hasMore" class="button secondary" :disabled="loading" @click="load(true)">
+      <div v-if="moreError" class="panel error" role="alert">
+        <p>{{ moreError }}</p>
+      </div>
+      <button
+        v-if="moreError"
+        class="button secondary"
+        :disabled="loadingMore"
+        @click="load(true)"
+      >
+        Retry loading more
+      </button>
+      <button
+        v-else-if="hasMore"
+        class="button secondary"
+        :disabled="loadingMore"
+        @click="load(true)"
+      >
         Load more
       </button></AsyncState
     >

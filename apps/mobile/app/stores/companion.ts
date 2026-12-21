@@ -13,15 +13,36 @@ export const useCompanion = defineStore('companion', () => {
   const search = ref('')
   const connectionIssue = ref(false)
   const loggingOut = ref(false)
+  // True only after a logout request whose outcome is unknown (network
+  // failure / timeout / server error): the server may already have revoked
+  // the session, so the UI must not claim either signed-in or signed-out.
+  const sessionUncertain = ref(false)
 
-  // Bumped whenever local favorites/session state changes so late network
-  // responses from an earlier epoch can never overwrite newer user actions.
-  let favoritesEpoch = 0
+  // Session epoch (F-01/F-02): bumped on every session-scope transition
+  // (logout, 401 invalidation, demo start, Steam login start). Any async
+  // work captured under an older epoch — profile refreshes, favorites
+  // hydration, queued/in-flight favorite toggles — discards its result
+  // instead of mutating the new session's state.
+  let sessionEpoch = 0
+  // In-flight server-favorites hydration for the current session, if any.
+  // Toggles completing during hydration record their desired presence in
+  // hydrationDeltas so the arriving server snapshot merges with them
+  // (F-03) instead of discarding one side.
+  let favoritesHydration: Promise<void> | null = null
+  const hydrationDeltas = new Map<string, boolean>()
   let toastTimer: ReturnType<typeof setTimeout> | undefined
   const pendingFavoriteToggles = new Map<string, Promise<void>>()
 
+  function invalidateSessionScopedWork() {
+    sessionEpoch += 1
+    pendingFavoriteToggles.clear()
+    favoritesHydration = null
+    hydrationDeltas.clear()
+  }
+
   function invalidateSessionState() {
-    favoritesEpoch += 1
+    invalidateSessionScopedWork()
+    sessionUncertain.value = false
     profile.value = null
     favorites.value = []
     connectionIssue.value = false
@@ -106,8 +127,19 @@ export const useCompanion = defineStore('companion', () => {
   }
 
   async function refreshProfile() {
-    profile.value = await api<Profile>('/v1/me')
+    // F-01: capture the session epoch before awaiting. If logout, demo
+    // start or another session transition happens while /v1/me is in
+    // flight, the late response belongs to the old session and must not
+    // resurrect its profile over the cleared/demo state.
+    const epoch = sessionEpoch
+    const wasDemo = demo.value
+    const result = await api<Profile>('/v1/me')
+    if (epoch !== sessionEpoch || wasDemo !== demo.value) return profile.value
+    profile.value = result
     connectionIssue.value = false
+    // A successful round-trip reconciles any uncertain sign-out state:
+    // the server just confirmed this session is valid.
+    sessionUncertain.value = false
     return profile.value
   }
 
@@ -134,36 +166,60 @@ export const useCompanion = defineStore('companion', () => {
             restoreDemoFavorites()
           } else {
             // Keep the welcome screen instant; verify backend reachability in the background.
-            // Ignore late callbacks once a session or demo has been established.
+            // Ignore late callbacks once a session or demo has been established (F-02).
+            const epoch = sessionEpoch
             void bootstrapApi<{ status: string }>('/health')
               .then(() => {
-                if (!profile.value && !demo.value) connectionIssue.value = false
+                if (epoch === sessionEpoch && !profile.value && !demo.value)
+                  connectionIssue.value = false
               })
               .catch(() => {
-                if (!profile.value && !demo.value) connectionIssue.value = true
+                if (epoch === sessionEpoch && !profile.value && !demo.value)
+                  connectionIssue.value = true
               })
           }
           return
         }
 
         try {
-          profile.value = await bootstrapApi<Profile>('/v1/me')
+          const epoch = sessionEpoch
+          const session = await bootstrapApi<Profile>('/v1/me')
+          // F-02: a demo/session transition during bootstrap supersedes this
+          // response; never install it over the newer state.
+          if (epoch !== sessionEpoch || demo.value) return
+          profile.value = session
           connectionIssue.value = false
+          sessionUncertain.value = false
           // Favorites are secondary data; do not delay the first screen for them.
-          const epoch = favoritesEpoch
-          void api<string[]>('/v1/favorites')
+          // F-03: hydration merges the server snapshot with any local toggles
+          // that completed while it was in flight (recorded as deltas), so
+          // neither server-side favorites nor newer local actions are lost.
+          const hydration: Promise<void> = api<string[]>('/v1/favorites')
             .then((items) => {
-              // Discard stale responses: only apply when no mutation, logout,
-              // demo switch or session invalidation happened since this request.
-              if (epoch !== favoritesEpoch || demo.value || !profile.value) return
-              favorites.value = Array.from(new Set(items))
+              if (epoch !== sessionEpoch || demo.value || !profile.value) return
+              const merged = Array.from(new Set(items))
+              for (const [id, present] of hydrationDeltas) {
+                const index = merged.indexOf(id)
+                if (present && index === -1) merged.push(id)
+                if (!present && index !== -1) merged.splice(index, 1)
+              }
+              hydrationDeltas.clear()
+              favorites.value = merged
             })
             .catch(() => {
-              // A favorites failure must not block the dashboard.
+              // A favorites failure must not block the dashboard; local
+              // toggles already applied stay as they are.
+              if (epoch === sessionEpoch) hydrationDeltas.clear()
             })
+          favoritesHydration = hydration
+          void hydration.finally(() => {
+            if (favoritesHydration === hydration) favoritesHydration = null
+          })
         } catch (error) {
           profile.value = null
           favorites.value = []
+          favoritesHydration = null
+          hydrationDeltas.clear()
           connectionIssue.value = !(error instanceof ApiError && error.status === 401)
         }
       } finally {
@@ -176,12 +232,18 @@ export const useCompanion = defineStore('companion', () => {
 
   function beginSteamLogin() {
     // A successful full-page Steam redirect must restore the real session, not a saved demo.
+    // F-02: leaving for Steam also isolates any older session's pending work.
+    invalidateSessionScopedWork()
+    sessionUncertain.value = false
     demo.value = false
     removeStorage('cs2-demo')
   }
 
   function startDemo() {
-    favoritesEpoch += 1
+    // F-02: entering demo starts a new epoch; real-session requests and
+    // queued favorite toggles from before the transition are discarded.
+    invalidateSessionScopedWork()
+    sessionUncertain.value = false
     demo.value = true
     profile.value = null
     connectionIssue.value = false
@@ -215,39 +277,70 @@ export const useCompanion = defineStore('companion', () => {
         // already cleared local state and redirected. Nothing to claim.
         return
       }
-      // Honest failure: the server session may still be valid, so keep the
-      // signed-in state visible and let the user retry explicitly.
-      message(
-        error instanceof ApiError && error.status === 403
-          ? 'Could not sign out: security token rejected. Your session is still active. Try again.'
-          : 'Could not sign out — the server could not be reached. Your session is still active. Try again.'
-      )
+      if (error instanceof ApiError && error.status === 403) {
+        // F-07 (known outcome): a 403 is a definitive pre-revocation
+        // rejection — the server did not end the session, so it is known
+        // to still be active. No uncertainty is recorded.
+        sessionUncertain.value = false
+        message(
+          'Could not sign out: security token rejected. Your session is still active. Try again.'
+        )
+      } else {
+        // F-07 (unknown outcome): network failure, timeout or server error
+        // after the request was sent. The server may already have revoked
+        // the session — claiming "still active" would be a lie, and
+        // claiming "signed out" would be equally unproven. Keep local
+        // state untouched, record the uncertainty (persistent inline
+        // notice in the profile), and let the user retry: a confirmed
+        // retry or a successful profile refresh reconciles the state.
+        sessionUncertain.value = true
+        message(
+          'Could not confirm sign-out: the server response was unavailable. ' +
+            'Your session status is unknown; you are still shown as signed in on this device. Try again.'
+        )
+      }
     } finally {
       loggingOut.value = false
     }
   }
 
   async function toggleFavorite(id: string) {
-    // Serialize mutations per item: concurrent taps on the same id re-read the
-    // current state inside the chain instead of racing on a stale snapshot.
+    // Serialize mutations per item within one session epoch (F-02): the
+    // epoch is captured synchronously at call time, so a toggle queued or
+    // in flight across a logout/demo transition can neither execute
+    // against the new context nor apply its local effect there.
+    const epoch = sessionEpoch
     const previous = pendingFavoriteToggles.get(id) ?? Promise.resolve()
     const task = previous
       .then(async () => {
-        // Any in-flight initialization response is now older than this action.
-        favoritesEpoch += 1
+        if (epoch !== sessionEpoch) return
+        const wasDemo = demo.value
         const exists = favorites.value.includes(id)
-        if (!demo.value) {
+        // Apply the DESIRED presence after the request, not a blind flip:
+        // hydration may legitimately change the list underneath us (F-03).
+        const desired = !exists
+        if (!wasDemo) {
           await api('/v1/favorites/' + encodeURIComponent(id), exists ? 'DELETE' : 'PUT')
         }
-        // A logout or demo transition during the request must not resurrect state.
-        if (!demo.value && !profile.value) return
+        if (epoch !== sessionEpoch || wasDemo !== demo.value) return
+        if (!wasDemo && !profile.value) return
         const current = favorites.value.includes(id)
-        favorites.value = current
-          ? favorites.value.filter((item) => item !== id)
-          : [...favorites.value, id]
-        if (demo.value) writeStorage('cs2-favorites', JSON.stringify(favorites.value))
+        favorites.value = desired
+          ? current
+            ? favorites.value
+            : [...favorites.value, id]
+          : favorites.value.filter((item) => item !== id)
+        if (wasDemo) {
+          writeStorage('cs2-favorites', JSON.stringify(favorites.value))
+        } else if (favoritesHydration) {
+          // Server snapshot still in flight: remember the desired presence
+          // so hydration merges this toggle with the server list (F-03).
+          hydrationDeltas.set(id, desired)
+        }
       })
       .catch((error) => {
+        // Discarded cross-session work stays silent in the new session.
+        if (epoch !== sessionEpoch) return
         // 401 was already reported by the centralized session handler.
         if (error instanceof ApiError && error.status === 401) return
         message((error as Error).message || 'Could not update favorite')
@@ -347,6 +440,7 @@ export const useCompanion = defineStore('companion', () => {
     search,
     connectionIssue,
     loggingOut,
+    sessionUncertain,
     api,
     message,
     init,
