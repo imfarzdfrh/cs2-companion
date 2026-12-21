@@ -27,8 +27,13 @@ class User(Base):
     __tablename__ = "users"
     id: Mapped[int] = mapped_column(primary_key=True)
     steam_id: Mapped[str] = mapped_column(String(17), unique=True)
-    nickname: Mapped[str] = mapped_column(String(120), default="Player")
+    # Last valid Steam persona name. Empty until a real profile lookup
+    # succeeds; no fabricated placeholder is ever stored or displayed.
+    nickname: Mapped[str] = mapped_column(String(255), default="")
     avatar: Mapped[str] = mapped_column(String(500), default="")
+    profile_synced_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
     faceit_id: Mapped[str | None] = mapped_column(
         String(100), nullable=True, index=True
     )

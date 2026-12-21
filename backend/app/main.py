@@ -189,13 +189,7 @@ async def steam_callback(request: Request, db: DBSession = Depends(db_session)):
     if not user:
         user = User(steam_id=steam_id)
         db.add(user)
-    try:
-        info = await profiles.profile(steam_id)
-        user.nickname = info.get("personaname", "Player")
-        user.avatar = info.get("avatarfull", "")
-    except Exception:
-        # Profile availability must not change a verified identity.
-        pass
+    await _apply_steam_profile(db, user)
     db.flush()
     token = secrets.token_urlsafe(40)
     db.add(
@@ -220,17 +214,94 @@ async def steam_callback(request: Request, db: DBSession = Depends(db_session)):
     return response
 
 
-@app.get("/v1/me")
-def me(request: Request, user: User = Depends(current_user)):
+def _profile_payload(user, csrf):
+    """Serialize the authenticated account's identity and profile state.
+
+    ``nickname``/``avatar`` are the last valid Steam profile values stored for
+    this SteamID64. ``profileAvailable`` is false when no valid persona name
+    has ever been observed for the account (the app then shows an explicit
+    error/retry state instead of a fabricated name).
+    """
+    nickname = (user.nickname or "").strip()
     return {
         "id": user.id,
-        "nickname": user.nickname,
-        "avatar": user.avatar,
+        "nickname": nickname,
+        "avatar": user.avatar or "",
         "steamId": user.steam_id,
         "faceitId": user.faceit_id,
         "settings": user.settings,
-        "csrf": request.state.session.csrf,
+        "csrf": csrf,
+        "profileAvailable": bool(nickname),
+        "profileSyncedAt": (
+            utc(user.profile_synced_at).isoformat() if user.profile_synced_at else None
+        ),
     }
+
+
+async def _apply_steam_profile(db, user):
+    """Refresh ``user`` from the Steam Web API, keeping the last valid values.
+
+    Never substitutes a placeholder name. Returns True when fresh profile data
+    was applied; on any Steam failure the previously stored profile stays
+    untouched so a verified identity is never downgraded.
+    """
+    try:
+        info = await profiles.profile(user.steam_id)
+    except Exception:
+        # Profile availability must not change a verified identity.
+        return False
+    name = profiles.clean_name(info.get("personaname"))
+    if not name:
+        return False
+    user.nickname = name
+    user.avatar = profiles.clean_avatar(info.get("avatarfull"))
+    user.profile_synced_at = datetime.now(timezone.utc)
+    db.add(user)
+    return True
+
+
+@app.get("/v1/me")
+def me(request: Request, user: User = Depends(current_user)):
+    return _profile_payload(user, request.state.session.csrf)
+
+
+@app.post("/v1/me/profile/refresh")
+async def refresh_steam_profile(
+    request: Request,
+    user: User = Depends(current_user),
+    db: DBSession = Depends(db_session),
+):
+    """Re-read the Steam persona name/avatar for the verified SteamID64.
+
+    Used on app startup, session recovery and explicit retries so a Steam name
+    change is reflected without signing in again. A Steam failure returns 502
+    and leaves the last valid stored profile untouched; a client that already
+    holds that name keeps displaying it, and an account with no valid name
+    shows an error state with retry.
+    """
+    steam_id = user.steam_id
+    user_id = user.id
+    csrf = request.state.session.csrf
+    # Release the auth dependency's request-scoped connection before awaiting
+    # the Steam network call (same connection-starvation concern as /v1/stats).
+    db.rollback()
+    try:
+        info = await profiles.profile(steam_id)
+    except Exception:
+        # Never surface Steam/provider details; the key is in the request URL.
+        raise HTTPException(502, "Steam profile unavailable; try again") from None
+    name = profiles.clean_name(info.get("personaname")) if isinstance(info, dict) else None
+    if not name:
+        raise HTTPException(502, "Steam profile unavailable; try again")
+    row = db.get(User, user_id)
+    if row is None:
+        raise HTTPException(401, "Sign in with Steam")
+    row.nickname = name
+    row.avatar = profiles.clean_avatar(info.get("avatarfull"))
+    row.profile_synced_at = datetime.now(timezone.utc)
+    db.add(row)
+    db.commit()
+    return _profile_payload(row, csrf)
 
 
 @app.post("/v1/auth/logout")

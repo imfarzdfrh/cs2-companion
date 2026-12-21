@@ -98,7 +98,7 @@ const faqs = [
         </div>
         <div class="player-line">
           <span class="avatar">P</span>
-          <div><strong>Player</strong><small>READY FOR THE NEXT ROUND</small></div>
+          <div><strong>Sample Player</strong><small>READY FOR THE NEXT ROUND</small></div>
           <span class="rank">8</span>
         </div>
         <div class="preview-stats">

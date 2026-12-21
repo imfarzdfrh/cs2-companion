@@ -16,6 +16,10 @@ export interface Profile {
   faceitId: string | null
   csrf: string
   settings: Record<string, unknown>
+  /** False when no valid Steam persona name has ever been observed. */
+  profileAvailable?: boolean
+  /** ISO timestamp of the last successful Steam profile sync, or null. */
+  profileSyncedAt?: string | null
 }
 export interface Stats {
   source: 'demo' | 'faceit'

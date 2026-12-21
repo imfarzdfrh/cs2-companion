@@ -8,7 +8,8 @@ Interactive documentation is generated at `/docs`; OpenAPI JSON is at `/openapi.
 | `GET /v1/capabilities` | Provider availability and unsupported acceptance state |
 | `GET /v1/auth/steam` | Begin browser-bound Steam OpenID login |
 | `GET /v1/auth/steam/callback` | Validate and consume callback state, issue session |
-| `GET /v1/me` | Current identity and CSRF token |
+| `GET /v1/me` | Current identity, Steam profile state and CSRF token |
+| `POST /v1/me/profile/refresh` | Re-read the real Steam `personaname`/avatar for the verified SteamID64; 502 keeps the last valid profile |
 | `POST /v1/auth/logout` | Revoke active session |
 | `POST, DELETE /v1/accounts/faceit` | Resolve public association / unlink |
 | `GET /v1/stats` | Normalized FACEIT lifetime statistics and current ELO |
@@ -22,6 +23,8 @@ Interactive documentation is generated at `/docs`; OpenAPI JSON is at `/openapi.
 | `GET /v1/notifications` | Latest 100 user-owned notifications |
 | `POST /v1/notifications/{id}/read` | Owner-only read status |
 | `POST /v1/webhooks/faceit` | Provider-secret-authenticated event intake |
+
+Steam profile names: `users.nickname` stores the last valid Steam `personaname` fetched server-side from the Steam Web API (the API key never leaves the backend). Migration 0003 clears legacy fabricated placeholders (`Player`, `Steam player`, `Private player`), widens `nickname` to 255 characters and adds `profile_synced_at`. `/v1/me` reports `profileAvailable` (false until a real name has been observed) and `profileSyncedAt`; `POST /v1/me/profile/refresh` updates the name/avatar when the Steam persona changes, returns 502 on Steam failure without touching the stored profile, and requires the session and `X-CSRF-Token`. The frontend keeps one shared identity source and renders the last valid name, a skeleton while loading, or an explicit error with retry — never a fabricated name.
 
 Authenticated browser requests use credentials and `X-CSRF-Token` for writes. Provider keys never appear in frontend runtime config. Error responses use FastAPI `detail`; 401 auth, 403 CSRF, 404 missing record, 409 missing account association, 422 validation, 429 local throttling, 502/503 provider errors.
 
