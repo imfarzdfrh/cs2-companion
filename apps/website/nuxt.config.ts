@@ -4,6 +4,9 @@ export default defineNuxtConfig({
   devtools: { enabled: false },
   modules: ['@nuxt/eslint'],
   css: ['~/assets/main.css'],
+  nitro: {
+    publicAssets: [{ dir: '../../packages/ui/fonts', baseURL: '/fonts', maxAge: 31_536_000 }],
+  },
   vite: { plugins: [tailwindcss()] },
   runtimeConfig: {
     public: {
@@ -14,6 +17,22 @@ export default defineNuxtConfig({
   app: {
     head: {
       title: 'CS2 Companion',
+      link: [
+        {
+          rel: 'preload',
+          href: '/fonts/barlow-condensed-5.3.1-latin-400-normal.woff2',
+          as: 'font',
+          type: 'font/woff2',
+          crossorigin: 'anonymous',
+        },
+        {
+          rel: 'preload',
+          href: '/fonts/barlow-condensed-5.3.1-latin-800-normal.woff2',
+          as: 'font',
+          type: 'font/woff2',
+          crossorigin: 'anonymous',
+        },
+      ],
       meta: [{ name: 'description', content: 'Your stats. Your progress. Your game.' }],
     },
   },

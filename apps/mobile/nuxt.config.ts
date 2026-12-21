@@ -4,7 +4,10 @@ export default defineNuxtConfig({
   devtools: { enabled: false },
   ssr: false,
   modules: ['@nuxt/eslint', '@pinia/nuxt'],
-  css: ['~/assets/main.css', '~/assets/tactical.css'],
+  css: ['~/assets/main.css', '~/assets/tactical.css', '~/assets/typography.css'],
+  nitro: {
+    publicAssets: [{ dir: '../../packages/ui/fonts', baseURL: '/fonts', maxAge: 31_536_000 }],
+  },
   vite: { plugins: [tailwindcss()] },
   runtimeConfig: {
     public: {
@@ -16,6 +19,22 @@ export default defineNuxtConfig({
     head: {
       title: 'CS2 Companion',
       htmlAttrs: { lang: 'en' },
+      link: [
+        {
+          rel: 'preload',
+          href: '/fonts/barlow-condensed-5.3.1-latin-400-normal.woff2',
+          as: 'font',
+          type: 'font/woff2',
+          crossorigin: 'anonymous',
+        },
+        {
+          rel: 'preload',
+          href: '/fonts/barlow-condensed-5.3.1-latin-800-normal.woff2',
+          as: 'font',
+          type: 'font/woff2',
+          crossorigin: 'anonymous',
+        },
+      ],
       meta: [
         { name: 'description', content: 'Your stats. Your progress. Your game.' },
         { name: 'viewport', content: 'width=device-width, initial-scale=1, viewport-fit=cover' },
