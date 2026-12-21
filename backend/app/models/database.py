@@ -1,6 +1,8 @@
+import logging
 from datetime import datetime, timezone
 from sqlalchemy import (
     create_engine,
+    event,
     String,
     Integer,
     Boolean,
@@ -60,10 +62,26 @@ class Favorite(Base):
 
 class Snapshot(Base):
     __tablename__ = "snapshots"
+    # dedupe_key (user:faceit:55-minute bucket) is unique when present, which
+    # makes concurrent recording collapse to a single row at the database
+    # level on both PostgreSQL and SQLite. Legacy rows keep NULL until the
+    # 0002 migration backfills them.
+    __table_args__ = (
+        UniqueConstraint("dedupe_key", name="uq_snapshots_dedupe_key"),
+    )
     id: Mapped[int] = mapped_column(primary_key=True)
     user_id: Mapped[int] = mapped_column(
         ForeignKey("users.id", ondelete="CASCADE"), index=True
     )
+    # FACEIT account the ELO was observed for. Snapshots are only ever shown
+    # for the account currently linked to the user. NULL means the row
+    # predates migration 0002 and its owner is unknown: such rows are
+    # preserved but never attributed, displayed, or counted in interval
+    # checks (see elo.has_recent_snapshot / /v1/snapshots).
+    faceit_id: Mapped[str | None] = mapped_column(
+        String(100), nullable=True, index=True
+    )
+    dedupe_key: Mapped[str | None] = mapped_column(String(220), nullable=True)
     elo: Mapped[int] = mapped_column(Integer)
     recorded_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=now, index=True
@@ -83,14 +101,37 @@ class Notification(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
 
 
+# SQLAlchemy's engine/pool loggers emit compiled SQL *with bound parameter
+# values* at INFO/DEBUG. Statements in this app bind session/CSRF-adjacent
+# values, so keep those loggers at WARNING (all parameter-bearing lines are
+# INFO/DEBUG) and pass hide_parameters=True as a second layer in case a
+# deployment ever enables echo. Database exception *responses* are likewise
+# sanitized by the SQLAlchemyError handler in main.py.
+logging.getLogger("sqlalchemy.engine").setLevel(logging.WARNING)
+logging.getLogger("sqlalchemy.pool").setLevel(logging.WARNING)
+
+_is_sqlite = settings.database_url.startswith("sqlite")
 engine = create_engine(
     settings.database_url,
+    echo=False,
+    hide_parameters=True,
     connect_args=(
-        {"check_same_thread": False}
-        if settings.database_url.startswith("sqlite")
-        else {}
+        {"check_same_thread": False, "timeout": 30} if _is_sqlite else {}
     ),
 )
+
+if _is_sqlite:
+
+    @event.listens_for(engine, "connect")
+    def _set_sqlite_pragmas(dbapi_connection, _connection_record):
+        # Concurrent writers (stats requests + sync worker) must serialize on
+        # a busy timeout instead of failing with "database is locked"; WAL
+        # additionally lets readers proceed while a write is in flight.
+        cursor = dbapi_connection.cursor()
+        cursor.execute("PRAGMA journal_mode=WAL")
+        cursor.execute("PRAGMA busy_timeout=30000")
+        cursor.execute("PRAGMA synchronous=NORMAL")
+        cursor.close()
 SessionLocal = sessionmaker(bind=engine)
 
 

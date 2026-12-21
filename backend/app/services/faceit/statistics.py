@@ -17,6 +17,29 @@ def scalar_stat(value):
     return None
 
 
+def _scalar_segments(segments):
+    """Copy lifetime segments, keeping only scalar displayable stat values.
+
+    FACEIT segment shapes are provider-defined (per-map segments included);
+    values that are lists/objects/bools are dropped rather than passed
+    through for the UI to guess at. Missing metrics stay missing.
+    """
+    cleaned = []
+    for segment in segments:
+        if not isinstance(segment, dict):
+            continue
+        copy = dict(segment)
+        stats = segment.get("stats")
+        if isinstance(stats, dict):
+            copy["stats"] = {
+                key: scalar
+                for key, value in stats.items()
+                if (scalar := scalar_stat(value)) is not None
+            }
+        cleaned.append(copy)
+    return cleaned
+
+
 async def statistics(player_id):
     raw = await faceit.get(f"players/{quote(player_id, safe='')}/stats/cs2")
     raw = validate(raw)
@@ -28,7 +51,7 @@ async def statistics(player_id):
         "hs": scalar_stat(lifetime.get("Average Headshots %")),
         "matches": scalar_stat(lifetime.get("Matches")),
         "streak": scalar_stat(lifetime.get("Current Win Streak")),
-        "maps": raw.get("segments", []),
+        "maps": _scalar_segments(raw.get("segments", [])),
     }
 
 

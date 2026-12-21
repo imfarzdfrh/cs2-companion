@@ -1,0 +1,339 @@
+/* Shared Barlow Condensed hierarchy: compact tactical labels, open reading text,
+   and clear emphasis for FACEIT/ELO values and competitive scores. */
+body {
+  font-kerning: normal;
+  font-size: var(--cs2-size-body);
+  font-weight: var(--cs2-weight-body);
+  line-height: var(--cs2-leading-body);
+}
+h1,
+.page > h1,
+.player-identity h1,
+.login-content h1 {
+  font-size: var(--cs2-size-page-title);
+  font-weight: var(--cs2-weight-page-title);
+  line-height: var(--cs2-leading-heading);
+  letter-spacing: var(--cs2-tracking-heading);
+}
+h2,
+.section-title h2,
+.dashboard-section h2 {
+  font-weight: var(--cs2-weight-section);
+  letter-spacing: var(--cs2-tracking-heading);
+}
+h3 {
+  font-weight: var(--cs2-weight-section);
+}
+button {
+  font-size: var(--cs2-size-button);
+  font-weight: var(--cs2-weight-button);
+}
+.page > .eyebrow,
+.player-kicker,
+.rank-top,
+.dashboard-section-label,
+.login-kicker,
+.hero-label {
+  font-size: var(--cs2-size-label);
+  font-weight: var(--cs2-weight-navigation);
+  letter-spacing: var(--cs2-tracking-tactical);
+}
+.demo-strip,
+.connection-strip {
+  font-size: 11px;
+  letter-spacing: 0.035em;
+}
+.demo-strip a,
+.connection-strip a {
+  font-size: 11px;
+  font-weight: var(--cs2-weight-navigation);
+}
+.header-brand-copy b,
+.wordmark {
+  font-weight: var(--cs2-weight-brand);
+}
+.header-brand-copy small {
+  font-size: 9px;
+}
+.rank-top {
+  font-size: 12px;
+}
+.rank-level small {
+  font-size: 11px;
+  font-weight: var(--cs2-weight-navigation);
+  letter-spacing: 0.12em;
+}
+.rank-level strong {
+  font-size: clamp(44px, 14vw, 58px);
+  font-weight: var(--cs2-weight-faceit);
+  letter-spacing: -0.035em;
+  font-variant-numeric: lining-nums tabular-nums;
+}
+.rank-level > span {
+  font-weight: var(--cs2-weight-faceit);
+}
+.rank-value > span {
+  font-size: 14px;
+  font-weight: 500;
+}
+.rank-value strong {
+  max-width: 100%;
+  font-size: clamp(41px, 13vw, 55px);
+  font-weight: var(--cs2-weight-elo);
+  letter-spacing: -0.025em;
+  line-height: 0.98;
+  white-space: nowrap;
+  font-variant-numeric: lining-nums tabular-nums;
+  font-feature-settings:
+    'tnum' 1,
+    'lnum' 1;
+}
+.rank-value small {
+  font-size: 12px;
+  line-height: 1.25;
+}
+.rank-scale-labels {
+  font-size: 10px;
+  font-weight: 500;
+  letter-spacing: 0.045em;
+}
+.rank-scale-labels b {
+  font-size: 11px;
+  font-weight: var(--cs2-weight-navigation);
+}
+.dashboard-section h2,
+.section-title h2 {
+  font-size: 18px;
+  font-weight: var(--cs2-weight-section);
+}
+.dashboard-section a,
+.section-title a {
+  font-size: 12px;
+  font-weight: var(--cs2-weight-navigation);
+}
+.dashboard-metrics .stat-card strong {
+  font-size: clamp(24px, 7vw, 30px);
+  font-weight: var(--cs2-weight-stat);
+  letter-spacing: -0.02em;
+  font-variant-numeric: lining-nums tabular-nums;
+}
+.stat-card small,
+.dashboard-metrics .stat-card small {
+  font-size: 12px;
+  font-weight: var(--cs2-weight-secondary);
+}
+.match-name strong {
+  font-weight: 600;
+}
+.match-name small,
+.match-result small {
+  font-size: 12px;
+  font-weight: var(--cs2-weight-secondary);
+}
+.match-result b {
+  font-size: 19px;
+  font-weight: var(--cs2-weight-score);
+  letter-spacing: 0.015em;
+  white-space: nowrap;
+  font-variant-numeric: lining-nums tabular-nums;
+  font-feature-settings:
+    'tnum' 1,
+    'lnum' 1;
+}
+.bottom-nav a {
+  min-height: 54px;
+  font-size: var(--cs2-size-nav);
+  font-weight: var(--cs2-weight-navigation);
+  line-height: 1.1;
+  white-space: nowrap;
+}
+.segmented button,
+.pill {
+  font-size: 12px;
+  font-weight: var(--cs2-weight-navigation);
+}
+.search input,
+select {
+  min-width: 0;
+  font-size: 16px;
+  font-weight: var(--cs2-weight-body);
+}
+.subtitle,
+.login-description {
+  font-size: var(--cs2-size-secondary);
+  line-height: 1.55;
+}
+.fine-print,
+.note,
+.empty,
+.account-hint,
+.settings-row,
+.settings-row small,
+.catalog-row,
+.catalog-row small,
+.skin-showcase p,
+.price-panel small,
+.elo-card small,
+.match-name small,
+.chart-dates,
+.login-secure,
+.login-divider,
+.login-disclaimer {
+  font-size: 12px;
+  line-height: 1.45;
+}
+.chart-dates {
+  font-variant-numeric: lining-nums tabular-nums;
+}
+.login-content h1 {
+  font-size: clamp(32px, 8.5vw, 40px);
+}
+.login-kicker,
+.hero-caption {
+  font-size: 11px;
+}
+.login-secure,
+.login-divider,
+.login-disclaimer {
+  font-size: 12px;
+}
+
+@media (max-width: 355px) {
+  .rank-level strong {
+    font-size: 44px;
+  }
+  .rank-value strong {
+    font-size: clamp(40px, 13vw, 44px);
+  }
+  .bottom-nav a {
+    font-size: 11px;
+  }
+}
+
+.button,
+.primary,
+.secondary,
+.steam-button,
+.demo-button {
+  font-weight: var(--cs2-weight-button);
+}
+.button {
+  font-size: var(--cs2-size-button);
+}
+.steam-button,
+.demo-button {
+  font-size: 14px;
+}
+.player-identity h1 {
+  font-size: clamp(25px, 7vw, 31px);
+}
+.stat-card strong {
+  font-size: var(--cs2-size-stat);
+  font-weight: var(--cs2-weight-stat);
+  letter-spacing: -0.02em;
+  font-variant-numeric: lining-nums tabular-nums;
+  font-feature-settings:
+    'tnum' 1,
+    'lnum' 1;
+}
+.elo-card b,
+.big-number {
+  font-weight: var(--cs2-weight-elo);
+  font-variant-numeric: lining-nums tabular-nums;
+}
+.level-badge {
+  font-weight: var(--cs2-weight-faceit);
+}
+.match-row > b {
+  font-weight: var(--cs2-weight-score);
+  font-variant-numeric: lining-nums tabular-nums;
+}
+.dashboard-overline,
+.dashboard-intro p,
+.tactical-hero p,
+.catalog-promo p {
+  font-size: 12px;
+}
+.dashboard-overline,
+.catalog-promo > div > span {
+  font-weight: var(--cs2-weight-navigation);
+  letter-spacing: var(--cs2-tracking-tactical);
+}
+.modes span {
+  font-size: 11px;
+}
+.header-brand-copy small {
+  font-size: 10px;
+}
+.pill {
+  font-weight: var(--cs2-weight-navigation);
+}
+.profile-card p,
+.companion-callout p {
+  font-size: 13px;
+  line-height: 1.5;
+}
+svg text {
+  font-family: var(--cs2-font-family);
+  font-variant-numeric: lining-nums tabular-nums;
+}
+.app-frame small {
+  font-size: max(12px, 0.75rem);
+  line-height: 1.25;
+}
+.app-frame .eyebrow {
+  font-size: var(--cs2-size-label);
+  letter-spacing: var(--cs2-tracking-tactical);
+}
+.rank-level strong,
+.rank-value strong,
+.stat-card strong,
+.match-result b,
+.match-row > b,
+.elo-card b,
+.big-number {
+  font-family: var(--cs2-font-numeric);
+}
+html:root .font-sans {
+  font-family: var(--cs2-font-family);
+}
+
+:root {
+  font-family: var(--cs2-font-family);
+  font-variant-numeric: lining-nums tabular-nums;
+  font-feature-settings:
+    'tnum' 1,
+    'lnum' 1;
+}
+body {
+  font-family: var(--cs2-font-family);
+}
+button,
+input,
+select,
+textarea {
+  font-family: var(--cs2-font-family);
+}
+h2 {
+  font-size: var(--cs2-size-section);
+}
+.welcome-logo strong,
+.brand-mark {
+  font-weight: var(--cs2-weight-brand);
+}
+.dashboard-intro h1 strong {
+  font-weight: var(--cs2-weight-brand);
+}
+.tactical-hero h2 {
+  font-weight: var(--cs2-weight-brand);
+}
+.modes span,
+.section-title a {
+  font-weight: var(--cs2-weight-navigation);
+}
+.login-topline {
+  font-weight: 700;
+}
+.hero-cross {
+  font-weight: 400;
+}
