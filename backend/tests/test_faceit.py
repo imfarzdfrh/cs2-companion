@@ -147,7 +147,7 @@ def test_statistics_rejects_malformed_container():
 async def test_history_map_enrichment_handles_missing_stats(monkeypatch):
     from app.services.faceit import matches
 
-    async def match_stats(match_id):
+    async def match_stats(match_id, ttl=None):
         if match_id == 'missing':
             raise HTTPException(404, 'not found')
         return {'rounds': [{'round_stats': {'Map': 'de_inferno'}}]}

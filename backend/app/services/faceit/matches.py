@@ -19,8 +19,8 @@ async def details(match_id):
     return await faceit.get(f"matches/{quote(match_id, safe='')}")
 
 
-async def statistics(match_id):
-    return await faceit.get(f"matches/{quote(match_id, safe='')}/stats")
+async def statistics(match_id, ttl=None):
+    return await faceit.get(f"matches/{quote(match_id, safe='')}/stats", ttl=ttl)
 
 
 async def detail_bundle(match_id):
@@ -57,15 +57,22 @@ async def history_maps(items):
 
     Duplicate match IDs are fetched once, and non-finished items are skipped
     (they have no played-map statistics, so fetching would only burn upstream
-    quota on a 404). Finished-match stats are cached by the client for an
-    hour, so repeat page loads are served without new upstream calls.
+    quota on a 404). Only items explicitly marked FINISHED get the long
+    (1 hour) stats TTL — their statistics are immutable. Items with unknown
+    status use the short default TTL, since the match may still be live.
     """
     semaphore = asyncio.Semaphore(4)
 
     async def fetch(item):
         try:
             async with semaphore:
-                return await statistics(item["match_id"])
+                status = item.get("status")
+                ttl = (
+                    3600
+                    if isinstance(status, str) and status.strip().upper() == "FINISHED"
+                    else None
+                )
+                return await statistics(item["match_id"], ttl=ttl)
         except (HTTPException, ValueError, TypeError):
             return None
 

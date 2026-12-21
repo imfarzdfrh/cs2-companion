@@ -1,6 +1,8 @@
 import asyncio
 import time
 from copy import deepcopy
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 
 import httpx
 from fastapi import HTTPException
@@ -14,18 +16,49 @@ DEFAULT_MAX_CONCURRENT = 8
 def default_ttl(path):
     """Cache lifetime per FACEIT resource type (seconds).
 
-    Finished-match statistics never change, so history enrichment can reuse
-    them for an hour instead of re-fetching per page load. Everything that
-    reflects live player state stays short-lived.
+    Match resources get short defaults because a match may be upcoming or
+    live when first fetched. Callers that *know* a match is finished (the
+    history enricher, which checks the item status) pass an explicit long
+    TTL for its immutable statistics instead.
     """
     normalized = "/" + path.strip("/")
     if normalized.startswith("/matches/") and normalized.endswith("/stats"):
-        return 3600
+        return 60
     if normalized.startswith("/matches/"):
-        return 300
+        return 120
     if "/stats/" in normalized:
         return 120
     return 60
+
+
+def _parse_retry_after(raw):
+    """Seconds from a Retry-After header (delta-seconds or HTTP-date)."""
+    raw = raw.strip()
+    try:
+        return float(raw)
+    except ValueError:
+        pass
+    try:
+        moment = parsedate_to_datetime(raw)
+    except (TypeError, ValueError):
+        return None
+    if moment is None:
+        return None
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=timezone.utc)
+    return (moment - datetime.now(timezone.utc)).total_seconds()
+
+
+def _retry_delay(response, attempt):
+    """Bounded wait before retrying a 429/5xx: honor Retry-After when the
+    provider sends a parseable one (clamped to 30s), otherwise exponential
+    backoff from 0.2s."""
+    raw = response.headers.get("Retry-After")
+    if raw:
+        delay = _parse_retry_after(raw)
+        if delay is not None:
+            return min(max(delay, 0.0), 30.0)
+    return 0.2 * 2**attempt
 
 
 class FaceitClient:
@@ -81,6 +114,11 @@ class FaceitClient:
             def _forget(done, key=cache_key, loop_ref=loop):
                 if self._inflight_loop is loop_ref and self._inflight.get(key) is done:
                     del self._inflight[key]
+                # Retrieve the exception even if every waiter was cancelled,
+                # so the loop never logs "exception was never retrieved".
+                # Awaiters still receive it when they await the task.
+                if not done.cancelled():
+                    done.exception()
 
             task.add_done_callback(_forget)
         result = await asyncio.shield(task)
@@ -107,13 +145,7 @@ class FaceitClient:
                         continue
                     if response.status_code == 429 or response.status_code >= 500:
                         if attempt < 2:
-                            try:
-                                delay = min(
-                                    float(response.headers.get("Retry-After", "0.2")), 2
-                                )
-                            except ValueError:
-                                delay = 0.2
-                            await asyncio.sleep(max(0, delay) * 2**attempt)
+                            await asyncio.sleep(_retry_delay(response, attempt))
                             continue
                         raise HTTPException(
                             503, "FACEIT temporarily unavailable; retry later"

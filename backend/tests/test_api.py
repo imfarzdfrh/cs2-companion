@@ -232,7 +232,7 @@ def test_match_history_includes_map_and_result(client, monkeypatch):
              'results': {'winner': 'faction1', 'score': {'faction1': 13, 'faction2': 8}},
              'teams': {'faction1': {'players': [{'player_id': 'faceit-player'}]}}},
         ]}
-    async def match_stats(_match_id):
+    async def match_stats(_match_id, ttl=None):
         return {'rounds': [{'round_stats': {'Map': 'de_inferno'}}]}
 
     monkeypatch.setattr(players, 'by_steam', lookup)
