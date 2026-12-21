@@ -34,6 +34,9 @@ jobs:
         working-directory: backend
       - run: pytest -q
         working-directory: backend
+        env:
+          # Enables the seeded PostgreSQL migration test (skipped without it).
+          SEEDED_PG_DATABASE_URL: postgresql+psycopg://companion:test-only@localhost:5432/companion
       - run: alembic upgrade head && alembic downgrade base && alembic upgrade head
         working-directory: backend
         env:

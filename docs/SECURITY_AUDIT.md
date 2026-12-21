@@ -64,8 +64,35 @@ Updated within existing major lines where possible, then re-locked:
 `fastapi 0.115.12 → 0.168.3` (pulls `starlette 1.11.2`), `uvicorn → 0.58.0`,
 `sqlalchemy → 2.0.59`, `pydantic-settings → 2.16.4`, `psycopg → 3.2.13`,
 `certifi → 2026.11.20`, `pytest → 9.2.0`, `pytest-asyncio → 1.5.0`.
-`alembic`, `httpx` unchanged. All 41 backend tests pass on the new lockfile;
+`alembic`, `httpx` unchanged. All backend tests pass on the new lockfile;
 OpenAPI generation verified (18 paths).
+
+## Post-review corrections (independent review, same day)
+
+An independent review of this PR requested corrections before merge; they are
+recorded here so the audit matches the final head. Dependency-relevant items:
+
+- The `@nuxt/cli 4.0.3` override above (dev-server crash found by CI's
+  Playwright `webServer`) is part of the lockfile audit surface: re-running
+  `pnpm audit` after it still shows only the 2 residual `minimatch`
+  advisories below.
+- `pip-audit` was re-run against the rebuilt lockfile after the backend bump
+  and after every subsequent change in this PR: no known vulnerabilities.
+- No new runtime dependencies were added by the review fixes; the seeded
+  migration tests and the real-Uvicorn integration test use only packages
+  already in the lockfiles (subprocess `alembic`/`uvicorn`, stdlib
+  `sqlite3`/`socket`).
+
+Non-dependency review fixes shipped alongside (details in commit messages):
+honest ELO backfill policy (legacy rows `faceit_id=NULL`, owner captured in
+`users.legacy_faceit_id`), explicit PostgreSQL lock release and SQLite
+WAL/busy-timeout handling, strict ELO/skill-level validation, atomic
+snapshot+notification writes, short FACEIT TTLs for unfinished matches,
+cancellation-safe request coalescing, full `Retry-After` parsing
+(delta-seconds and HTTP-date), CORS/`Secure`-cookie/Steam-callback tests,
+a real-socket Uvicorn no-secret-in-logs test, seeded migration tests on
+SQLite (locally) and PostgreSQL (CI), and a merge of `main` (PR #6 tactical
+redesign) preserving that design byte-for-byte.
 
 ## Residual risk accepted (documented, not hidden)
 
@@ -83,7 +110,16 @@ OpenAPI generation verified (18 paths).
 - `pnpm audit` → "No known vulnerabilities found" was **not** claimed; final
   state is 2 moderate dev-only advisories (above).
 - `pnpm typecheck`, `pnpm lint`, `pnpm test` (8 tests), `pnpm build`
-  (mobile static + website SSR) — pass.
-- `pytest -q` — 41 passed (Python 3.11 in the audit sandbox; CI is 3.12).
-- Not verified here: Playwright browser tests, Docker/Compose build,
-  PostgreSQL migration round-trip (CI jobs cover these).
+  (mobile static + website SSR) — pass locally and in CI.
+- `pytest -q` — 75 passed + 1 skipped locally (Python 3.11 sandbox; the
+  skip is the PostgreSQL seeded-migration test, which CI runs on 3.12 with
+  `SEEDED_PG_DATABASE_URL` set). Includes ELO concurrency, FACEIT cache/
+  retry/cancellation, sensitive-logging, CORS/cookie/Steam-callback, a
+  real-socket Uvicorn log-hygiene test, and seeded SQLite migration tests.
+- CI (`.github/workflows/ci.yml` + packaging workflow): frontend job
+  (typecheck/lint/node tests/builds/Playwright E2E), backend job (pytest +
+  seeded PostgreSQL migration + alembic round-trip), and Docker Compose
+  build/smoke — all green on the PR head before the review fixes; re-run on
+  the final head is required before merge (see PR #7 checks). Playwright
+  and the browser download cannot run in the local sandbox, so E2E evidence
+  is CI's, not local.

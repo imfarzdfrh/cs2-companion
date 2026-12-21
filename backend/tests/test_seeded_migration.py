@@ -1,0 +1,143 @@
+"""Seeded migration test: data present at revision 0001 must survive the
+0002 upgrade under the honest backfill policy (legacy rows keep
+faceit_id=NULL; the migration-time linked account is captured on the user),
+and downgrade/upgrade cycles must preserve rows on both engines.
+
+SQLite runs everywhere. PostgreSQL runs when SEEDED_PG_DATABASE_URL is set
+(CI provides it; the local sandbox usually cannot).
+"""
+
+import os
+import sqlite3
+import subprocess
+import sys
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+import pytest
+
+BACKEND = Path(__file__).resolve().parent.parent
+PG_URL = os.environ.get("SEEDED_PG_DATABASE_URL")
+
+# Two timestamps inside the same 55-minute dedupe bucket (the legacy race
+# could have produced both).
+_BUCKET_START = (
+    int(datetime(2026, 1, 1, tzinfo=timezone.utc).timestamp()) // 3300
+) * 3300
+T1 = datetime.fromtimestamp(_BUCKET_START, tz=timezone.utc)
+T2 = T1 + timedelta(minutes=10)
+
+
+def _alembic(url, *args):
+    env = {**os.environ, "DATABASE_URL": url}
+    result = subprocess.run(
+        [sys.executable, "-m", "alembic", *args],
+        cwd=BACKEND,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=180,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_seeded_sqlite_migration(tmp_path):
+    db_path = tmp_path / "seeded.db"
+    url = f"sqlite:///{db_path}"
+    _alembic(url, "upgrade", "0001")
+
+    conn = sqlite3.connect(db_path)
+    conn.execute(
+        "INSERT INTO users(id, steam_id, nickname, avatar, faceit_id, settings, created_at)"
+        " VALUES (1, '76561198000000000', 'A', '', 'faceit-a', '{}', '2026-01-01 00:00:00')"
+    )
+    conn.execute(
+        "INSERT INTO users(id, steam_id, nickname, avatar, faceit_id, settings, created_at)"
+        " VALUES (2, '76561198000000001', 'B', '', NULL, '{}', '2026-01-01 00:00:00')"
+    )
+    for elo, moment in ((1000, T1), (1005, T2)):
+        conn.execute(
+            "INSERT INTO snapshots(user_id, elo, recorded_at) VALUES (1, ?, ?)",
+            (elo, moment.strftime("%Y-%m-%d %H:%M:%S")),
+        )
+    conn.execute(
+        "INSERT INTO snapshots(user_id, elo, recorded_at) VALUES (2, 700, ?)",
+        (T1.strftime("%Y-%m-%d %H:%M:%S"),),
+    )
+    conn.commit()
+    conn.close()
+
+    _alembic(url, "upgrade", "head")
+
+    conn = sqlite3.connect(db_path)
+    users = conn.execute(
+        "SELECT id, legacy_faceit_id FROM users ORDER BY id"
+    ).fetchall()
+    # Owner captured once at migration time; never guessed per row after.
+    assert users == [(1, "faceit-a"), (2, None)]
+    rows = conn.execute(
+        "SELECT user_id, faceit_id, dedupe_key FROM snapshots ORDER BY id"
+    ).fetchall()
+    assert all(faceit_id is None for _uid, faceit_id, _key in rows)
+    keys = [key for _uid, _fid, key in rows]
+    assert keys[0].startswith("1:legacy:")
+    assert keys[1].startswith("1:legacy:") and keys[1].endswith(f":dup{2}")
+    assert keys[2].startswith("2:legacy:")
+    conn.close()
+
+    # Downgrade preserves the snapshot rows and drops only 0002's columns;
+    # upgrading again restores the same policy state.
+    _alembic(url, "downgrade", "0001")
+    conn = sqlite3.connect(db_path)
+    assert conn.execute("SELECT COUNT(*) FROM snapshots").fetchone()[0] == 3
+    user_cols = [r[1] for r in conn.execute("PRAGMA table_info(users)")]
+    assert "legacy_faceit_id" not in user_cols
+    conn.close()
+    _alembic(url, "upgrade", "head")
+
+
+@pytest.mark.skipif(not PG_URL, reason="SEEDED_PG_DATABASE_URL not set")
+def test_seeded_postgres_migration():
+    from sqlalchemy import create_engine, text
+
+    _alembic(PG_URL, "upgrade", "0001")
+    engine = create_engine(PG_URL)
+    with engine.begin() as conn:
+        conn.execute(text("DELETE FROM snapshots"))
+        conn.execute(text("DELETE FROM users"))
+        conn.execute(
+            text(
+                "INSERT INTO users(id, steam_id, nickname, avatar, faceit_id, settings, created_at)"
+                " VALUES (1, '76561198000000000', 'A', '', 'faceit-a', '{}', :now)"
+            ),
+            {"now": T1},
+        )
+        for elo, moment in ((1000, T1), (1005, T2)):
+            conn.execute(
+                text(
+                    "INSERT INTO snapshots(user_id, elo, recorded_at)"
+                    " VALUES (1, :elo, :when)"
+                ),
+                {"elo": elo, "when": moment},
+            )
+
+    _alembic(PG_URL, "upgrade", "head")
+
+    with engine.connect() as conn:
+        assert conn.execute(
+            text("SELECT legacy_faceit_id FROM users WHERE id = 1")
+        ).scalar() == "faceit-a"
+        rows = conn.execute(
+            text(
+                "SELECT faceit_id, dedupe_key FROM snapshots ORDER BY id"
+            )
+        ).fetchall()
+        assert all(faceit_id is None for faceit_id, _key in rows)
+        assert rows[0][1].startswith("1:legacy:")
+        assert rows[1][1].endswith(":dup2")
+
+    _alembic(PG_URL, "downgrade", "0001")
+    with engine.connect() as conn:
+        assert conn.execute(text("SELECT COUNT(*) FROM snapshots")).scalar() == 2
+    _alembic(PG_URL, "upgrade", "head")
+    engine.dispose()
