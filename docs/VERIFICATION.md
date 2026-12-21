@@ -13,7 +13,7 @@ This is a tested development foundation and **does not meet the complete product
 | Backend tests | PASS — 26 tests |
 | Mobile static production build | PASS |
 | Website SSR production build | PASS |
-| SQLite migration upgrade → downgrade → upgrade | PASS |
+| SQLite migration upgrade → downgrade → upgrade (disposable test database only) | PASS |
 | Backend Python compile / OpenAPI generation | PASS |
 | Capacitor Android project generation | PASS |
 | Capacitor Android asset/plugin synchronization | PASS |

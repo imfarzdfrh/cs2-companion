@@ -19,3 +19,5 @@ test-results/
 dist/
 
 /apps/mobile/dist
+*.db-wal
+*.db-shm

@@ -19,8 +19,13 @@ async def details(match_id):
     return await faceit.get(f"matches/{quote(match_id, safe='')}")
 
 
-async def statistics(match_id):
-    return await faceit.get(f"matches/{quote(match_id, safe='')}/stats")
+async def statistics(match_id, ttl=None):
+    return await faceit.get(f"matches/{quote(match_id, safe='')}/stats", ttl=ttl)
+
+
+async def detail_bundle(match_id):
+    """Fetch match record + statistics concurrently (bounded by the client)."""
+    return await asyncio.gather(details(match_id), statistics(match_id))
 
 
 def validate(data):
@@ -48,17 +53,46 @@ def played_map(stats):
 
 
 async def history_maps(items):
-    """Enrich at most 20 rows, bounded in concurrency and time; history still works on failure."""
+    """Enrich at most 20 rows, bounded in concurrency and time; history still works on failure.
+
+    Duplicate match IDs are fetched once, and non-finished items are skipped
+    (they have no played-map statistics, so fetching would only burn upstream
+    quota on a 404). Only items explicitly marked FINISHED request the long
+    (1 hour) stats TTL. The client additionally gates that TTL on payload
+    completeness (see client.match_stats_complete): a finished match whose
+    statistics are still publishing is cached only briefly, so a later
+    request picks the completed payload up instead of serving the partial
+    one for an hour. Items with unknown status use the short default TTL,
+    since the match may still be live.
+    """
     semaphore = asyncio.Semaphore(4)
 
     async def fetch(item):
         try:
             async with semaphore:
-                return await statistics(item["match_id"])
+                status = item.get("status")
+                ttl = (
+                    3600
+                    if isinstance(status, str) and status.strip().upper() == "FINISHED"
+                    else None
+                )
+                return await statistics(item["match_id"], ttl=ttl)
         except (HTTPException, ValueError, TypeError):
             return None
 
-    selected = items[:20]
+    seen = set()
+    selected = []
+    for item in items:
+        match_id = item.get("match_id")
+        if not match_id or match_id in seen:
+            continue
+        status = item.get("status")
+        if isinstance(status, str) and status.strip() and status.strip().upper() != "FINISHED":
+            continue
+        seen.add(match_id)
+        selected.append(item)
+        if len(selected) >= 20:
+            break
     tasks = [asyncio.create_task(fetch(item)) for item in selected]
     try:
         done, pending = await asyncio.wait(tasks, timeout=7) if tasks else (set(), set())

@@ -26,6 +26,13 @@ export interface Stats {
   level: number | null
   matches?: string | null
   streak?: string | null
+  /**
+   * Raw FACEIT lifetime segments (e.g. per-map breakdowns). The segment
+   * shape is provider-defined and not contractually typed here: render only
+   * scalar fields that are actually present, never synthesize missing ones.
+   * See docs/FEATURE_PLANNING_FA.md.
+   */
+  maps?: Array<Record<string, unknown>>
 }
 export interface Match {
   id: string
