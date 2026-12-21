@@ -538,7 +538,8 @@ async def test_cooldown_blocks_subsequent_requests_until_retry_after_passes():
     clock.advance(2)
     assert await client.get("players/y") == {"ok": True}
     assert len(calls) == 2
-    # Cooldown cleared by the success: fresh paths flow again.
+    # Deadline passed: fresh paths flow again (successes never clear
+    # an active cooldown early — see R4 tests below).
     assert await client.get("players/z") == {"ok": True}
     assert len(calls) == 3
 
@@ -561,3 +562,141 @@ async def test_cooldown_does_not_block_fresh_cached_responses():
     # Fresh cache entries stay usable during the cooldown (no upstream).
     assert await client.get("players/y") == {"ok": True}
     assert sum("players/y" in seen for seen in calls) == 1
+
+
+@pytest.mark.asyncio
+async def test_queued_request_does_not_reach_upstream_after_concurrent_429():
+    # R4-F01: with the single upstream slot busy, a second fetch queues on
+    # the semaphore. When the running request receives 429 + Retry-After,
+    # the queued fetch must recheck after acquiring the semaphore and
+    # fail fast — it must never reach upstream during the cooldown.
+    clock = FakeClock()
+    entered = asyncio.Event()
+    release = asyncio.Event()
+    calls = []
+
+    class Transport(httpx.AsyncBaseTransport):
+        async def handle_async_request(self, request):
+            calls.append(request.url.path)
+            if request.url.path.endswith("players/blocker"):
+                entered.set()
+                await release.wait()
+                return httpx.Response(
+                    429, headers={"Retry-After": "120"}, json={}, request=request
+                )
+            return httpx.Response(200, json={"ok": True}, request=request)
+
+    client = FaceitClient(KEY, Transport(), max_concurrent=1, clock=clock)
+    blocker = asyncio.create_task(client.get("players/blocker"))
+    await entered.wait()
+    queued = asyncio.create_task(client.get("players/queued"))
+    await asyncio.sleep(0.05)  # queued fetch is now waiting on the semaphore
+    release.set()
+
+    with pytest.raises(HTTPException) as blocker_error:
+        await blocker
+    assert blocker_error.value.status_code == 503
+
+    with pytest.raises(HTTPException) as queued_error:
+        await queued
+    assert queued_error.value.status_code == 503
+    assert queued_error.value.headers["Retry-After"] == "120"
+    assert KEY not in queued_error.value.detail
+    # Only the blocker's request ever reached upstream.
+    assert len(calls) == 1
+    assert not any("queued" in seen for seen in calls)
+
+
+@pytest.mark.asyncio
+async def test_concurrent_success_does_not_clear_another_requests_cooldown():
+    # R4-F01: a request that started before a cooldown was established
+    # and then succeeds must not clear that cooldown early; the deadline
+    # stands until the clock passes it, then requests resume normally.
+    clock = FakeClock()
+    slow_entered = asyncio.Event()
+    slow_release = asyncio.Event()
+    calls = []
+
+    class Transport(httpx.AsyncBaseTransport):
+        async def handle_async_request(self, request):
+            path = request.url.path
+            calls.append(path)
+            if path.endswith("players/slow-ok"):
+                slow_entered.set()
+                await slow_release.wait()
+                return httpx.Response(200, json={"ok": True}, request=request)
+            if path.endswith("players/limited"):
+                return httpx.Response(
+                    429, headers={"Retry-After": "120"}, json={}, request=request
+                )
+            return httpx.Response(200, json={"ok": True}, request=request)
+
+    client = FaceitClient(KEY, Transport(), max_concurrent=2, clock=clock)
+    slow = asyncio.create_task(client.get("players/slow-ok"))
+    await slow_entered.wait()
+    with pytest.raises(HTTPException):
+        await client.get("players/limited")  # establishes the cooldown
+    slow_release.set()
+    assert await slow == {"ok": True}  # concurrent success...
+
+    # ...must not have cleared it:
+    with pytest.raises(HTTPException) as error:
+        await client.get("players/other")
+    assert error.value.status_code == 503
+    assert error.value.headers["Retry-After"] == "120"
+    assert not any("players/other" in seen for seen in calls)
+
+    clock.advance(121)
+    assert await client.get("players/other") == {"ok": True}
+
+
+@pytest.mark.asyncio
+async def test_retry_attempt_respects_cooldown_from_concurrent_request():
+    # R4-F01: a fetch backing off between retries must recheck the
+    # cooldown before its next attempt; a longer cooldown established by
+    # another (already in-flight) request in the meantime blocks the
+    # retry — it never reaches upstream again.
+    clock = FakeClock()
+    blocker_entered = asyncio.Event()
+    release_blocker = asyncio.Event()
+    retry_entered = asyncio.Event()
+    calls = []
+
+    class Transport(httpx.AsyncBaseTransport):
+        async def handle_async_request(self, request):
+            path = request.url.path
+            calls.append(path)
+            if path.endswith("players/blocker"):
+                blocker_entered.set()
+                await release_blocker.wait()
+                return httpx.Response(
+                    429, headers={"Retry-After": "120"}, json={}, request=request
+                )
+            if path.endswith("players/retry"):
+                retry_entered.set()
+                return httpx.Response(
+                    429, headers={"Retry-After": "1"}, json={}, request=request
+                )
+            return httpx.Response(200, json={"ok": True}, request=request)
+
+    client = FaceitClient(KEY, Transport(), clock=clock)
+    # Blocker is already upstream when the retrying fetch starts.
+    blocker = asyncio.create_task(client.get("players/blocker"))
+    await blocker_entered.wait()
+
+    retrying = asyncio.create_task(client.get("players/retry"))
+    await retry_entered.wait()
+    await asyncio.sleep(0.05)  # retrying fetch is now in its ~1s backoff
+
+    # During the backoff, the in-flight blocker receives 429 + RA 120,
+    # extending the cooldown far beyond the retrying fetch's own RA 1.
+    release_blocker.set()
+    with pytest.raises(HTTPException):
+        await blocker
+
+    with pytest.raises(HTTPException) as error:
+        await retrying
+    assert error.value.status_code == 503
+    assert error.value.headers["Retry-After"] == "120"
+    # The retry attempt never reached upstream.
+    assert sum("players/retry" in seen for seen in calls) == 1
