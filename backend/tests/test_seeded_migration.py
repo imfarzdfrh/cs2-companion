@@ -152,7 +152,9 @@ def test_seeded_postgres_migration():
         admin.dispose()
         pytest.skip("cannot create an ephemeral PostgreSQL database")
 
-    url = str(make_url(PG_URL).set(database=dbname))
+    # NOTE: str(URL) masks the password as *** — render explicitly so the
+    # alembic subprocess (which receives this via DATABASE_URL) can auth.
+    url = make_url(PG_URL).set(database=dbname).render_as_string(hide_password=False)
     assert make_url(url).database == dbname
     engine = create_engine(url)
     try:
