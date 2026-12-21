@@ -32,8 +32,28 @@ jobs:
         with: {python-version: '3.12'}
       - run: pip install -r requirements.lock.txt
         working-directory: backend
-      - run: pytest -q
+      - name: Run backend tests (surface failures as annotations)
         working-directory: backend
+        run: |
+          # GitHub runs this with `bash -e`; disable it so the annotation
+          # extraction below still runs when pytest fails, then exit with
+          # pytest's own status via PIPESTATUS.
+          set +e
+          pytest -q 2>&1 | tee /tmp/pytest-output.txt
+          status=${PIPESTATUS[0]}
+          grep -E "^(FAILED|ERROR)" /tmp/pytest-output.txt | while IFS= read -r line; do
+            echo "::error::$line"
+          done
+          grep -E "^E " /tmp/pytest-output.txt | tail -30 | while IFS= read -r line; do
+            echo "::error::${line#E }"
+          done
+          exit $status
+        env:
+          # Enables the seeded PostgreSQL migration test (skipped without it).
+          SEEDED_PG_DATABASE_URL: postgresql+psycopg://companion:test-only@localhost:5432/companion
+          # Enables the real-PostgreSQL concurrency tests (skipped without it);
+          # they create and drop their own ephemeral databases.
+          PG_TEST_DATABASE_URL: postgresql+psycopg://companion:test-only@localhost:5432/companion
       - run: alembic upgrade head && alembic downgrade base && alembic upgrade head
         working-directory: backend
         env:
