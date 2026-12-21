@@ -44,10 +44,11 @@ def _alembic(url, *args):
         text=True,
         timeout=180,
     )
-    # Keep only the tail: full subprocess output gets truncated by
-    # pytest's assertion display, hiding the root-cause error line.
-    output = (result.stdout + result.stderr)[-2000:]
-    assert result.returncode == 0, output
+    if result.returncode != 0:
+        # Only the last lines (the actual exception) — longer messages
+        # get truncated by pytest's display, hiding the root cause.
+        tail = " | ".join((result.stdout + result.stderr).splitlines()[-3:])
+        raise AssertionError(tail)
 
 
 def test_seeded_sqlite_migration(tmp_path):
