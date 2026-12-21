@@ -44,6 +44,9 @@ jobs:
           grep -E "^(FAILED|ERROR)" /tmp/pytest-output.txt | while IFS= read -r line; do
             echo "::error::$line"
           done
+          grep -E "^E " /tmp/pytest-output.txt | head -40 | while IFS= read -r line; do
+            echo "::error::${line#E }"
+          done
           exit $status
         env:
           # Enables the seeded PostgreSQL migration test (skipped without it).
