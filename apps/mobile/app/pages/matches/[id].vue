@@ -24,10 +24,9 @@ const route = useRoute(),
 let loadVersion = 0
 async function load() {
   const version = ++loadVersion
-  // F-04: remember which match this load belongs to. A response is only
-  // applied while it is still the latest load AND the route still points
-  // at the same match — a previous match's late response can never be
-  // shown under a new match's URL.
+  // Remember which match this load belongs to: a response is applied only
+  // while it is still the latest load AND the route still points at the
+  // same match, so a previous match can never appear under a new URL.
   const requestedId = String(route.params.id)
   const isCurrent = () => version === loadVersion && String(route.params.id) === requestedId
   loading.value = true
@@ -71,16 +70,12 @@ const score = computed(() =>
     ? Object.values(match.value.score).join(' : ')
     : match.value?.score || '—'
 )
-// F-04: when the route param changes on this (possibly reused) page
-// component, drop the previous match immediately and load the new one —
-// onMounted alone would keep showing the previous match.
-watch(
-  () => route.params.id,
-  () => {
-    match.value = null
-    void load()
-  }
-)
+// On param change (this page component may be reused), drop the previous
+// match immediately instead of showing it under the new match's URL.
+watch(() => route.params.id, () => {
+  match.value = null
+  void load()
+})
 onBeforeUnmount(() => {
   loadVersion += 1
 })

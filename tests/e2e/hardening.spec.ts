@@ -62,15 +62,7 @@ function fulfillJson(route: Route, status: number, body: unknown) {
 /** Register the standard authenticated session: /v1/me always succeeds. */
 async function routeSession(page: Page) {
   await page.route('**/v1/me', (route) => fulfillJson(route, 200, profileFixture))
-}
-
-/** A promise the test resolves explicitly — deterministic network gating. */
-function deferred() {
-  let resolve!: () => void
-  const promise = new Promise<void>((res) => {
-    resolve = res
-  })
-  return { promise, resolve }
+  await page.route('**/v1/favorites', (route) => fulfillJson(route, 200, []))
 }
 
 /** In-app (SPA) navigation without a page reload, via history + popstate. */
@@ -119,6 +111,7 @@ function matchDetailFixture(id: string, map: string, nickname: string) {
 test('failed logout keeps the session signed in and an explicit retry succeeds', async ({
   page,
 }) => {
+  await routeSession(page)
   let sessionAlive = true
   await page.route('**/v1/me', (route) =>
     sessionAlive ? fulfillJson(route, 200, profileFixture) : route.fulfill(unauthorized())
@@ -130,12 +123,10 @@ test('failed logout keeps the session signed in and an explicit retry succeeds',
 
   const signOut = page.getByRole('button', { name: 'Sign out' })
   await signOut.click()
-  // F-07: a network failure during logout leaves the server-side status
-  // UNKNOWN (the request may or may not have been processed). The UI must
-  // say so honestly instead of claiming the session is still active, must
-  // not claim success or clear local state, and must keep the uncertainty
-  // visible (inline notice) beyond the transient toast.
-  await expect(page.getByText(/status is unknown/)).toBeVisible()
+  // AUTH-01 + F-07: a failed logout must not claim success or clear local
+  // state, and must honestly report the unknown status (never "still
+  // active") with a persistent inline notice, not only a transient toast.
+  await expect(page.getByText(/session status is unknown/)).toBeVisible()
   await expect(page.getByText(/still active/)).toHaveCount(0)
   await expect(page.getByText(/Sign-out status unconfirmed/)).toBeVisible()
   await expect(page).toHaveURL(/\/profile$/)
@@ -164,9 +155,9 @@ test('CSRF-rejected logout (403) stays signed in with an honest message', async 
   await page.goto('/profile')
   await expect(page.getByRole('heading', { name: 'Your profile' })).toBeVisible()
   await page.getByRole('button', { name: 'Sign out' }).click()
-  // AUTH-01/02 + F-07: 403 is a definitive pre-revocation rejection, so the
-  // session is known to still be active and no uncertainty is shown.
-  await expect(page.getByText(/security token rejected/)).toBeVisible()
+  // AUTH-01/02 + F-07: 403 is a definitive pre-revocation rejection, so
+  // the session is known to still be active and no uncertainty is shown.
+  await expect(page.getByText(/server rejected the security token/)).toBeVisible()
   await expect(page.getByText(/still active/)).toBeVisible()
   await expect(page.getByText(/Sign-out status unconfirmed/)).toHaveCount(0)
   await expect(page).toHaveURL(/\/profile$/)
@@ -178,8 +169,9 @@ test('a 403 on an authenticated request never logs the user out', async ({ page 
   await page.route('**/v1/stats', (route) =>
     fulfillJson(route, 403, { detail: 'CSRF token rejected' })
   )
-  await page.route((url) => url.pathname.endsWith('/v1/matches'), (route) =>
-    fulfillJson(route, 200, matchBatch(0, 3))
+  await page.route(
+    (url) => url.pathname.endsWith('/v1/matches'),
+    (route) => fulfillJson(route, 200, matchBatch(0, 3))
   )
   await page.goto('/')
   // The failing stats section shows its own error panel (the success-only
@@ -196,6 +188,7 @@ test('a 403 on an authenticated request never logs the user out', async ({ page 
 test('mid-session 401 redirects to Welcome exactly once, without demo or a loop', async ({
   page,
 }) => {
+  await routeSession(page)
   let expired = false
   let meCalls = 0
   await page.route('**/v1/me', (route) => {
@@ -205,8 +198,9 @@ test('mid-session 401 redirects to Welcome exactly once, without demo or a loop'
   await page.route('**/v1/stats', (route) =>
     expired ? route.fulfill(unauthorized()) : fulfillJson(route, 200, statsFixture)
   )
-  await page.route((url) => url.pathname.endsWith('/v1/matches'), (route) =>
-    expired ? route.fulfill(unauthorized()) : fulfillJson(route, 200, matchBatch(0, 3))
+  await page.route(
+    (url) => url.pathname.endsWith('/v1/matches'),
+    (route) => (expired ? route.fulfill(unauthorized()) : fulfillJson(route, 200, matchBatch(0, 3)))
   )
 
   await page.goto('/')
@@ -223,7 +217,6 @@ test('mid-session 401 redirects to Welcome exactly once, without demo or a loop'
   // Never falls back into demo mode and never loops.
   expect(await page.evaluate(() => localStorage.getItem('cs2-demo'))).toBeNull()
   expect(await page.evaluate(() => localStorage.getItem('cs2-favorites'))).toBeNull()
-  await page.waitForTimeout(1200)
   await expect(page).toHaveURL(/\/welcome$/)
   expect(meCalls).toBeLessThanOrEqual(3)
 })
@@ -233,8 +226,9 @@ test('a stats failure keeps the matches section visible with its own retry', asy
   await page.route('**/v1/stats', (route) =>
     fulfillJson(route, 503, { detail: 'FACEIT is not configured' })
   )
-  await page.route((url) => url.pathname.endsWith('/v1/matches'), (route) =>
-    fulfillJson(route, 200, matchBatch(0, 3))
+  await page.route(
+    (url) => url.pathname.endsWith('/v1/matches'),
+    (route) => fulfillJson(route, 200, matchBatch(0, 3))
   )
   await page.goto('/')
   // STATE-02: independent AsyncStates — the failing stats section shows its
@@ -254,8 +248,9 @@ test('a stats failure keeps the matches section visible with its own retry', asy
 test('a matches failure keeps the stats section visible', async ({ page }) => {
   await routeSession(page)
   await page.route('**/v1/stats', (route) => fulfillJson(route, 200, statsFixture))
-  await page.route((url) => url.pathname.endsWith('/v1/matches'), (route) =>
-    fulfillJson(route, 503, { detail: 'Upstream unavailable' })
+  await page.route(
+    (url) => url.pathname.endsWith('/v1/matches'),
+    (route) => fulfillJson(route, 503, { detail: 'Upstream unavailable' })
   )
   await page.goto('/')
   await expect(page.getByRole('heading', { name: 'Performance' })).toBeVisible()
@@ -273,13 +268,17 @@ test('load more fires a single request, never duplicates rows, and filters stay 
   await page.route('**/v1/stats', (route) => fulfillJson(route, 200, statsFixture))
 
   const offsets: number[] = []
-  await page.route((url) => url.pathname.endsWith('/v1/matches'), (route) => {
-    const offset = Number(new URL(route.request().url()).searchParams.get('offset') ?? '0')
-    offsets.push(offset)
-    // Two pages of 20 exist; anything beyond the second page is empty.
-    const batch = offset === 0 ? matchBatch(0, 20) : offset === 20 ? matchBatch(20, 20) : { items: [] }
-    return fulfillJson(route, 200, batch)
-  })
+  await page.route(
+    (url) => url.pathname.endsWith('/v1/matches'),
+    (route) => {
+      const offset = Number(new URL(route.request().url()).searchParams.get('offset') ?? '0')
+      offsets.push(offset)
+      // Two pages of 20 exist; anything beyond the second page is empty.
+      const batch =
+        offset === 0 ? matchBatch(0, 20) : offset === 20 ? matchBatch(20, 20) : { items: [] }
+      return fulfillJson(route, 200, batch)
+    }
+  )
 
   await page.goto('/matches')
   await expect(page.locator('.match-row')).toHaveCount(20)
@@ -311,56 +310,459 @@ test('load more fires a single request, never duplicates rows, and filters stay 
   // Honest copy: filtering only narrows what has actually been loaded.
   await page.getByRole('button', { name: 'Victory', exact: true }).click()
   await expect(page.getByText('20 of 40 loaded')).toBeVisible()
-  await expect(
-    page.getByText(/loaded so far, not your entire FACEIT history/)
-  ).toBeVisible()
+  await expect(page.getByText(/loaded so far, not your entire FACEIT history/)).toBeVisible()
 
   // The backend rejects offsets above 1000; once reached, Load more stops.
   await expect(page.getByRole('button', { name: 'Load more' })).toBeVisible()
 })
 
-test('a late favorites response cannot overwrite a newer toggle', async ({ page }) => {
-  test.setTimeout(20_000)
-  await routeSession(page)
-
-  const item: CatalogItem = {
-    id: 'fixture-item-0',
-    name: 'AK-47 | Redline Rifle',
-    weapon: 'Rifle',
-    rarity: 'Classified',
-    exterior: 'Field-Tested',
-    image: '/skins/ak47-redline.png',
-    owned: true,
-    price: null,
+// Use real network interception, not wall-clock delays. The probe observes the
+// running Pinia actions (and router) only in tests, allowing assertions after
+// an old action actually settles rather than merely after a fixed sleep.
+type Probe = {
+  store: {
+    profile: Profile | null
+    demo: boolean
+    favorites: string[]
+    favoritesReady: boolean
+    toast: string
+    refreshProfile(): Promise<Profile | null>
+    toggleFavorite(id: string): Promise<void>
+    api(path: string): Promise<unknown>
+    startDemo(): void
+    beginSteamLogin(): void
   }
-  await page.route((url) => url.pathname.endsWith('/v1/catalog'), (route) =>
-    fulfillJson(route, 200, { items: [item] })
-  )
-  // The initialization GET resolves late (after the splash screen is gone).
+  router: { push(path: string): Promise<unknown> }
+  started: string[]
+  settled: string[]
+  navigations: string[]
+}
+declare global {
+  interface Window {
+    regressionProbe: Probe
+  }
+}
+
+async function installProbe(page: Page) {
+  await expect(page.getByRole('navigation', { name: 'Main navigation' })).toBeVisible()
+  await page.evaluate(() => {
+    const root = document.querySelector('#__nuxt') as HTMLElement & {
+      __vue_app__: {
+        config: {
+          globalProperties: {
+            $pinia: {
+              _s: Map<
+                string,
+                Probe['store'] & {
+                  $onAction(
+                    callback: (action: {
+                      name: string
+                      args: unknown[]
+                      after: (callback: () => void) => void
+                      onError: (callback: () => void) => void
+                    }) => void
+                  ): void
+                }
+              >
+            }
+            $router: Probe['router'] & { afterEach(callback: (to: { path: string }) => void): void }
+          }
+        }
+      }
+    }
+    const { $pinia, $router } = root.__vue_app__.config.globalProperties
+    const store = $pinia._s.get('companion')!
+    const started: string[] = [],
+      settled: string[] = [],
+      navigations: string[] = []
+    store.$onAction(({ name, args, after, onError }) => {
+      const label = name + ':' + String(args[0] ?? '')
+      started.push(label)
+      const record = () => settled.push(label)
+      after(record)
+      onError(record)
+    })
+    $router.afterEach((to) => navigations.push(to.path))
+    window.regressionProbe = { store, router: $router, started, settled, navigations }
+  })
+}
+
+function deferred() {
+  let release!: () => void
+  const promise = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  return { promise, release, resolve: release }
+}
+
+const item: CatalogItem = {
+  id: 'ak47-redline',
+  name: 'AK-47 | Redline',
+  weapon: 'Rifle',
+  rarity: 'Classified',
+  exterior: 'Field-Tested',
+  image: '/skins/ak47-redline.png',
+  owned: false,
+  price: null,
+}
+async function routeCatalog(page: Page) {
   await page.route(
-    (url) => url.pathname === '/v1/favorites',
+    (url) => url.pathname === '/v1/catalog',
+    (route) => fulfillJson(route, 200, { items: [item] })
+  )
+}
+async function snapshot(page: Page) {
+  return page.evaluate(() => {
+    const { store, navigations } = window.regressionProbe
+    return {
+      profile: store.profile,
+      demo: store.demo,
+      favorites: [...store.favorites],
+      favoritesReady: store.favoritesReady,
+      toast: store.toast,
+      navigations: [...navigations],
+      savedFavorites: localStorage.getItem('cs2-favorites'),
+      savedDemo: localStorage.getItem('cs2-demo'),
+    }
+  })
+}
+
+// Delayed initialization must not block first render or allow a mutation to
+// guess at existing state. The authoritative GET establishes membership first.
+test('a delayed favorites hydration completes before a queued toggle', async ({ page }) => {
+  await routeSession(page)
+  await routeCatalog(page)
+  const hydration = deferred()
+  let started = false
+  const writes: string[] = []
+  await page.route('**/v1/favorites', async (route) => {
+    started = true
+    await hydration.promise
+    await fulfillJson(route, 200, ['remote-item', 'remote-item'])
+  })
+  await page.route('**/v1/favorites/*', (route) => {
+    writes.push(route.request().method())
+    return route.fulfill({ status: 204 })
+  })
+  try {
+    await page.goto('/inventory')
+    await installProbe(page)
+    await expect.poll(() => started).toBe(true)
+    await expect(page.getByRole('button', { name: 'Toggle favorite' })).toBeVisible()
+    const action = page.evaluate((id) => window.regressionProbe.store.toggleFavorite(id), item.id)
+    await expect
+      .poll(() => page.evaluate(() => window.regressionProbe.started))
+      .toContain('toggleFavorite:' + item.id)
+    expect(writes).toEqual([])
+    hydration.release()
+    await action
+    expect(writes).toEqual(['PUT'])
+    expect((await snapshot(page)).favorites).toEqual(['remote-item', item.id])
+    await expect(page.getByRole('button', { name: 'Remove favorite' })).toBeVisible()
+  } finally {
+    hydration.release()
+  }
+})
+
+test('late profile refresh after confirmed logout cannot restore identity', async ({ page }) => {
+  await routeSession(page)
+  await page.route('**/v1/auth/logout', (route) => route.fulfill({ status: 204 }))
+  await page.goto('/profile')
+  await installProbe(page)
+  const pending = deferred()
+  let requested = false
+  await page.route('**/v1/me', async (route) => {
+    requested = true
+    await pending.promise
+    await fulfillJson(route, 200, { ...profileFixture, nickname: 'Late profile' })
+  })
+  const refresh = page.evaluate(() => window.regressionProbe.store.refreshProfile())
+  try {
+    await expect.poll(() => requested).toBe(true)
+    await page.getByRole('button', { name: 'Sign out' }).click()
+    await expect(page).toHaveURL(/\/welcome$/)
+    pending.release()
+    expect(await refresh).toBeNull()
+    expect(await snapshot(page)).toMatchObject({
+      profile: null,
+      demo: false,
+      favorites: [],
+      savedFavorites: null,
+      savedDemo: null,
+    })
+    await expect(page.getByRole('link', { name: 'Continue with Steam' })).toBeVisible()
+  } finally {
+    pending.release()
+  }
+})
+
+test('simultaneous authenticated 401s expire the session only once', async ({ page }) => {
+  await routeSession(page)
+  await page.goto('/profile')
+  await installProbe(page)
+  const pending = deferred()
+  const requests: string[] = []
+  await page.route(
+    (url) => ['/v1/stats', '/v1/matches', '/v1/notifications'].includes(url.pathname),
     async (route) => {
-      await new Promise((resolve) => setTimeout(resolve, 3000))
-      return fulfillJson(route, 200, ['remote-item'])
+      requests.push(new URL(route.request().url()).pathname)
+      await pending.promise
+      await route.fulfill(unauthorized())
     }
   )
-  await page.route(
-    (url) => url.pathname.startsWith('/v1/favorites/'),
-    (route) => route.fulfill({ status: 204 })
+  const results = page.evaluate(() =>
+    Promise.allSettled(
+      ['/v1/stats', '/v1/matches', '/v1/notifications'].map((path) =>
+        window.regressionProbe.store.api(path)
+      )
+    ).then((all) => all.map((r) => r.status))
   )
+  try {
+    await expect.poll(() => requests.length).toBe(3)
+    pending.release()
+    expect(await results).toEqual(['rejected', 'rejected', 'rejected'])
+    await expect(page).toHaveURL(/\/welcome$/)
+    expect(await snapshot(page)).toMatchObject({
+      profile: null,
+      demo: false,
+      favorites: [],
+      navigations: ['/welcome'],
+      savedDemo: null,
+      savedFavorites: null,
+    })
+    await expect(page.getByText('Your session expired. Please sign in again.')).toBeVisible()
+  } finally {
+    pending.release()
+  }
+})
 
+for (const [transition, status] of [
+  ['logout', 204],
+  ['demo', 204],
+  ['demo', 503],
+] as const) {
+  test(`queued and in-flight favorites are fenced off on ${transition} (late ${status})`, async ({
+    page,
+  }) => {
+    await routeSession(page)
+    await routeCatalog(page)
+    await page.route('**/v1/auth/logout', (route) => route.fulfill({ status: 204 }))
+    await page.goto('/inventory')
+    await installProbe(page)
+    await expect(page.getByRole('button', { name: 'Add favorite' })).toBeVisible()
+    const pending = deferred()
+    const writes: string[] = []
+    await page.route('**/v1/favorites/*', async (route) => {
+      writes.push(route.request().method())
+      await pending.promise
+      // A stale failure must not overwrite a new mode's toast either.
+      if (status === 204) await route.fulfill({ status: 204 })
+      else await fulfillJson(route, 503, { detail: 'Old favorite failure' })
+    })
+    const old = page.evaluate((id) => {
+      const { store } = window.regressionProbe
+      return Promise.all([store.toggleFavorite(id), store.toggleFavorite(id)])
+    }, item.id)
+    try {
+      await expect.poll(() => writes.length).toBe(1)
+      if (transition === 'logout') {
+        await page.getByRole('navigation').getByRole('link', { name: 'Profile' }).click()
+        await page.getByRole('button', { name: 'Sign out' }).click()
+        await expect(page).toHaveURL(/\/welcome$/)
+      } else {
+        // Enter demo without waiting for the old mutation, then mutate the
+        // same item in the new mode. It must not wait on the old queue.
+        await page.evaluate(() => window.regressionProbe.store.startDemo())
+        await expect(page.getByText('DEMO MODE · SAMPLE DATA')).toBeVisible()
+        await page.evaluate((id) => window.regressionProbe.store.toggleFavorite(id), item.id)
+        expect((await snapshot(page)).favorites).toEqual([item.id])
+      }
+      pending.release()
+      await old
+      expect(writes).toEqual(['PUT'])
+      const state = await snapshot(page)
+      expect(state.profile).toBeNull()
+      expect(state.toast).not.toContain('Old favorite failure')
+      if (transition === 'logout') {
+        expect(state).toMatchObject({
+          demo: false,
+          favorites: [],
+          savedDemo: null,
+          savedFavorites: null,
+        })
+      } else {
+        expect(state).toMatchObject({
+          demo: true,
+          favorites: [item.id],
+          savedDemo: 'true',
+          savedFavorites: JSON.stringify([item.id]),
+        })
+      }
+    } finally {
+      pending.release()
+    }
+  })
+}
+
+test('demo toggles queued before leaving demo do not become authenticated writes', async ({
+  page,
+}) => {
+  await page.addInitScript(() => localStorage.setItem('cs2-demo', 'true'))
+  const writes: string[] = []
+  await page.route('**/v1/favorites/*', (route) => {
+    writes.push(route.request().method())
+    return route.fulfill({ status: 204 })
+  })
   await page.goto('/inventory')
-  const toggle = page.getByRole('button', { name: 'Add favorite', exact: true })
-  await expect(toggle).toBeVisible({ timeout: 10_000 })
-  // User toggles before the slow initialization response arrives.
-  await toggle.click()
-  await expect(page.getByRole('button', { name: 'Remove favorite', exact: true })).toBeVisible()
+  await installProbe(page)
+  await page.evaluate(async (id) => {
+    const { store } = window.regressionProbe
+    const old = [store.toggleFavorite(id), store.toggleFavorite(id)]
+    store.beginSteamLogin()
+    await Promise.all(old)
+  }, item.id)
+  expect(writes).toEqual([])
+  expect(await snapshot(page)).toMatchObject({
+    profile: null,
+    demo: false,
+    favorites: [],
+    savedDemo: null,
+    savedFavorites: null,
+  })
+})
 
-  // After the late response window, the toggle must still stand: the stale
-  // initialization payload (['remote-item']) was discarded, not applied.
-  await page.waitForTimeout(3200)
-  await expect(page.getByRole('button', { name: 'Remove favorite', exact: true })).toHaveCount(1)
-  await expect(page.getByRole('button', { name: 'Add favorite', exact: true })).toHaveCount(0)
+test('failed hydration blocks writes; retry uses existing server favorites', async ({ page }) => {
+  await routeSession(page)
+  await routeCatalog(page)
+  let loads = 0
+  let recovered = false
+  const writes: string[] = []
+  await page.route('**/v1/favorites', (route) => {
+    loads++
+    return recovered
+      ? fulfillJson(route, 200, [item.id, 'keep'])
+      : fulfillJson(route, 503, { detail: 'Unavailable' })
+  })
+  await page.route('**/v1/favorites/*', (route) => {
+    writes.push(route.request().method())
+    return route.fulfill({ status: 204 })
+  })
+  await page.goto('/inventory')
+  await installProbe(page)
+  await expect.poll(() => loads).toBeGreaterThanOrEqual(1)
+  await page.evaluate((id) => window.regressionProbe.store.toggleFavorite(id), item.id)
+  expect(writes).toEqual([])
+  expect((await snapshot(page)).favoritesReady).toBe(false)
+  await expect(page.getByText(/Could not load favorites/)).toBeVisible()
+  recovered = true
+  await page.evaluate((id) => window.regressionProbe.store.toggleFavorite(id), item.id)
+  expect(writes).toEqual(['DELETE'])
+  expect(await snapshot(page)).toMatchObject({ favoritesReady: true, favorites: ['keep'] })
+  await expect(page.getByRole('button', { name: 'Add favorite' })).toBeVisible()
+})
+
+test('match A finishing after route changes to match B cannot replace B', async ({ page }) => {
+  await routeSession(page)
+  const pending = deferred()
+  let aRequested = false
+  await page.route('**/v1/matches/fixture-match-0', async (route) => {
+    aRequested = true
+    await pending.promise
+    await fulfillJson(route, 200, { ...makeMatch(0), players: [], eloChange: null, timeline: null })
+  })
+  await page.route('**/v1/matches/fixture-match-1', (route) =>
+    fulfillJson(route, 200, { ...makeMatch(1), players: [], eloChange: null, timeline: null })
+  )
+  // Start on profile to register the probe before either request begins.
+  await page.goto('/profile')
+  await installProbe(page)
+  try {
+    await page.evaluate(() => window.regressionProbe.router.push('/matches/fixture-match-0'))
+    await expect.poll(() => aRequested).toBe(true)
+    await page.evaluate(() => window.regressionProbe.router.push('/matches/fixture-match-1'))
+    await expect(page.getByRole('heading', { name: 'Mirage' })).toBeVisible()
+    pending.release()
+    await expect
+      .poll(() => page.evaluate(() => window.regressionProbe.settled))
+      .toContain('api:/v1/matches/fixture-match-0')
+    await expect(page.getByRole('heading', { name: 'Mirage' })).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'Dust II' })).toHaveCount(0)
+    await expect(page).toHaveURL(/fixture-match-1$/)
+  } finally {
+    pending.release()
+  }
+})
+
+test('pagination deduplicates within and across batches and retries the failed offset', async ({
+  page,
+}) => {
+  await routeSession(page)
+  const offsets: number[] = []
+  let failed = false
+  await page.route(
+    (url) => url.pathname === '/v1/matches',
+    (route) => {
+      const offset = Number(new URL(route.request().url()).searchParams.get('offset'))
+      offsets.push(offset)
+      if (offset === 0)
+        return fulfillJson(route, 200, { items: [...matchBatch(0, 19).items, makeMatch(0)] })
+      if (offset === 20 && !failed) {
+        failed = true
+        return fulfillJson(route, 503, { detail: 'Page unavailable' })
+      }
+      if (offset === 20)
+        return fulfillJson(route, 200, {
+          items: [makeMatch(18), ...matchBatch(19, 18).items, makeMatch(19)],
+        })
+      return fulfillJson(route, 200, { items: [makeMatch(37)] })
+    }
+  )
+  await page.goto('/matches')
+  const rows = page.locator('.match-row')
+  const more = page.getByRole('button', { name: 'Load more' })
+  await expect(rows).toHaveCount(19)
+  await more.click()
+  await expect(page.getByRole('alert')).toHaveText('Page unavailable')
+  await expect(rows).toHaveCount(19)
+  await more.click()
+  await expect(rows).toHaveCount(37)
+  await expect(page.getByRole('alert')).toHaveCount(0)
+  await more.click()
+  await expect(rows).toHaveCount(38)
+  await expect(more).toHaveCount(0)
+  expect(offsets).toEqual([0, 20, 20, 40])
+  expect(
+    await rows.evaluateAll((elements) => elements.map((el) => el.getAttribute('href')))
+  ).toEqual(Array.from({ length: 38 }, (_, index) => `/matches/fixture-match-${index}`))
+})
+
+test('a full raw batch at offset 1000 stops pagination without requesting 1020', async ({
+  page,
+}) => {
+  test.setTimeout(60_000)
+  await routeSession(page)
+  const offsets: number[] = []
+  await page.route(
+    (url) => url.pathname === '/v1/matches',
+    (route) => {
+      const offset = Number(new URL(route.request().url()).searchParams.get('offset'))
+      offsets.push(offset)
+      // Raw full pages with duplicates: keep the DOM small while exercising the
+      // real UI and each request up to the exact API boundary.
+      return fulfillJson(route, 200, { items: Array.from({ length: 20 }, () => makeMatch(offset)) })
+    }
+  )
+  await page.goto('/matches')
+  const more = page.getByRole('button', { name: 'Load more' })
+  const rows = page.locator('.match-row')
+  await expect(rows).toHaveCount(1)
+  for (let offset = 20; offset <= 1000; offset += 20) {
+    await expect(more).toBeEnabled()
+    await more.evaluate((button: HTMLButtonElement) => button.click())
+    await expect(rows).toHaveCount(offset / 20 + 1)
+  }
+  await expect(more).toHaveCount(0)
+  expect(offsets).toEqual(Array.from({ length: 51 }, (_, index) => 20 * index))
 })
 
 test('F-01: a late refreshProfile response cannot resurrect a logged-out session', async ({
@@ -486,16 +888,20 @@ test('F-03: favorites hydration preserves server items when a toggle lands first
   )
 
   await page.goto('/inventory')
-  const add = page.getByRole('button', { name: 'Add favorite', exact: true })
-  await expect(add).toBeVisible({ timeout: 10_000 })
-  // Toggle item A on before the server favorites response arrives.
-  await add.click()
-  await expect(page.getByRole('button', { name: 'Remove favorite', exact: true })).toBeVisible()
+  // While hydration is pending the toggle cannot guess membership yet.
+  const toggle = page.getByRole('button', { name: 'Toggle favorite' })
+  await expect(toggle).toBeVisible({ timeout: 10_000 })
   await expect.poll(() => favSeen).toBe(true)
+  // Queue the toggle before the server favorites response arrives.
+  await toggle.click()
 
-  // Hydration now completes: the server list must be merged with the local
-  // toggle — not discarded (losing B) and not replacing the toggle (losing A).
+  // Hydration completes first (authoritative membership), then the queued
+  // toggle applies on top of it: the server item B is preserved and the
+  // local toggle A is not lost.
   favGate.resolve()
+  await expect(page.getByRole('button', { name: 'Remove favorite', exact: true })).toBeVisible({
+    timeout: 10_000,
+  })
   await page.getByRole('button', { name: 'Favorites', exact: true }).click()
   await expect(page.getByRole('button', { name: 'AK-47 | Redline Rifle · Skin' })).toBeVisible({
     timeout: 10_000,

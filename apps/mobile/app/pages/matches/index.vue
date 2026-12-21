@@ -7,10 +7,6 @@ const store = useCompanion(),
   items = ref<Match[]>([]),
   query = ref(''),
   filter = ref('All'),
-  // F-06: initial and load-more states are independent. A load-more failure
-  // must never replace the already-loaded pages with an error panel (the
-  // old single loading/error pair did exactly that), and its retry must
-  // repeat the failed offset instead of reloading from 0.
   loadingInitial = ref(false),
   loadingMore = ref(false),
   error = ref(''),
@@ -20,18 +16,17 @@ const store = useCompanion(),
 let loadVersion = 0
 async function load(more = false) {
   // Concurrent pagination clicks must not fire overlapping offset requests.
-  // loadingInitial starts false (onMounted passes); load() raises it, so a
-  // duplicate initial call while one is in flight is still swallowed.
-  if (more && (loadingMore.value || loadingInitial.value)) return
-  if (!more && loadingInitial.value) return
-  const version = ++loadVersion
-  if (more) {
-    loadingMore.value = true
-    moreError.value = ''
-  } else {
-    loadingInitial.value = true
-    error.value = ''
+  if (loadingInitial.value || loadingMore.value || (more && !hasMore.value)) return
+  if (!more) {
+    items.value = []
+    offset.value = 0
+    hasMore.value = true
   }
+  const version = ++loadVersion
+  if (more) loadingMore.value = true
+  else loadingInitial.value = true
+  if (more) moreError.value = ''
+  else error.value = ''
   try {
     const next = more ? nextMatchOffset(offset.value) : 0
     if (more && next === null) {
@@ -39,19 +34,19 @@ async function load(more = false) {
       hasMore.value = false
       return
     }
-    const batch = await store.matches(next ?? 0)
+    const response = await store.matches(next ?? 0)
     if (version !== loadVersion) return
-    // F-05: deduplicate inside the batch and across already-loaded pages.
-    items.value = appendUniqueMatches(more ? items.value : [], batch)
+    // Deduplicate inside the batch and across already-loaded pages (first
+    // occurrence wins, order preserved). hasMore uses the RAW response
+    // length: offset advancement is offset-based, not unique-count-based.
+    items.value = appendUniqueMatches(more ? items.value : [], response)
     offset.value = next ?? 0
-    hasMore.value = batch.length === MATCH_PAGE_SIZE && nextMatchOffset(offset.value) !== null
+    hasMore.value = response.length === MATCH_PAGE_SIZE && nextMatchOffset(offset.value) !== null
   } catch (e) {
-    if (version !== loadVersion) return
-    // F-06: on load-more failure, items/offset/hasMore stay untouched, so
-    // the list remains visible and "Retry loading more" re-requests the
-    // exact same offset (nextMatchOffset(offset) is unchanged).
-    if (more) moreError.value = (e as Error).message
-    else error.value = (e as Error).message
+    if (version === loadVersion) {
+      if (more) moreError.value = (e as Error).message
+      else error.value = (e as Error).message
+    }
   } finally {
     if (version === loadVersion) {
       loadingInitial.value = false
@@ -67,11 +62,10 @@ const filtered = computed(() =>
   )
 )
 const narrowing = computed(() => filter.value !== 'All' || query.value.trim().length > 0)
-onMounted(() => load())
 onBeforeUnmount(() => {
-  // A response landing after navigation away must not mutate this page.
   loadVersion += 1
 })
+onMounted(() => load())
 </script>
 <template>
   <section class="page">
@@ -116,9 +110,10 @@ onBeforeUnmount(() => {
         <p>{{ moreError }}</p>
       </div>
       <button
-        v-if="moreError"
+        v-if="moreError && hasMore"
         class="button secondary"
         :disabled="loadingMore"
+        aria-label="Load more (retry loading more)"
         @click="load(true)"
       >
         Retry loading more
