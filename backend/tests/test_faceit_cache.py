@@ -7,7 +7,13 @@ import httpx
 import pytest
 from fastapi import HTTPException
 
-from app.services.faceit.client import MAX_CACHE_ENTRIES, FaceitClient, default_ttl
+from app.services.faceit.client import (
+    INCOMPLETE_STATS_TTL,
+    MAX_CACHE_ENTRIES,
+    FaceitClient,
+    default_ttl,
+    match_stats_complete,
+)
 from app.services.faceit import matches
 
 KEY = "faceit-secret-key-for-test"
@@ -196,7 +202,9 @@ def test_retry_delay_parses_delta_seconds_and_http_date():
         return _httpx.Response(429, headers=headers)
 
     assert _retry_delay(resp({"Retry-After": "5"}), 0) == 5
-    assert _retry_delay(resp({"Retry-After": "120"}), 0) == 30  # clamped
+    # Uncapped here: the fetch loop refuses to wait out delays beyond
+    # MAX_RETRY_WAIT (see _fetch) instead of clamping and retrying early.
+    assert _retry_delay(resp({"Retry-After": "120"}), 0) == 120
     assert _retry_delay(resp({}), 0) == 0.2
     assert _retry_delay(resp({}), 1) == 0.4
     assert _retry_delay(resp({"Retry-After": "not-a-date"}), 0) == 0.2
@@ -234,4 +242,148 @@ async def test_http_date_retry_after_is_honored():
     start = time.monotonic()
     assert await client.get("players/x") == {"ok": True}
     assert time.monotonic() - start >= 1.0
+    assert len(calls) == 2
+
+
+COMPLETE_STATS = {
+    "rounds": [
+        {
+            "round_stats": {"Map": "de_inferno"},
+            "teams": [{"players": [{"player_id": "p1"}]}],
+        }
+    ]
+}
+INCOMPLETE_STATS = {"rounds": []}
+
+
+def _cached_ttl(client, path):
+    import time as _time
+
+    expiry, _data = client.cache[(path, ())]
+    return expiry - _time.monotonic()
+
+
+def test_match_stats_complete_predicate():
+    assert match_stats_complete(COMPLETE_STATS)
+    assert not match_stats_complete(INCOMPLETE_STATS)
+    assert not match_stats_complete({})
+    assert not match_stats_complete({"rounds": "nope"})
+    assert not match_stats_complete(None)
+    # Round without a named map: publishing still in progress.
+    assert not match_stats_complete(
+        {"rounds": [{"round_stats": {}, "teams": [{"players": [{}]}]}]}
+    )
+    # Round without any players yet.
+    assert not match_stats_complete(
+        {"rounds": [{"round_stats": {"Map": "de_x"}, "teams": [{"players": []}]}]}
+    )
+    # One incomplete round among complete ones is still incomplete.
+    mixed = {
+        "rounds": [
+            COMPLETE_STATS["rounds"][0],
+            {"round_stats": {"Map": "de_x"}, "teams": []},
+        ]
+    }
+    assert not match_stats_complete(mixed)
+
+
+@pytest.mark.asyncio
+async def test_incomplete_finished_stats_get_short_ttl_then_long_once_complete():
+    # A FINISHED match whose statistics are still publishing returns 200
+    # with an incomplete payload: it must not be cached for an hour. Once
+    # the completed payload appears, the long TTL applies.
+    import time as _time
+
+    state = {"complete": False}
+    calls = []
+
+    def handler(request):
+        calls.append(1)
+        return httpx.Response(
+            200, json=COMPLETE_STATS if state["complete"] else INCOMPLETE_STATS
+        )
+
+    client = FaceitClient(KEY, httpx.MockTransport(handler))
+    first = await client.get("matches/m1/stats", ttl=3600)
+    assert first == INCOMPLETE_STATS  # payload still returned to caller
+    assert _cached_ttl(client, "matches/m1/stats") <= INCOMPLETE_STATS_TTL + 1
+
+    # Statistics finish publishing; after the short TTL the completed
+    # payload is fetched and only then cached long.
+    state["complete"] = True
+    key = ("matches/m1/stats", ())
+    client.cache[key] = (_time.monotonic() - 1, client.cache[key][1])
+    assert await client.get("matches/m1/stats", ttl=3600) == COMPLETE_STATS
+    assert _cached_ttl(client, "matches/m1/stats") > 3500
+    assert await client.get("matches/m1/stats", ttl=3600) == COMPLETE_STATS
+    assert len(calls) == 2
+
+
+@pytest.mark.asyncio
+async def test_complete_finished_stats_cached_for_long_ttl():
+    calls = []
+
+    def handler(request):
+        calls.append(1)
+        return httpx.Response(200, json=COMPLETE_STATS)
+
+    client = FaceitClient(KEY, httpx.MockTransport(handler))
+    assert await client.get("matches/m1/stats", ttl=3600) == COMPLETE_STATS
+    assert _cached_ttl(client, "matches/m1/stats") > 3500
+    assert await client.get("matches/m1/stats", ttl=3600) == COMPLETE_STATS
+    assert len(calls) == 1
+
+
+@pytest.mark.asyncio
+async def test_concurrent_short_and_long_ttl_callers_share_short_store_when_incomplete():
+    # Short-TTL and long-TTL callers racing on the same cache key share
+    # one coalesced fetch; the completeness gate is intrinsic to the
+    # resource, so the stored TTL is short no matter which caller started
+    # the fetch.
+    class SlowTransport(httpx.AsyncBaseTransport):
+        def __init__(self):
+            self.calls = 0
+
+        async def handle_async_request(self, request):
+            self.calls += 1
+            await asyncio.sleep(0.15)
+            return httpx.Response(200, json=INCOMPLETE_STATS, request=request)
+
+    transport = SlowTransport()
+    client = FaceitClient(KEY, transport)
+    long_caller = asyncio.create_task(client.get("matches/m1/stats", ttl=3600))
+    await asyncio.sleep(0.02)  # long caller starts the fetch first
+    short_caller = asyncio.create_task(client.get("matches/m1/stats"))
+    results = await asyncio.gather(long_caller, short_caller)
+    assert results == [INCOMPLETE_STATS, INCOMPLETE_STATS]
+    assert transport.calls == 1
+    assert _cached_ttl(client, "matches/m1/stats") <= INCOMPLETE_STATS_TTL + 1
+
+
+@pytest.mark.asyncio
+async def test_retry_after_beyond_max_wait_fails_fast_without_early_retry():
+    # Retry-After beyond the inline wait cap: fail fast with a retryable
+    # 503 instead of sleeping a clamped 30s and knowingly retrying before
+    # the upstream-requested delay.
+    import time as _time
+
+    calls = []
+    state = {"limited": True}
+
+    def handler(request):
+        calls.append(1)
+        if state["limited"]:
+            return httpx.Response(429, headers={"Retry-After": "120"}, json={})
+        return httpx.Response(200, json={"ok": True})
+
+    client = FaceitClient(KEY, httpx.MockTransport(handler))
+    start = _time.monotonic()
+    with pytest.raises(HTTPException) as error:
+        await client.get("players/x")
+    assert error.value.status_code == 503
+    assert _time.monotonic() - start < 1.0
+    assert len(calls) == 1
+
+    state["limited"] = False
+    assert await client.get("players/x") == {"ok": True}
     assert len(calls) == 2

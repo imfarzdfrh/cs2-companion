@@ -1,7 +1,9 @@
 """Seeded migration test: data present at revision 0001 must survive the
-0002 upgrade under the honest backfill policy (legacy rows keep
-faceit_id=NULL; the migration-time linked account is captured on the user),
-and downgrade/upgrade cycles must preserve rows on both engines.
+0002 upgrade under the honest attribution policy (legacy rows keep
+faceit_id=NULL — owner unknown — with values/timestamps preserved; no
+account is ever guessed for them, and no legacy-ownership column exists),
+and downgrade/upgrade cycles on disposable databases must preserve the
+rows on both engines while dropping/restoring attribution metadata.
 
 SQLite runs everywhere. PostgreSQL runs when SEEDED_PG_DATABASE_URL is set
 (CI provides it; the local sandbox usually cannot).
@@ -70,30 +72,40 @@ def test_seeded_sqlite_migration(tmp_path):
     _alembic(url, "upgrade", "head")
 
     conn = sqlite3.connect(db_path)
-    users = conn.execute(
-        "SELECT id, legacy_faceit_id FROM users ORDER BY id"
-    ).fetchall()
-    # Owner captured once at migration time; never guessed per row after.
-    assert users == [(1, "faceit-a"), (2, None)]
+    user_cols = [r[1] for r in conn.execute("PRAGMA table_info(users)")]
+    # There is no legacy-ownership mechanism: unattributed history is
+    # never assigned to the migration-time linked account (or any other).
+    assert "legacy_faceit_id" not in user_cols
     rows = conn.execute(
-        "SELECT user_id, faceit_id, dedupe_key FROM snapshots ORDER BY id"
+        "SELECT user_id, faceit_id, dedupe_key, elo, recorded_at"
+        " FROM snapshots ORDER BY id"
     ).fetchall()
-    assert all(faceit_id is None for _uid, faceit_id, _key in rows)
-    keys = [key for _uid, _fid, key in rows]
+    # Values and timestamps preserved byte-for-byte; owner stays unknown.
+    assert [(r[0], r[3]) for r in rows] == [(1, 1000), (1, 1005), (2, 700)]
+    assert all(faceit_id is None for _uid, faceit_id, _k, _e, _t in rows)
+    keys = [key for _uid, _fid, key, _e, _t in rows]
     assert keys[0].startswith("1:legacy:")
     assert keys[1].startswith("1:legacy:") and keys[1].endswith(f":dup{2}")
     assert keys[2].startswith("2:legacy:")
     conn.close()
 
-    # Downgrade preserves the snapshot rows and drops only 0002's columns;
-    # upgrading again restores the same policy state.
+    # Downgrade (disposable test database only) preserves the rows and
+    # drops only 0002's attribution metadata; re-upgrading restores the
+    # columns — with attribution permanently unknown for legacy rows.
     _alembic(url, "downgrade", "0001")
     conn = sqlite3.connect(db_path)
-    assert conn.execute("SELECT COUNT(*) FROM snapshots").fetchone()[0] == 3
-    user_cols = [r[1] for r in conn.execute("PRAGMA table_info(users)")]
-    assert "legacy_faceit_id" not in user_cols
+    assert conn.execute(
+        "SELECT elo FROM snapshots ORDER BY id"
+    ).fetchall() == [(1000,), (1005,), (700,)]
+    snap_cols = [r[1] for r in conn.execute("PRAGMA table_info(snapshots)")]
+    assert "faceit_id" not in snap_cols and "dedupe_key" not in snap_cols
     conn.close()
     _alembic(url, "upgrade", "head")
+    conn = sqlite3.connect(db_path)
+    assert conn.execute(
+        "SELECT COUNT(*) FROM snapshots WHERE faceit_id IS NOT NULL"
+    ).fetchone()[0] == 0
+    conn.close()
 
 
 @pytest.mark.skipif(not PG_URL, reason="SEEDED_PG_DATABASE_URL not set")
@@ -124,15 +136,23 @@ def test_seeded_postgres_migration():
     _alembic(PG_URL, "upgrade", "head")
 
     with engine.connect() as conn:
-        assert conn.execute(
-            text("SELECT legacy_faceit_id FROM users WHERE id = 1")
-        ).scalar() == "faceit-a"
+        user_cols = {
+            r[0]
+            for r in conn.execute(
+                text(
+                    "SELECT column_name FROM information_schema.columns"
+                    " WHERE table_name = 'users'"
+                )
+            )
+        }
+        assert "legacy_faceit_id" not in user_cols
         rows = conn.execute(
             text(
-                "SELECT faceit_id, dedupe_key FROM snapshots ORDER BY id"
+                "SELECT faceit_id, dedupe_key, elo FROM snapshots ORDER BY id"
             )
         ).fetchall()
-        assert all(faceit_id is None for faceit_id, _key in rows)
+        assert [r[2] for r in rows] == [1000, 1005]
+        assert all(faceit_id is None for faceit_id, _key, _elo in rows)
         assert rows[0][1].startswith("1:legacy:")
         assert rows[1][1].endswith(":dup2")
 

@@ -98,3 +98,105 @@ def test_access_log_filter_leaves_other_paths_unchanged():
     record = _access_record(path)
     assert AuthAccessLogFilter().filter(record) is True
     assert record.args[2] == path
+
+
+# --- SQLAlchemy parameter hygiene (round-2 review) ---
+
+from datetime import datetime, timedelta, timezone
+
+from fastapi.testclient import TestClient
+from sqlalchemy.exc import IntegrityError
+
+from app.main import app, buckets, database_error_handler
+from app.models import database as database_module
+from app.models.database import Session as SessionRow
+from app.models.database import User, db_session
+
+
+def test_sqlalchemy_logging_is_configured_to_hide_parameters():
+    # Engine/pool loggers print bound parameters at INFO/DEBUG; they are
+    # pinned to WARNING and echo is off with hide_parameters on, so no
+    # session/CSRF-adjacent value can reach the logs through SQLAlchemy.
+    assert logging.getLogger("sqlalchemy.engine").level == logging.WARNING
+    assert logging.getLogger("sqlalchemy.pool").level == logging.WARNING
+    assert database_module.engine.echo is False
+    assert database_module.engine.hide_parameters is True
+
+
+@pytest.mark.asyncio
+async def test_database_error_handler_never_echoes_parameters(caplog):
+    secret = "csrf-secret-that-must-not-leak"
+    error = IntegrityError(
+        "INSERT INTO sessions (token_hash, user_id, csrf) VALUES (?, ?, ?)",
+        {"csrf": secret},
+        Exception("UNIQUE constraint failed"),
+    )
+    assert secret in str(error)  # the raw exception really would leak it
+    with caplog.at_level(logging.WARNING):
+        response = await database_error_handler(None, error)
+    assert response.status_code == 500
+    assert secret not in response.body.decode()
+    assert "IntegrityError" in caplog.text  # class name only is logged
+    assert secret not in caplog.text
+
+
+class _FailingSession:
+    """Minimal stand-in whose commit raises a parameter-bearing DB error."""
+
+    def get(self, model, _pk):
+        if model.__name__ == "Session":
+            return SessionRow(
+                token_hash="x",
+                user_id=1,
+                csrf="csrf-ok",
+                expires=datetime.now(timezone.utc) + timedelta(hours=1),
+            )
+        return User(
+            id=1,
+            steam_id="76561198000000000",
+            nickname="Test",
+            faceit_id=None,
+            settings={},
+        )
+
+    def add(self, _obj):
+        pass
+
+    def commit(self):
+        raise IntegrityError(
+            "UPDATE users SET faceit_id = ? WHERE id = ?",
+            {"csrf": "csrf-secret-that-must-not-leak"},
+            Exception("boom"),
+        )
+
+
+def test_database_failure_at_endpoint_returns_generic_500(monkeypatch, caplog):
+    # Failure injection through a real endpoint: the DB error (whose text
+    # embeds a CSRF-shaped parameter) must surface neither in the response
+    # nor in any log line.
+    from app.services.faceit import players
+
+    async def lookup(_steam_id):
+        return {"player_id": "faceit-a"}
+
+    monkeypatch.setattr(players, "by_steam", lookup)
+
+    def override():
+        yield _FailingSession()
+
+    app.dependency_overrides[db_session] = override
+    buckets.clear()
+    try:
+        with TestClient(app) as client:
+            client.cookies.set("cs2_session", "token")
+            with caplog.at_level(logging.WARNING):
+                response = client.post(
+                    "/v1/accounts/faceit", headers={"x-csrf-token": "csrf-ok"}
+                )
+    finally:
+        app.dependency_overrides.clear()
+    assert response.status_code == 500
+    assert response.json() == {"detail": "Database error"}
+    assert "csrf-secret-that-must-not-leak" not in response.text
+    assert "csrf-secret-that-must-not-leak" not in caplog.text
+    assert "faceit_id" not in caplog.text  # no SQL text either

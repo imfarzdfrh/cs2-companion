@@ -3,16 +3,19 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
-from sqlalchemy.pool import StaticPool
 from app.main import app, buckets
 from app.models.database import Base, User, Session, db_session
 from app.api.security import digest
 
 
 @pytest.fixture
-def client():
+def client(tmp_path, monkeypatch):
+    # File-backed (not shared-memory) so the stats endpoint's
+    # worker-thread recording session and the request session use
+    # independent connections, exactly as in production.
     engine = create_engine(
-        "sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool
+        f"sqlite:///{tmp_path / 'api.db'}",
+        connect_args={"check_same_thread": False, "timeout": 30},
     )
     Base.metadata.create_all(engine)
     factory = sessionmaker(engine)
@@ -35,6 +38,8 @@ def client():
             yield db
 
     app.dependency_overrides[db_session] = override
+    # /v1/stats records via a worker-thread session from SessionLocal.
+    monkeypatch.setattr("app.main.SessionLocal", factory)
     buckets.clear()
     with TestClient(app) as client:
         yield client

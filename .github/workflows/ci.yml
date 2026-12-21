@@ -37,6 +37,9 @@ jobs:
         env:
           # Enables the seeded PostgreSQL migration test (skipped without it).
           SEEDED_PG_DATABASE_URL: postgresql+psycopg://companion:test-only@localhost:5432/companion
+          # Enables the real-PostgreSQL concurrency tests (skipped without it);
+          # they create and drop their own ephemeral databases.
+          PG_TEST_DATABASE_URL: postgresql+psycopg://companion:test-only@localhost:5432/companion
       - run: alembic upgrade head && alembic downgrade base && alembic upgrade head
         working-directory: backend
         env:
