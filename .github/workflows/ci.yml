@@ -32,8 +32,14 @@ jobs:
         with: {python-version: '3.12'}
       - run: pip install -r requirements.lock.txt
         working-directory: backend
-      - run: pytest -q
+      - name: Run backend tests (surface failures as annotations)
         working-directory: backend
+        run: |
+          set -o pipefail
+          pytest -q 2>&1 | tee /tmp/pytest-output.txt
+          grep -E "^(FAILED|ERROR)" /tmp/pytest-output.txt | while IFS= read -r line; do
+            echo "::error title=Backend test failure::$line"
+          done
         env:
           # Enables the seeded PostgreSQL migration test (skipped without it).
           SEEDED_PG_DATABASE_URL: postgresql+psycopg://companion:test-only@localhost:5432/companion
