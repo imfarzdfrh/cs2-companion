@@ -210,3 +210,28 @@ async def test_map_segments_keep_only_scalar_stats(monkeypatch):
             "stats": {"Matches": "12", "Win Rate %": "57"},
         }
     ]
+
+
+def test_player_game_fields_are_strictly_validated():
+    from fastapi import HTTPException as FastAPIHTTPException
+    from app.services.faceit.players import validate
+
+    def payload(**game):
+        return {"player_id": "p", "nickname": "P", "games": {"cs2": game}}
+
+    ok = validate(payload(skill_level=8, faceit_elo=1842))
+    assert ok["games"]["cs2"] == {"skill_level": 8, "faceit_elo": 1842}
+    assert validate(payload(skill_level=10, faceit_elo=0))["games"]["cs2"]["skill_level"] == 10
+
+    for bad in (
+        {"faceit_elo": "1842"},
+        {"faceit_elo": 1842.0},
+        {"faceit_elo": True},
+        {"faceit_elo": -1},
+        {"skill_level": 11},
+        {"skill_level": "8"},
+        {"skill_level": 8.0},
+    ):
+        with pytest.raises(FastAPIHTTPException) as error:
+            validate(payload(**bad))
+        assert error.value.status_code == 502

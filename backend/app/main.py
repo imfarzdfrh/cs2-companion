@@ -9,7 +9,7 @@ from fastapi import FastAPI, Depends, HTTPException, Request, Query
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import RedirectResponse, JSONResponse
 from pydantic import BaseModel, Field
-from sqlalchemy import select, text, delete
+from sqlalchemy import or_, select, text, delete
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session as DBSession
 from app.core.config import settings
@@ -292,10 +292,16 @@ def snapshots(
     # Only the currently linked account's history is attributable to the
     # user-facing chart. With no linked account there is nothing to show;
     # rows for a previously linked account reappear if it is relinked.
+    # Pre-migration rows (faceit_id NULL) are included only while the
+    # account that owned them at migration time (legacy_faceit_id) is the
+    # linked one — they are never reassigned to a different account.
     if not user.faceit_id:
         return []
+    visibility = [Snapshot.faceit_id == user.faceit_id]
+    if user.legacy_faceit_id == user.faceit_id:
+        visibility.append(Snapshot.faceit_id.is_(None))
     query = select(Snapshot).where(
-        Snapshot.user_id == user.id, Snapshot.faceit_id == user.faceit_id
+        Snapshot.user_id == user.id, or_(*visibility)
     )
     if days:
         query = query.where(

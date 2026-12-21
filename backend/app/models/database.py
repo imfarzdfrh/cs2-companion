@@ -1,6 +1,7 @@
 from datetime import datetime, timezone
 from sqlalchemy import (
     create_engine,
+    event,
     String,
     Integer,
     Boolean,
@@ -29,6 +30,13 @@ class User(Base):
     avatar: Mapped[str] = mapped_column(String(500), default="")
     faceit_id: Mapped[str | None] = mapped_column(
         String(100), nullable=True, index=True
+    )
+    # FACEIT account linked at the time of the 0002 migration. Pre-migration
+    # snapshots have faceit_id=NULL (owner unknown); they are only ever shown
+    # when this still equals the currently linked account. Never retro-guessed
+    # per snapshot row.
+    legacy_faceit_id: Mapped[str | None] = mapped_column(
+        String(100), nullable=True
     )
     settings: Mapped[dict] = mapped_column(JSON, default=dict)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
@@ -72,7 +80,9 @@ class Snapshot(Base):
         ForeignKey("users.id", ondelete="CASCADE"), index=True
     )
     # FACEIT account the ELO was observed for. Snapshots are only ever shown
-    # for the account currently linked to the user.
+    # for the account currently linked to the user. NULL means the row
+    # predates migration 0002; its effective owner is
+    # users.legacy_faceit_id (see elo.has_recent_snapshot / /v1/snapshots).
     faceit_id: Mapped[str | None] = mapped_column(
         String(100), nullable=True, index=True
     )
@@ -96,14 +106,26 @@ class Notification(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
 
 
+_is_sqlite = settings.database_url.startswith("sqlite")
 engine = create_engine(
     settings.database_url,
     connect_args=(
-        {"check_same_thread": False}
-        if settings.database_url.startswith("sqlite")
-        else {}
+        {"check_same_thread": False, "timeout": 30} if _is_sqlite else {}
     ),
 )
+
+if _is_sqlite:
+
+    @event.listens_for(engine, "connect")
+    def _set_sqlite_pragmas(dbapi_connection, _connection_record):
+        # Concurrent writers (stats requests + sync worker) must serialize on
+        # a busy timeout instead of failing with "database is locked"; WAL
+        # additionally lets readers proceed while a write is in flight.
+        cursor = dbapi_connection.cursor()
+        cursor.execute("PRAGMA journal_mode=WAL")
+        cursor.execute("PRAGMA busy_timeout=30000")
+        cursor.execute("PRAGMA synchronous=NORMAL")
+        cursor.close()
 SessionLocal = sessionmaker(bind=engine)
 
 

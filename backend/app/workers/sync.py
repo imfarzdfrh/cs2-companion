@@ -13,32 +13,46 @@ async def sync_once():
         # fresh session, and record_snapshot re-validates the link at
         # insertion time (the account may change during the fetch below).
         targets = db.execute(
-            select(User.id, User.faceit_id, User.settings).where(
-                User.faceit_id.is_not(None)
-            )
+            select(
+                User.id,
+                User.faceit_id,
+                User.legacy_faceit_id,
+                User.settings,
+            ).where(User.faceit_id.is_not(None))
         ).all()
-    for user_id, faceit_id, user_settings in targets:
+    for user_id, faceit_id, legacy_faceit_id, user_settings in targets:
         try:
             with SessionLocal() as db:
-                if has_recent_snapshot(db, user_id, faceit_id):
+                if has_recent_snapshot(
+                    db, user_id, faceit_id, legacy_owner=legacy_faceit_id
+                ):
                     continue
             data = await player(faceit_id)
             elo = data.get("games", {}).get("cs2", {}).get("faceit_elo")
             if not isinstance(elo, int) or isinstance(elo, bool):
                 continue
+
+            def notification(snapshot, _user_id=user_id):
+                return Notification(
+                    user_id=_user_id,
+                    event_id=f"sync:{snapshot.id}",
+                    title="FACEIT statistics synchronized",
+                )
+
             with SessionLocal() as db:
-                snapshot = record_snapshot(db, user_id, faceit_id, elo)
-                if snapshot is not None and (user_settings or {}).get(
-                    "sync_alerts", True
-                ):
-                    db.add(
-                        Notification(
-                            user_id=user_id,
-                            event_id=f"sync:{snapshot.id}",
-                            title="FACEIT statistics synchronized",
-                        )
-                    )
-                    db.commit()
+                # Snapshot + notification persist in one transaction: the
+                # callback runs after flush, before the single commit.
+                record_snapshot(
+                    db,
+                    user_id,
+                    faceit_id,
+                    elo,
+                    before_commit=(
+                        notification
+                        if (user_settings or {}).get("sync_alerts", True)
+                        else None
+                    ),
+                )
         except Exception:
             print(f"Sync failed for internal user {user_id}; retry next interval")
 
