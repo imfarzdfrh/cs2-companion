@@ -37,7 +37,6 @@ def test_uvicorn_serves_and_logs_without_secrets(tmp_path):
         "FACEIT_API_KEY": FACEIT_SECRET,
         "FACEIT_WEBHOOK_SECRET": WEBHOOK_SECRET,
         "SECURE_COOKIES": "false",
-        "DEMO_MODE": "false",
     }
     subprocess.run(
         [sys.executable, "-m", "alembic", "upgrade", "head"],
@@ -80,7 +79,7 @@ def test_uvicorn_serves_and_logs_without_secrets(tmp_path):
             time.sleep(0.25)
 
         caps = httpx.get(base + "/v1/capabilities", timeout=5).json()
-        assert caps["demo"] is False
+        assert "demo" not in caps
         assert caps["faceit"] is True
 
         # Unknown login state: rejected, and the access log must redact it.
@@ -91,7 +90,9 @@ def test_uvicorn_serves_and_logs_without_secrets(tmp_path):
             timeout=5,
             follow_redirects=False,
         )
-        assert rejected.status_code == 400
+        assert rejected.status_code == 307
+        assert rejected.headers["location"].endswith("/welcome?auth_error=invalid")
+        assert STATE_SECRET not in rejected.headers["location"]
 
         login = httpx.get(
             base + "/v1/auth/steam", timeout=5, follow_redirects=False

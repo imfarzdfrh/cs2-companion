@@ -272,14 +272,13 @@ test('load more fires a single request, never duplicates rows, and filters stay 
 type Probe = {
   store: {
     profile: Profile | null
-    demo: boolean
+    authStatus: string
     favorites: string[]
     favoritesReady: boolean
     toast: string
     refreshProfile(): Promise<Profile | null>
     toggleFavorite(id: string): Promise<void>
     api(path: string): Promise<unknown>
-    startDemo(): void
     beginSteamLogin(): void
   }
   router: { push(path: string): Promise<unknown> }
@@ -366,7 +365,7 @@ async function snapshot(page: Page) {
     const { store, navigations } = window.regressionProbe
     return {
       profile: store.profile,
-      demo: store.demo,
+      authStatus: store.authStatus,
       favorites: [...store.favorites],
       favoritesReady: store.favoritesReady,
       toast: store.toast,
@@ -435,7 +434,7 @@ test('late profile refresh after confirmed logout cannot restore identity', asyn
     expect(await refresh).toBeNull()
     expect(await snapshot(page)).toMatchObject({
       profile: null,
-      demo: false,
+      authStatus: 'anonymous',
       favorites: [],
       savedFavorites: null,
       savedDemo: null,
@@ -474,7 +473,7 @@ test('simultaneous authenticated 401s expire the session only once', async ({ pa
     await expect(page).toHaveURL(/\/welcome$/)
     expect(await snapshot(page)).toMatchObject({
       profile: null,
-      demo: false,
+      authStatus: 'anonymous',
       favorites: [],
       navigations: ['/welcome'],
       savedDemo: null,
@@ -486,12 +485,8 @@ test('simultaneous authenticated 401s expire the session only once', async ({ pa
   }
 })
 
-for (const [transition, status] of [
-  ['logout', 204],
-  ['demo', 204],
-  ['demo', 503],
-] as const) {
-  test(`queued and in-flight favorites are fenced off on ${transition} (late ${status})`, async ({
+for (const status of [204, 503] as const) {
+  test(`queued and in-flight favorites are fenced off on logout (late ${status})`, async ({
     page,
   }) => {
     await routeSession(page)
@@ -505,7 +500,7 @@ for (const [transition, status] of [
     await page.route('**/v1/favorites/*', async (route) => {
       writes.push(route.request().method())
       await pending.promise
-      // A stale failure must not overwrite a new mode's toast either.
+      // A stale failure must not overwrite a new session's toast either.
       if (status === 204) await route.fulfill({ status: 204 })
       else await fulfillJson(route, 503, { detail: 'Old favorite failure' })
     })
@@ -515,70 +510,157 @@ for (const [transition, status] of [
     }, item.id)
     try {
       await expect.poll(() => writes.length).toBe(1)
-      if (transition === 'logout') {
-        await page.getByRole('navigation').getByRole('link', { name: 'Profile' }).click()
-        await page.getByRole('button', { name: 'Sign out' }).click()
-        await expect(page).toHaveURL(/\/welcome$/)
-      } else {
-        // Enter demo without waiting for the old mutation, then mutate the
-        // same item in the new mode. It must not wait on the old queue.
-        await page.evaluate(() => window.regressionProbe.store.startDemo())
-        await expect(page.getByText('DEMO MODE · SAMPLE DATA')).toBeVisible()
-        await page.evaluate((id) => window.regressionProbe.store.toggleFavorite(id), item.id)
-        expect((await snapshot(page)).favorites).toEqual([item.id])
-      }
+      await page.getByRole('navigation').getByRole('link', { name: 'Profile' }).click()
+      await page.getByRole('button', { name: 'Sign out' }).click()
+      await expect(page).toHaveURL(/\/welcome$/)
       pending.release()
       await old
       expect(writes).toEqual(['PUT'])
       const state = await snapshot(page)
       expect(state.profile).toBeNull()
       expect(state.toast).not.toContain('Old favorite failure')
-      if (transition === 'logout') {
-        expect(state).toMatchObject({
-          demo: false,
-          favorites: [],
-          savedDemo: null,
-          savedFavorites: null,
-        })
-      } else {
-        expect(state).toMatchObject({
-          demo: true,
-          favorites: [item.id],
-          savedDemo: 'true',
-          savedFavorites: JSON.stringify([item.id]),
-        })
-      }
+      expect(state).toMatchObject({
+        authStatus: 'anonymous',
+        favorites: [],
+        favoritesReady: false,
+        savedDemo: null,
+        savedFavorites: null,
+      })
+      await expect(page.getByRole('link', { name: 'Continue with Steam' })).toBeVisible()
     } finally {
       pending.release()
     }
   })
 }
 
-test('demo toggles queued before leaving demo do not become authenticated writes', async ({
-  page,
-}) => {
-  await page.addInitScript(() => localStorage.setItem('cs2-demo', 'true'))
+for (const lateStatus of [204, 503] as const) {
+  test(`an account switch never lets the previous account's queued favorites write into the new session (late ${lateStatus})`, async ({
+    page,
+  }) => {
+    let currentUser = 'A'
+    const profileA = { ...profileFixture, steamId: '76561198000000001', csrf: 'csrf-a', nickname: 'Account A' }
+    const profileB = { ...profileFixture, steamId: '76561198000000002', csrf: 'csrf-b', nickname: 'Account B' }
+    await page.route('**/v1/me', (route) =>
+      fulfillJson(route, 200, currentUser === 'A' ? profileA : profileB)
+    )
+    await page.route(
+      (url) => url.pathname === '/v1/favorites',
+      (route) => fulfillJson(route, 200, [])
+    )
+    await routeCatalog(page)
+    await page.route('**/v1/auth/logout', (route) => route.fulfill({ status: 204 }))
+
+    const writes: { csrf: string; method: string }[] = []
+    const firstPutGate = deferred()
+    const oldPutSettled = deferred()
+    await page.route('**/v1/favorites/*', async (route) => {
+      const csrf = route.request().headers()['x-csrf-token'] ?? ''
+      writes.push({ csrf, method: route.request().method() })
+      if (csrf === 'csrf-a') {
+        await firstPutGate.promise
+        try {
+          if (lateStatus === 204) await route.fulfill({ status: 204 })
+          else await fulfillJson(route, 503, { detail: 'Old favorite failure' })
+        } catch {
+          // Old request's browser context navigated away — server attempt still tracked.
+        }
+        oldPutSettled.release()
+        return
+      }
+      await route.fulfill({ status: 204 })
+    })
+
+    await page.goto('/inventory')
+    await installProbe(page)
+    await expect(page.getByRole('button', { name: 'Add favorite' })).toBeVisible()
+
+    const oldWrites = page.evaluate((id) => {
+      const { store } = window.regressionProbe
+      return Promise.all([store.toggleFavorite(id), store.toggleFavorite(id)])
+    }, item.id)
+    try {
+      await expect.poll(() => writes.length).toBe(1)
+
+      // Sign out of account A, then sign in to account B through a fresh Steam session load.
+      await page.getByRole('navigation').getByRole('link', { name: 'Profile' }).click()
+      await page.getByRole('button', { name: 'Sign out' }).click()
+      await expect(page).toHaveURL(/\/welcome$/)
+      currentUser = 'B'
+      await page.goto('/inventory')
+      await expect(page.getByRole('button', { name: 'Add favorite' })).toBeVisible()
+
+      // Account B toggles the same item while A's write is still stuck in flight.
+      // B must NOT wait on A's pendingFavoriteToggles queue.
+      await page.getByRole('button', { name: 'Add favorite' }).click()
+      await expect(page.getByRole('button', { name: 'Remove favorite' })).toBeVisible()
+
+      firstPutGate.release()
+      await oldPutSettled.promise
+      await oldWrites.catch(() => {})
+
+      expect(writes).toEqual([
+        { csrf: 'csrf-a', method: 'PUT' },
+        { csrf: 'csrf-b', method: 'PUT' },
+      ])
+      // B's own toggle is still the only active favorite on B's screen.
+      await expect(page.getByRole('button', { name: 'Remove favorite' })).toBeVisible()
+      await page.getByRole('button', { name: 'Favorites', exact: true }).click()
+      await expect(page.locator('.catalog-row')).toHaveCount(1)
+      expect(await page.evaluate(() => localStorage.getItem('cs2-favorites'))).toBeNull()
+      expect(await page.evaluate(() => localStorage.getItem('cs2-demo'))).toBeNull()
+    } finally {
+      firstPutGate.release()
+    }
+  })
+}
+
+test('toggles queued during hydration are fenced off when beginning Steam login', async ({ page }) => {
+  await page.route('**/v1/me', (route) => fulfillJson(route, 200, profileFixture))
+  await routeCatalog(page)
+  const hydration = deferred()
+  let hydrationRequested = false
+  await page.route('**/v1/favorites', async (route) => {
+    hydrationRequested = true
+    await hydration.promise
+    await fulfillJson(route, 200, ['late-server-item'])
+  })
   const writes: string[] = []
   await page.route('**/v1/favorites/*', (route) => {
     writes.push(route.request().method())
     return route.fulfill({ status: 204 })
   })
+
   await page.goto('/inventory')
   await installProbe(page)
-  await page.evaluate(async (id) => {
+  await expect(page.getByRole('button', { name: 'Toggle favorite' })).toBeVisible()
+  const queued = page.evaluate((id) => {
     const { store } = window.regressionProbe
-    const old = [store.toggleFavorite(id), store.toggleFavorite(id)]
-    store.beginSteamLogin()
-    await Promise.all(old)
+    return Promise.all([store.toggleFavorite(id), store.toggleFavorite(id)])
   }, item.id)
-  expect(writes).toEqual([])
-  expect(await snapshot(page)).toMatchObject({
-    profile: null,
-    demo: false,
-    favorites: [],
-    savedDemo: null,
-    savedFavorites: null,
-  })
+  try {
+    await expect.poll(() => hydrationRequested).toBe(true)
+    await expect
+      .poll(() =>
+        page.evaluate(
+          (key) => window.regressionProbe.started.filter((l) => l === key).length,
+          'toggleFavorite:' + item.id
+        )
+      )
+      .toBe(2)
+    expect(writes).toEqual([])
+
+    await page.evaluate(() => window.regressionProbe.store.beginSteamLogin())
+    hydration.release()
+    await queued
+
+    expect(writes).toEqual([])
+    const state = await snapshot(page)
+    expect(state.profile).toBeNull()
+    expect(state.favorites).toEqual([])
+    expect(state.favoritesReady).toBe(false)
+  } finally {
+    hydration.release()
+  }
 })
 
 test('failed hydration blocks writes; retry uses existing server favorites', async ({ page }) => {

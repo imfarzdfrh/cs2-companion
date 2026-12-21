@@ -7,7 +7,7 @@ from urllib.parse import parse_qs, urlparse
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, select
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
@@ -134,6 +134,47 @@ def _mock_steam_success(monkeypatch):
     monkeypatch.setattr(profiles, "profile", profile)
 
 
+def test_non_ascii_session_token_and_csrf_do_not_raise_type_error(api):
+    client, factory = api
+    client.cookies.clear()
+    with factory() as db:
+        user = User(steam_id="76561198000000099")
+        db.add(user)
+        db.flush()
+        db.add(
+            Session(
+                token_hash=digest("valid-cookie"),
+                user_id=user.id,
+                csrf="ascii-csrf",
+                expires=datetime.now(timezone.utc) + timedelta(hours=1),
+            )
+        )
+        db.commit()
+
+    bad_cookie = client.get(
+        "/v1/me",
+        headers=[(b"cookie", b"cs2_session=snowman-\xe2\x98\x83")],
+    )
+    assert bad_cookie.status_code == 401
+
+    # Valid ASCII cookie + non-ASCII latin-1 CSRF header bytes must reach
+    # compare_digest via UTF-8 bytes and fail closed with 403 (never TypeError).
+    bad_csrf = client.post(
+        "/v1/auth/logout",
+        headers=[
+            (b"cookie", b"cs2_session=valid-cookie"),
+            (b"x-csrf-token", b"csrf-\xe2\x98\x83"),
+        ],
+    )
+    assert bad_csrf.status_code == 403
+    assert (
+        client.get(
+            "/v1/me", headers={"Cookie": "cs2_session=valid-cookie"}
+        ).status_code
+        == 200
+    )
+
+
 def test_session_cookie_secure_in_https_mode(api, monkeypatch):
     client, _factory = api
     monkeypatch.setattr(main_module.settings, "secure_cookies", True)
@@ -154,6 +195,16 @@ def test_session_cookie_secure_in_https_mode(api, monkeypatch):
     assert "SameSite=lax" in parts
 
 
+def _assert_login_failure_redirect(response, reason):
+    assert response.status_code == 307
+    target = urlparse(response.headers["location"])
+    assert target.netloc == urlparse(settings.mobile_url).netloc
+    assert target.path == "/welcome"
+    assert parse_qs(target.query) == {"auth_error": [reason]}
+    cookie_headers = response.headers.get_list("set-cookie")
+    assert not any(line.startswith("cs2_session=") for line in cookie_headers)
+
+
 def test_steam_callback_rejects_expired_state(api):
     client, factory = api
     with factory() as db:
@@ -165,31 +216,61 @@ def test_steam_callback_rejects_expired_state(api):
         )
         db.commit()
     client.cookies.set("cs2_login", "expired-state")
-    response = client.get("/v1/auth/steam/callback?state=expired-state")
-    assert response.status_code == 400
+    response = client.get(
+        "/v1/auth/steam/callback?state=expired-state", follow_redirects=False
+    )
+    _assert_login_failure_redirect(response, "expired")
+    assert client.get("/v1/me").status_code == 401
+    with factory() as db:
+        assert db.get(LoginState, digest("expired-state")) is None
 
 
-def test_steam_callback_rejects_cookie_mismatch(api):
-    client, _factory = api
+def test_steam_callback_rejects_cookie_mismatch_without_consuming_victim_state(api):
+    client, factory = api
     state = _begin_login(client)
     client.cookies.set("cs2_login", "tampered-value")
-    response = client.get(f"/v1/auth/steam/callback?state={state}")
-    assert response.status_code == 400
+    response = client.get(
+        f"/v1/auth/steam/callback?state={state}", follow_redirects=False
+    )
+    _assert_login_failure_redirect(response, "invalid")
+    # A cross-site/mismatched link must neither consume the real in-flight login
+    # state nor clear the browser's real login-state cookie.
+    assert _cookie_parts(response, "cs2_login") == []
+    with factory() as db:
+        assert db.get(LoginState, digest(state)) is not None
+    assert client.get("/v1/me").status_code == 401
+
+
+def test_steam_callback_handles_non_ascii_state_without_server_error(api):
+    client, _factory = api
+    response = client.get(
+        "/v1/auth/steam/callback?state=%E2%98%83", follow_redirects=False
+    )
+    _assert_login_failure_redirect(response, "invalid")
 
 
 def test_steam_state_consumed_even_when_verification_fails(api, monkeypatch):
     from fastapi import HTTPException
     from app.services.steam import auth
 
-    client, _factory = api
+    client, factory = api
+    session_count_before = 0
+    with factory() as db:
+        session_count_before = len(db.scalars(select(Session)).all())
 
     async def failing_verify(params, return_to):
         raise HTTPException(502, "Steam verification unavailable")
 
     monkeypatch.setattr(auth, "verify", failing_verify)
     state = _begin_login(client)
-    first = client.get(f"/v1/auth/steam/callback?state={state}")
-    assert first.status_code == 502
+    first = client.get(
+        f"/v1/auth/steam/callback?state={state}", follow_redirects=False
+    )
+    _assert_login_failure_redirect(first, "unavailable")
     # The state row was consumed before network verification: no replay.
-    second = client.get(f"/v1/auth/steam/callback?state={state}")
-    assert second.status_code == 400
+    second = client.get(
+        f"/v1/auth/steam/callback?state={state}", follow_redirects=False
+    )
+    _assert_login_failure_redirect(second, "invalid")
+    with factory() as db:
+        assert len(db.scalars(select(Session)).all()) == session_count_before

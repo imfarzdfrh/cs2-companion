@@ -164,23 +164,6 @@ small,
   top: 9px;
   right: 11px;
 }
-.demo-strip {
-  margin: 0 22px 22px;
-  padding: 9px 0;
-  border-block: 1px solid var(--border);
-  font-size: 8px;
-  letter-spacing: 1px;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  color: var(--muted);
-}
-.demo-strip a {
-  margin-left: auto;
-  letter-spacing: 0;
-  color: var(--gold);
-  font-size: 9px;
-}
 .status-dot {
   width: 5px;
   height: 5px;
@@ -1147,31 +1130,6 @@ body {
   transition: background-color 180ms ease, color 180ms ease;
 }
 .icon-button i { display: none; }
-.demo-strip,
-.connection-strip {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin: 0 18px 16px;
-  min-height: 38px;
-  padding: 8px 0;
-  border-block: 1px solid var(--border);
-  color: var(--muted);
-  font-size: 9px;
-  letter-spacing: .5px;
-}
-.demo-strip a,
-.connection-strip a {
-  min-height: 36px;
-  display: inline-flex;
-  align-items: center;
-  margin-left: auto;
-  color: var(--gold);
-  font-size: 10px;
-  letter-spacing: 0;
-  white-space: nowrap;
-}
-.connection-strip { color: #d5a96c; }
 .status-dot { flex: 0 0 6px; }
 main { min-width: 0; }
 .page {
@@ -1373,7 +1331,6 @@ select { min-height: 48px; font-size: 16px; }
   border-radius: 50%;
   animation: boot-spin 850ms linear infinite;
 }
-.connection-strip .status-dot { background: #d5a96c; }
 .welcome {
   display: flex;
   flex-direction: column;
@@ -1477,7 +1434,6 @@ select { min-height: 48px; font-size: 16px; }
 @media (max-width: 360px) {
   .page { padding-inline: 15px; }
   .app-header { padding-inline: 15px; }
-  .demo-strip, .connection-strip { margin-inline: 15px; font-size: 8px; }
   .modes { gap: 5px; }
   .modes button { min-height: 76px; }
   .modes span { font-size: 8px; }
@@ -1595,11 +1551,7 @@ select { min-height: 48px; font-size: 16px; }
 .steam-button { min-height: 58px; display: flex; align-items: center; gap: 14px; padding: 0 17px; border: 1px solid #4b7aa3; border-radius: 10px; background: linear-gradient(110deg, #1a4166, #285e88 70%, #3477a5); color: white; box-shadow: 0 9px 25px #0005, inset 0 1px #ffffff1f; font-size: 14px; font-weight: 750; }
 .steam-button span { flex: 1; }.steam-icon { width: 26px; height: 26px; flex: none; }
 .login-secure { display: flex; justify-content: center; align-items: center; gap: 6px; margin-top: 12px; font-size: 10px; color: #969a9a; }
-.login-divider { display: flex; align-items: center; gap: 12px; margin: 19px 0 10px; color: #666b6b; font-size: 9px; letter-spacing: 1px; }
-.login-divider span { height: 1px; flex: 1; background: #ffffff18; }
-.demo-button { display: flex; align-items: center; justify-content: center; gap: 8px; width: 100%; min-height: 43px; color: #ddd6ca; font-size: 12px; font-weight: 650; }
-.demo-button svg { color: #d9a259; }
-.login-disclaimer { margin-top: 15px; text-align: center; color: #747876; font-size: 9px; line-height: 1.5; }
+.login-disclaimer { margin-top: 22px; text-align: center; color: #747876; font-size: 9px; line-height: 1.5; }
 .login-content .offline-notice { margin-bottom: 14px; }
 @keyframes login-mark-in { from { opacity: 0; transform: translateY(12px) scale(.96); } to { opacity: 1; transform: translateY(0) scale(1); } }
 @media (max-height: 700px) { .login-hero { min-height: 185px; } .hero-mark-wrap { width: 110px; } .hero-orbit { width: 175px; height: 175px; } .orbit-two { width: 230px; height: 230px; } .hero-caption { bottom: 3%; } .login-description { margin-bottom: 16px; } .login-content h1 { font-size: 32px; } }
@@ -1642,7 +1594,6 @@ select { min-height: 48px; font-size: 16px; }
 .header-brand-copy b i { color: var(--gold); font-style: normal; }
 .header-brand-copy small { color: var(--muted); font-size: 7px; letter-spacing: 1.3px; font-weight: 700; line-height: 1; }
 .app-header > .icon-button { border: 1px solid var(--border); background: var(--surface); border-radius: 8px; }
-.demo-strip, .connection-strip { margin-bottom: 14px; border-top: 0; font-size: 9px; letter-spacing: .7px; }
 .page { padding-top: 10px; }
 .dashboard-intro { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin: 5px 0 21px; }
 .dashboard-overline { display: flex; align-items: center; gap: 7px; color: var(--gold); font-size: 9px; font-weight: 800; letter-spacing: 1.45px; }
@@ -1716,3 +1667,31 @@ select { min-height: 48px; font-size: 16px; }
 .elo-change small { display: block; margin-top: 3px; font-size: 9px; color: var(--muted); font-weight: 500; }
 .chart-dates { display: flex; justify-content: space-between; gap: 8px; color: var(--muted); font-size: 10px; margin-bottom: 14px; }
 .chart-empty { padding-block: 25px; }
+
+/* Session gate splash, connection error and Steam sign-in states */
+.splash-inner { display: flex; flex-direction: column; align-items: center; gap: 14px; color: #d8a25a; text-align: center; padding: 24px; }
+.splash-label { font-weight: 800; letter-spacing: 2.5px; font-size: 13px; color: #e9d8b8; }
+.splash-progress { width: 108px; height: 2px; border-radius: 2px; background: #ffffff12; overflow: hidden; position: relative; }
+.splash-progress span { position: absolute; inset-block: 0; width: 42%; border-radius: 2px; background: linear-gradient(90deg, transparent, #f2a633); animation: session-progress 1.2s ease-in-out infinite; }
+.splash-note { color: #8b95a5; font-size: 11px; letter-spacing: .3px; }
+@keyframes session-progress { 0% { left: -45%; } 100% { left: 105%; } }
+@media (prefers-reduced-motion: reduce) { .splash-progress span { animation: none; left: 0; width: 100%; } }
+
+.session-error-wrap { min-height: 100svh; display: flex; align-items: center; justify-content: center; padding: calc(28px + env(safe-area-inset-top, 0px)) 22px 28px; background: radial-gradient(ellipse 90% 45% at 50% 25%, #28364b40, transparent 75%), #0c111b; }
+.session-error { width: 100%; max-width: 360px; padding: 24px 22px; text-align: left; border-color: color-mix(in srgb, var(--gold) 30%, transparent); }
+.session-error .eyebrow { margin-bottom: 8px; }
+.session-error h1 { font-size: 26px; margin: 8px 0 10px; line-height: 1.15; }
+.session-error p { color: var(--muted); line-height: 1.6; font-size: 13px; margin-bottom: 20px; }
+.session-error .button { width: 100%; min-height: 48px; }
+.session-error .session-error-detail { margin: 12px 0 0; font-size: 11px; color: #777f8b; overflow-wrap: anywhere; }
+
+.faceit-empty { margin-block: 14px; padding: 28px 18px; }
+.faceit-empty h2 { margin: 6px 0 8px; }
+.faceit-empty p { max-width: 34ch; margin: 0 auto 18px; color: var(--muted); }
+.faceit-matches-note { padding: 22px 14px; }
+
+.login-error { margin-bottom: 14px; padding: 11px 13px; border: 1px solid #e06c5d55; border-radius: 10px; background: #e06c5d18; color: #ffb4a9; font-size: 12px; line-height: 1.45; }
+.steam-button-pending { opacity: .88; }
+.steam-spinner { width: 18px; height: 18px; flex: none; border: 2px solid #ffffff44; border-top-color: #ffffff; border-radius: 50%; animation: steam-spin .8s linear infinite; }
+@keyframes steam-spin { to { transform: rotate(360deg); } }
+.login-progress { margin: 10px 0 0; text-align: center; font-size: 12px; color: #d8a25a; }

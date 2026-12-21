@@ -1,11 +1,11 @@
 import asyncio
-import hashlib
 import json
 import logging
 import secrets
 import time
 from collections import defaultdict, deque
 from datetime import datetime, timedelta, timezone
+from urllib.parse import urlencode
 from fastapi import FastAPI, Depends, HTTPException, Request, Query
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import RedirectResponse, JSONResponse
@@ -132,7 +132,6 @@ def health(db: DBSession = Depends(db_session)):
 @app.get("/v1/capabilities")
 def capabilities():
     return {
-        "demo": settings.demo_mode,
         "steam": True,
         "faceit": bool(settings.faceit_api_key),
         "inventory": "catalog-only",
@@ -141,18 +140,49 @@ def capabilities():
     }
 
 
+def _app_origin(value: str) -> str:
+    return value.rstrip("/")
+
+
+def _steam_callback_url(state: str) -> str:
+    query = urlencode({"state": state})
+    return f"{_app_origin(settings.app_base_url)}/v1/auth/steam/callback?{query}"
+
+
+def _steam_login_failure(
+    error_code: str, clear_login_cookie: bool = False
+) -> RedirectResponse:
+    """Return to the Steam login screen with an allowlisted, non-sensitive code.
+
+    Browser OpenID callbacks arrive through top-level navigation, so failures
+    belong on the login page rather than on a raw JSON error document. Only a
+    fixed reason code is placed in the URL; state, cookies and OpenID parameters
+    are never echoed. The pre-existing session cookie is intentionally left
+    untouched here so an unsolicited forged callback cannot force a logout.
+    """
+    url = f"{_app_origin(settings.mobile_url)}/welcome?{urlencode({'auth_error': error_code})}"
+    response = RedirectResponse(url)
+    if clear_login_cookie:
+        response.delete_cookie("cs2_login", path="/")
+    return response
+
+
 @app.get("/v1/auth/steam")
 def steam_login(db: DBSession = Depends(db_session)):
+    now = datetime.now(timezone.utc)
+    # Opportunistically remove expired login states while issuing a fresh one.
+    db.execute(delete(LoginState).where(LoginState.expires <= now))
     state = secrets.token_urlsafe(32)
     db.add(
         LoginState(
             token_hash=digest(state),
-            expires=datetime.now(timezone.utc) + timedelta(minutes=5),
+            expires=now + timedelta(minutes=5),
         )
     )
     db.commit()
-    callback = settings.app_base_url + "/v1/auth/steam/callback?state=" + state
-    response = RedirectResponse(auth.login_url(callback, settings.app_base_url + "/"))
+    callback = _steam_callback_url(state)
+    realm = f"{_app_origin(settings.app_base_url)}/"
+    response = RedirectResponse(auth.login_url(callback, realm))
     response.set_cookie(
         "cs2_login",
         state,
@@ -160,6 +190,7 @@ def steam_login(db: DBSession = Depends(db_session)):
         secure=settings.secure_cookies,
         samesite="lax",
         max_age=300,
+        path="/",
     )
     return response
 
@@ -168,47 +199,82 @@ def steam_login(db: DBSession = Depends(db_session)):
 async def steam_callback(request: Request, db: DBSession = Depends(db_session)):
     params = dict(request.query_params)
     state = params.get("state", "")
-    saved = db.get(LoginState, digest(state))
-    if (
-        not saved
-        or not secrets.compare_digest(state, request.cookies.get("cs2_login", ""))
-        or utc(saved.expires) < datetime.now(timezone.utc)
-    ):
-        raise HTTPException(400, "Login expired; try again")
-    # Consume before network verification: a callback may only be used once.
+    saved = db.get(LoginState, digest(state)) if state and len(state) <= 256 else None
+    cookie_state = request.cookies.get("cs2_login", "")
+    now = datetime.now(timezone.utc)
+    if not saved:
+        return _steam_login_failure("invalid")
+    if utc(saved.expires) <= now:
+        # Expired states can never be used; clean up this user's stale row.
+        db.delete(saved)
+        db.commit()
+        return _steam_login_failure("expired", clear_login_cookie=True)
+    # Hash before constant-time comparison so arbitrary non-ASCII query input
+    # cannot raise TypeError (and state comparisons never short-circuit early).
+    if not secrets.compare_digest(digest(state), digest(cookie_state)):
+        # Do not consume someone else's state on a cookie mismatch.
+        return _steam_login_failure("invalid")
+    # Consume atomically and before network verification: a callback may only
+    # be used once, even when two identical callbacks race concurrently.
     result = db.execute(
         delete(LoginState).where(LoginState.token_hash == digest(state))
     )
     db.commit()
     if result.rowcount != 1:
-        raise HTTPException(400, "Login already consumed")
-    steam_id = await auth.verify(
-        params, settings.app_base_url + "/v1/auth/steam/callback?state=" + state
-    )
+        return _steam_login_failure("invalid", clear_login_cookie=True)
+
+    if params.get("openid.mode") == "cancel":
+        return _steam_login_failure("cancelled", clear_login_cookie=True)
+
+    try:
+        steam_id = await auth.verify(params, _steam_callback_url(state))
+    except HTTPException as error:
+        if error.status_code == 401:
+            code = "failed"
+        elif error.status_code in {502, 503}:
+            code = "unavailable"
+        else:
+            code = "invalid"
+        return _steam_login_failure(code, clear_login_cookie=True)
+
     user = db.scalar(select(User).where(User.steam_id == steam_id))
     if not user:
         user = User(steam_id=steam_id)
         db.add(user)
     try:
         info = await profiles.profile(steam_id)
-        user.nickname = info.get("personaname", "Player")
-        user.avatar = info.get("avatarfull", "")
+        nickname = info.get("personaname")
+        if isinstance(nickname, str) and nickname.strip():
+            user.nickname = nickname[:120]
+        avatar = info.get("avatarfull")
+        if isinstance(avatar, str):
+            user.avatar = avatar[:500]
     except Exception:
         # Profile availability must not change a verified identity.
         pass
     db.flush()
+
+    # Session rotation / account switching: if the browser arrived with an
+    # older session cookie, revoke that server session so only the newly
+    # verified identity remains usable from this browser.
+    previous_token = request.cookies.get("cs2_session", "")
+    if previous_token:
+        previous = db.get(Session, digest(previous_token))
+        if previous is not None:
+            db.delete(previous)
+
     token = secrets.token_urlsafe(40)
     db.add(
         Session(
             token_hash=digest(token),
             user_id=user.id,
             csrf=secrets.token_urlsafe(32),
-            expires=datetime.now(timezone.utc) + timedelta(days=7),
+            expires=now + timedelta(days=7),
         )
     )
     db.commit()
-    response = RedirectResponse(settings.mobile_url + "/profile")
-    response.delete_cookie("cs2_login")
+    response = RedirectResponse(f"{_app_origin(settings.mobile_url)}/")
+    response.delete_cookie("cs2_login", path="/")
     response.set_cookie(
         "cs2_session",
         token,
@@ -216,6 +282,7 @@ async def steam_callback(request: Request, db: DBSession = Depends(db_session)):
         secure=settings.secure_cookies,
         samesite="lax",
         max_age=604800,
+        path="/",
     )
     return response
 
@@ -239,10 +306,12 @@ def logout(
     user: User = Depends(current_user),
     db: DBSession = Depends(db_session),
 ):
-    db.delete(db.get(Session, request.state.session.token_hash))
-    db.commit()
+    session = db.get(Session, request.state.session.token_hash)
+    if session is not None:
+        db.delete(session)
+        db.commit()
     response = JSONResponse({"ok": True})
-    response.delete_cookie("cs2_session")
+    response.delete_cookie("cs2_session", path="/")
     return response
 
 
@@ -407,10 +476,11 @@ async def match_history(
 
 @app.get("/v1/matches/{match_id}")
 async def match_detail(match_id: str, user: User = Depends(current_user)):
+    pid = faceit_id(user)
     if len(match_id) > 100:
         raise HTTPException(422, "Invalid match ID")
     record, stats = await matches.detail_bundle(match_id)
-    return matches.normalize_details(record, stats, user.faceit_id)
+    return matches.normalize_details(record, stats, pid)
 
 
 CATALOG = [
@@ -448,7 +518,7 @@ CATALOG = [
 
 
 @app.get("/v1/catalog")
-def catalog():
+def catalog(_user: User = Depends(current_user)):
     return {
         "source": "curated CS2 skin renders; not personal inventory or live prices",
         "items": CATALOG,

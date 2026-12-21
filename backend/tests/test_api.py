@@ -4,6 +4,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from app.main import app, buckets
+from app.core.config import settings
 from app.models.database import Base, User, Session, db_session
 from app.api.security import digest
 
@@ -50,13 +51,35 @@ def client(tmp_path, monkeypatch):
 def test_health_and_capabilities(client):
     assert client.get("/health").json() == {"status": "ok"}
     result = client.get("/v1/capabilities").json()
+    assert "demo" not in result
+    assert not hasattr(settings, "demo_mode")
+    assert result["steam"] is True
     assert result["matchCompanion"]["status"] == "unsupported"
     assert result["matchCompanion"]["canAccept"] is False
 
 
-def test_auth_required(client):
-    assert client.get("/v1/me").status_code == 401
-    assert client.get("/v1/favorites").status_code == 401
+@pytest.mark.parametrize(
+    "method,path",
+    [
+        ("GET", "/v1/me"),
+        ("GET", "/v1/favorites"),
+        ("GET", "/v1/stats"),
+        ("GET", "/v1/snapshots"),
+        ("GET", "/v1/matches"),
+        ("GET", "/v1/matches/1-00000000"),
+        ("GET", "/v1/catalog"),
+        ("GET", "/v1/notifications"),
+        ("PUT", "/v1/settings"),
+        ("POST", "/v1/auth/logout"),
+        ("POST", "/v1/accounts/faceit"),
+        ("DELETE", "/v1/accounts/faceit"),
+        ("PUT", "/v1/favorites/ak47-redline"),
+        ("DELETE", "/v1/favorites/ak47-redline"),
+        ("POST", "/v1/notifications/1/read"),
+    ],
+)
+def test_auth_required(client, method, path):
+    assert client.request(method, path, json={}).status_code == 401
 
 
 def test_csrf_and_favorite_persistence(client):
@@ -94,12 +117,19 @@ def test_settings_and_logout(client):
 
 
 def test_no_fabricated_inventory(client):
+    client.cookies.set("cs2_session", "token")
     data = client.get("/v1/catalog").json()
     assert all(i["price"] is None and i["owned"] is False for i in data["items"])
 
 
 def test_callback_rejects_missing_state(client):
-    assert client.get("/v1/auth/steam/callback?state=fake").status_code == 400
+    response = client.get(
+        "/v1/auth/steam/callback?state=fake", follow_redirects=False
+    )
+    assert response.status_code == 307
+    assert response.headers["location"].endswith(
+        "/welcome?auth_error=invalid"
+    )
 
 
 def test_webhook_requires_secret(client):
@@ -142,9 +172,22 @@ def test_steam_login_callback_creates_real_session(client, monkeypatch):
     assert client.cookies.get("cs2_login") == state
     response = client.get(f"/v1/auth/steam/callback?state={state}", follow_redirects=False)
     assert response.status_code == 307
-    assert response.headers["location"].endswith("/profile")
-    assert client.get("/v1/me").json()["nickname"] == "Real Player"
-    assert client.get(f"/v1/auth/steam/callback?state={state}").status_code == 400
+    location = urlparse(response.headers["location"])
+    assert location.netloc == urlparse(settings.mobile_url).netloc
+    assert location.path == "/"
+    session_token = client.cookies.get("cs2_session")
+    me = client.get("/v1/me")
+    assert me.json()["nickname"] == "Real Player"
+    assert session_token and session_token not in me.text
+    replay = client.get(
+        f"/v1/auth/steam/callback?state={state}", follow_redirects=False
+    )
+    assert replay.status_code == 307
+    assert replay.headers["location"].endswith("/welcome?auth_error=invalid")
+    assert state not in replay.headers["location"]
+    assert client.get("/v1/me").status_code == 200
+    # The user's original session remains valid and no second session was issued.
+    assert client.get("/v1/me").json()["steamId"] == "76561198000000000"
 
 
 def test_faceit_association_and_real_stats(client, monkeypatch):

@@ -5,7 +5,10 @@ export default defineNuxtConfig({
   ssr: false,
   modules: ['@nuxt/eslint', '@pinia/nuxt', '../../packages/ui/nuxt-typography.mjs'],
   css: ['~/assets/main.css', '~/assets/tactical.css'],
-  vite: { plugins: [tailwindcss()] },
+  vite: {
+    plugins: [tailwindcss()],
+    server: { allowedHosts: ['.e2b.app'] },
+  },
   runtimeConfig: {
     public: {
       apiBase: process.env.NUXT_PUBLIC_API_BASE || 'http://localhost:8000',

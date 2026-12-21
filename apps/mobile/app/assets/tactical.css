@@ -25,8 +25,6 @@
 .header-brand-copy b { font-size: 15px; letter-spacing: -.5px; }
 .header-brand-copy b i { color: var(--text); font-weight: 500; font-size: 12px; letter-spacing: .8px; }
 .app-header > .icon-button { border-radius: 12px; }
-.demo-strip, .connection-strip { margin-bottom: 3px; min-height: 36px; padding-block: 0; font-size: 10px; }
-.demo-strip a, .connection-strip a { min-height: 44px; }
 .page { padding-bottom: calc(112px + env(safe-area-inset-bottom, 0px)); }
 .dashboard { padding-top: 16px; }
 .player-intro { display: flex; align-items: center; gap: 13px; margin-bottom: 18px; }

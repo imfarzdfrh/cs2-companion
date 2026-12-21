@@ -18,7 +18,7 @@ async function load() {
 }
 async function read(item: Notice) {
   try {
-    if (!store.demo) await store.api('/v1/notifications/' + item.id + '/read', 'POST')
+    await store.api('/v1/notifications/' + item.id + '/read', 'POST')
     item.read = true
   } catch (e) {
     store.message((e as Error).message)
