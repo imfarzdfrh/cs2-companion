@@ -1023,3 +1023,70 @@ test('F-06: load-more failure keeps loaded pages and retry repeats the exact off
   await expect(page.locator('.match-row')).toHaveCount(40, { timeout: 10_000 })
   expect(offsets).toEqual([0, 20, 20])
 })
+
+test('sessionUncertain survives a pre-uncertain refresh; only fresh validation reconciles it', async ({
+  page,
+}) => {
+  test.setTimeout(30_000)
+  const firstRefreshGate = deferred()
+  let meCalls = 0
+  let firstRefreshSeen = false
+  let meMode: 'success' | '401' = 'success'
+  await page.route('**/v1/me', async (route) => {
+    meCalls += 1
+    if (meCalls === 1) return fulfillJson(route, 200, profileFixture)
+    if (meCalls === 2) {
+      // Refresh initiated BEFORE any logout attempt; held by the test and
+      // released only after the uncertain logout outcome has been recorded.
+      firstRefreshSeen = true
+      await firstRefreshGate.promise
+      return fulfillJson(route, 200, profileFixture)
+    }
+    return meMode === '401' ? route.fulfill(unauthorized()) : fulfillJson(route, 200, profileFixture)
+  })
+  await page.route('**/v1/accounts/faceit', (route) => route.fulfill({ status: 204 }))
+  // Every logout attempt in this test fails at the network layer.
+  await page.route('**/v1/auth/logout', (route) => route.abort())
+
+  const notice = page.getByText(/Sign-out status unconfirmed/)
+  const connect = page.getByRole('button', { name: 'Connect', exact: true })
+  const signOut = page.getByRole('button', { name: 'Sign out' })
+
+  await page.goto('/profile')
+  await expect(page.getByRole('heading', { name: 'Session Fixture' })).toBeVisible()
+
+  // Start a profile refresh (Connect -> POST -> GET /v1/me) and hold it.
+  await connect.click()
+  await expect.poll(() => firstRefreshSeen).toBe(true)
+
+  // Logout with an uncertain network outcome while the refresh is in flight.
+  await signOut.click()
+  await expect(page.getByText(/session status is unknown/)).toBeVisible()
+  await expect(notice).toBeVisible()
+
+  // The pre-uncertain refresh now succeeds late. It predates the uncertain
+  // outcome, so it must NOT reconcile it. The Connect button re-enabling
+  // (busy flag cleared in connect()'s finally) is the deterministic signal
+  // that the refresh action has fully settled — no sleeps involved.
+  firstRefreshGate.resolve()
+  await expect(connect).toBeEnabled()
+  await expect(notice).toBeVisible()
+
+  // A fresh validation initiated AFTER the uncertain outcome succeeds and
+  // reconciles the state: the persistent notice disappears.
+  await connect.click()
+  await expect.poll(() => meCalls).toBeGreaterThanOrEqual(3)
+  await expect(connect).toBeEnabled()
+  await expect(notice).toHaveCount(0)
+
+  // Enter an uncertain state again, then validate freshly with a 401: the
+  // session must be invalidated and the user sent to Welcome.
+  await signOut.click()
+  await expect(notice).toBeVisible()
+  meMode = '401'
+  await connect.click()
+  await expect.poll(() => meCalls).toBeGreaterThanOrEqual(4)
+  await expect(page).toHaveURL(/\/welcome$/, { timeout: 10_000 })
+  await expect(page.getByRole('link', { name: 'Continue with Steam' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Session Fixture' })).toHaveCount(0)
+})
