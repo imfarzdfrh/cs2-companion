@@ -1,0 +1,146 @@
+/* Website type system layered separately so design/layout styles can evolve independently. */
+:root {
+  font-family: var(--cs2-font-family);
+  font-variant-numeric: lining-nums tabular-nums;
+  font-feature-settings:
+    'tnum' 1,
+    'lnum' 1;
+}
+.eyebrow {
+  font-weight: var(--cs2-weight-navigation);
+}
+/* Match the mobile app's Barlow Condensed hierarchy without changing the site layout. */
+body,
+button,
+input,
+select,
+textarea {
+  font-family: var(--cs2-font-family);
+  font-kerning: normal;
+}
+body {
+  font-size: var(--cs2-size-body);
+  font-weight: var(--cs2-weight-body);
+  line-height: var(--cs2-leading-body);
+}
+h1,
+h2,
+h3,
+h4 {
+  font-family: var(--cs2-font-display);
+  letter-spacing: var(--cs2-tracking-heading);
+}
+h1 {
+  font-weight: var(--cs2-weight-page-title);
+  line-height: var(--cs2-leading-heading);
+}
+h2,
+h3,
+h4 {
+  font-weight: var(--cs2-weight-section);
+  line-height: var(--cs2-leading-heading);
+}
+.hero h1,
+.closing h2,
+.logo > span,
+.logo > b {
+  font-weight: var(--cs2-weight-brand);
+}
+.site-header nav {
+  font-weight: 500;
+}
+.button,
+.signin,
+.theme-switch button {
+  font-weight: var(--cs2-weight-button);
+}
+.eyebrow,
+.preview-label,
+.preview-bottom,
+.feature-number,
+.hero-footnote,
+.hero-bottom {
+  letter-spacing: var(--cs2-tracking-tactical);
+}
+.preview-stats b,
+.mock-modes > span,
+.mock-stats b,
+.mock-match > span,
+.mock-match > b {
+  font-variant-numeric: lining-nums tabular-nums;
+  font-feature-settings:
+    'tnum' 1,
+    'lnum' 1;
+}
+svg text {
+  font-family: var(--cs2-font-family);
+  font-variant-numeric: lining-nums tabular-nums;
+}
+.hero h1,
+.section h2,
+.showcase h2,
+.feature-content h3,
+.closing h2,
+.document h1 {
+  letter-spacing: -0.02em;
+  line-height: 1.05;
+}
+.site-header nav {
+  font-size: 12px;
+}
+.signin {
+  font-size: 12px;
+}
+.button {
+  font-size: 13px;
+}
+.logo small {
+  font-size: 9px;
+}
+.hero .eyebrow,
+.feature-content .eyebrow,
+.closing .eyebrow {
+  font-size: 10px;
+}
+.hero-footnote,
+.hero-bottom,
+.preview-label,
+.preview-bottom {
+  font-size: 9px;
+}
+.player-line small,
+.preview-stats small,
+.provider-strip small,
+.mock-top span,
+.mock-banner small,
+.mock-modes small,
+.mock-stats small,
+.mock-match small,
+.mock-nav small {
+  font-size: 9px;
+}
+.provider-strip > span,
+.feature-content > a,
+.showcase li,
+.theme-switch button,
+.mock-top,
+.phone-mock h4,
+.mock-match {
+  font-size: 12px;
+}
+.feature-content p {
+  font-size: 12px;
+}
+.showcase p.fine {
+  font-size: 11px;
+}
+.mock-greeting small {
+  font-size: 10px;
+}
+.mock-match > em {
+  font-size: 10px;
+}
+.closing p,
+footer > small {
+  font-size: 11px;
+}

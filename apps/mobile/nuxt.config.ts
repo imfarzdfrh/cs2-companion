@@ -3,7 +3,7 @@ export default defineNuxtConfig({
   compatibilityDate: '2026-10-01',
   devtools: { enabled: false },
   ssr: false,
-  modules: ['@nuxt/eslint', '@pinia/nuxt'],
+  modules: ['@nuxt/eslint', '@pinia/nuxt', '../../packages/ui/nuxt-typography.mjs'],
   css: ['~/assets/main.css', '~/assets/tactical.css'],
   vite: { plugins: [tailwindcss()] },
   runtimeConfig: {

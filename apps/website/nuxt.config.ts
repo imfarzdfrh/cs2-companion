@@ -2,7 +2,7 @@ import tailwindcss from '@tailwindcss/vite'
 export default defineNuxtConfig({
   compatibilityDate: '2026-10-01',
   devtools: { enabled: false },
-  modules: ['@nuxt/eslint'],
+  modules: ['@nuxt/eslint', '../../packages/ui/nuxt-typography.mjs'],
   css: ['~/assets/main.css'],
   vite: { plugins: [tailwindcss()] },
   runtimeConfig: {
