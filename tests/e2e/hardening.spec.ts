@@ -515,7 +515,9 @@ test('F-04: route param change loads the new match and ignores the previous resp
   await page.route(
     (url) => url.pathname.startsWith('/v1/matches/'),
     async (route) => {
-      const id = decodeURIComponent(url.pathname.split('/').pop() || '')
+      const id = decodeURIComponent(
+        new URL(route.request().url()).pathname.split('/').pop() || ''
+      )
       if (id === 'match-a') {
         seenA = true
         await gateA.promise
