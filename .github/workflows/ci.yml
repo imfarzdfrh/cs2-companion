@@ -38,7 +38,7 @@ jobs:
           set -o pipefail
           pytest -q 2>&1 | tee /tmp/pytest-output.txt
           grep -E "^(FAILED|ERROR)" /tmp/pytest-output.txt | while IFS= read -r line; do
-            echo "::error title=Backend test failure::$line"
+            echo "::error::$line"
           done
         env:
           # Enables the seeded PostgreSQL migration test (skipped without it).
