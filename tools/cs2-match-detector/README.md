@@ -1,0 +1,173 @@
+# CS2 Match Found Detector — Phase 02-A Proof of Concept
+
+A lightweight, standalone Python desktop detector that detects a genuine CS2
+"Match Found" prompt on the user's screen using **user-authorized OS screen
+capture** and local image matching / OCR.
+
+**Detection only.** No synthetic clicks, no game input, no memory access, no
+injection, no undocumented game-coordinator commands, no anti-cheat bypasses.
+No claims of VAC safety.
+
+This is **not** connected to the CS2 Companion backend or mobile app. It is an
+isolated proof of concept for the detection half of remote match acceptance.
+
+## Repository location
+
+`tools/cs2-match-detector/` (isolated directory, on branch
+`feat/remote-match-accept-poc`, based on `origin/main` commit
+`e317c6d00f45df6ab89009b4394eb32f7fd0804e`).
+
+## How it works
+
+1. **Capture** — grabs screen frames (via `mss`, cross-platform on Windows /
+   Linux X11 / macOS; stub backend for testing).
+2. **Match** — compares each frame against a reference "Match Found" template
+   using OpenCV template matching; optional OCR (pytesseract) confirms the
+   keyword.
+3. **Event processing** — assigns a unique event ID, scores confidence
+   (0–1), suppresses duplicate detections of the same pending prompt, and
+   invalidates the event when the prompt disappears from the screen.
+4. **Report** — prints `match_found` / `expired` events to stdout and (optionally)
+   appends JSON lines to a local log file. Nothing is uploaded.
+
+## Installation
+
+### Prerequisites
+
+- Python 3.10+
+- A desktop display (Windows, Linux X11, or macOS). Wayland is supported only
+  indirectly through `mss` where the compositor exposes a capturable surface —
+  see [docs/compatibility.md](docs/compatibility.md).
+- On Linux, `mss` requires an X11 display (`$DISPLAY`) or a Wayland compositor
+  that supports screen-capture portals; otherwise use the `stub` backend for
+  testing only.
+
+### Set up (on the gaming PC)
+
+```bash
+# From the repository root
+cd tools/cs2-match-detector
+
+# Create and activate the virtual environment
+python3 -m venv .venv
+source .venv/bin/activate        # Linux/macOS
+# .venv\Scripts\activate         # Windows (PowerShell)
+
+# Install dependencies
+pip install --upgrade pip
+pip install -r requirements.txt
+
+# OCR (optional, for keyword confirmation)
+# Debian/Ubuntu: sudo apt install tesseract-ocr
+# Windows:       install tesseract from https://github.com/UB-Mannheim/tesseract/wiki
+# Then ensure `tesseract` is on PATH or set TESSERACT_CMD.
+```
+
+## Running
+
+### List monitors
+
+```bash
+source .venv/bin/activate
+python -m detector --list-monitors
+```
+
+### Run detection (indefinite)
+
+```bash
+source .venv/bin/activate
+python -m detector --fps 5 --template path/to/match_found_template.png
+```
+
+### Run for a fixed number of frames (testing)
+
+```bash
+source .venv/bin/activate
+python -m detector --fps 5 --template path/to/match_found_template.png --frames 100
+```
+
+### With capture region (reduces CPU)
+
+```bash
+source .venv/bin/activate
+python -m detector \
+  --fps 5 \
+  --template path/to/match_found_template.png \
+  --region 760,500,1160,600 \
+  --log-dir ./detector_logs
+```
+
+### Environment variables
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `CS2_DETECT_FPS` | `5.0` | Capture frames per second |
+| `CS2_DETECT_TEMPLATE` | *(none)* | Path to reference template PNG |
+| `CS2_DETECT_THRESHOLD` | `0.80` | Template match threshold (0–1) |
+| `CS2_DETECT_CONFIDENCE_MIN` | `0.70` | Minimum combined confidence to raise event |
+| `CS2_DETECT_DEDUP_WINDOW` | `30.0` | Seconds before re-emitting same prompt |
+| `CS2_DETECT_DISAPPEAR_FRAMES` | `3` | Consecutive absent frames to invalidate |
+| `CS2_DETECT_MONITOR` | `0` | Monitor index (mss) |
+| `CS2_DETECT_LOG_DIR` | *(none)* | Directory for event JSON lines |
+| `CS2_DETECT_OCR_KEYWORD` | `Match Found` | OCR keyword |
+| `CS2_DETECT_OCR_LANG` | `eng` | OCR language |
+
+## Creating a reference template
+
+The detector needs a reference image of the CS2 "Match Found" prompt as it
+appears on **your** PC at your gameplay resolution.
+
+1. Launch CS2 at your normal resolution (e.g. 1920x1080).
+2. Enter a competitive queue and wait for the "Match Found" prompt to appear.
+3. Capture the screen (e.g. PrintScreen / Snipping Tool / `gnome-screenshot`).
+4. Crop tightly around the "Match Found" banner/text.
+5. Save as grayscale PNG, e.g. `match_found_template.png`.
+6. Pass it via `--template` or `CS2_DETECT_TEMPLATE`.
+
+> **Important:** Templates are resolution- and UI-scale-sensitive. Re-capture
+> the template if you change resolution, aspect ratio, or CS2 UI scaling.
+
+## Automated tests
+
+```bash
+source .venv/bin/activate
+pip install pytest
+pytest tests/ -v
+```
+
+Tests cover:
+- Positive detection (banner present → event)
+- One event per pending prompt (dedup)
+- Prompt disappearance invalidation
+- Confidence scoring range [0, 1]
+- Negative detection (blank / gameplay-like frames → zero events)
+- 15-minute negative test simulation at 5 fps (4500 frames, zero false positives)
+- Event processor: timestamps, dedup window, disappearance, max age
+- Resource monitor: valid RSS/CPU ranges
+
+## Compatibility
+
+See [docs/compatibility.md](docs/compatibility.md) for the Windows / Linux X11 /
+Linux Wayland support matrix and capture limitations.
+
+## Manual verification
+
+See [docs/manual_verification.md](docs/manual_verification.md) for the
+reproducible procedure to test genuine CS2 matchmaking prompts (owner testing
+only — this sandbox cannot run CS2).
+
+## Known limitations
+
+- Templates are resolution-sensitive.
+- Fullscreen exclusive mode may block screen capture on some configurations.
+- Borderless windowed is the most capture-friendly display mode.
+- Wayland capture depends on the compositor and portal support.
+- OCR requires tesseract installed separately; it is optional.
+- No VAC safety claim is made or implied.
+
+## Security & policy
+
+- Detection only. No synthetic input.
+- No memory access, DLL injection, undocumented GC commands, or anti-cheat bypasses.
+- All processing is local; no screenshots are uploaded or transmitted.
+- This POC does not claim VAC safety or Valve/Steam authorization.
