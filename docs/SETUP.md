@@ -4,7 +4,7 @@
 
 Use the exact commands in README. SQLite is a convenient local fallback; PostgreSQL is the configured deployment database. Environment is loaded relative to the backend working directory. Do not commit `.env` files.
 
-Provider-free exploration runs entirely through an explicitly selected demo mode. There is no server demo login that could impersonate a real account. Real sessions do not silently substitute demo data when a provider fails.
+Every app screen and user-data endpoint (including `/v1/catalog` and `/v1/favorites`) requires a real Steam OpenID session. There is no demo, guest or passwordless login. At startup the app validates `/v1/me` and shows a splash screen until the server responds: `200` enters the requested app screen, `401` redirects to `/welcome` (Steam Login only), and a network/5xx failure shows a session verification error with **Try again** (never a fake login or sample data). Without a linked FACEIT account, `/v1/stats`, `/v1/matches` and `/v1/matches/{id}` return `409` and the UI shows a Connect FACEIT empty state; other API failures show an error with Retry.
 
 ## Docker Compose
 
@@ -38,8 +38,8 @@ This branch is not production approved. Before deployment:
 
 - `401`: no active Steam session. Sign in through the web app.
 - `403`: missing/invalid CSRF token. Restore `/v1/me` after login.
-- `409`: connect FACEIT in Profile first.
-- `503`: missing FACEIT key or provider rate limit/unavailability. Do not enable fake live results.
+- `409`: link FACEIT in Profile first. The UI renders a Connect FACEIT empty state, not substitute stats.
+- `503` (and `502`): missing FACEIT key or provider rate limit/unavailability. The app shows the error with Retry and never invents metrics.
 - `404` player: no accessible CS2 FACEIT record for the verified SteamID.
 - Private profiles: display name/avatar may be unavailable; verified identity is separate from profile visibility.
 

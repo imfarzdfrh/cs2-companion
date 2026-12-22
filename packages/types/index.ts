@@ -18,7 +18,7 @@ export interface Profile {
   settings: Record<string, unknown>
 }
 export interface Stats {
-  source: 'demo' | 'faceit'
+  source: 'faceit'
   kd: string | null
   winRate: string | null
   hs: string | null

@@ -1,8 +1,10 @@
 import { test, expect } from '@playwright/test'
+import { mockAppData, mockSessionUser, aliceProfile } from './support/mocks'
 
 test('Barlow Condensed is self-hosted and drives the mobile type hierarchy', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 })
-  await page.addInitScript(() => localStorage.setItem('cs2-demo', 'true'))
+  await mockSessionUser(page, aliceProfile)
+  await mockAppData(page)
   const fontRequests: string[] = []
   const externalFontRequests: string[] = []
   const consoleErrors: string[] = []
@@ -20,6 +22,7 @@ test('Barlow Condensed is self-hosted and drives the mobile type hierarchy', asy
 
   await page.goto('/')
   await expect(page.locator('.rank-link')).toBeVisible()
+  await expect(page.locator('.match-row').first()).toBeVisible()
   await page.evaluate(() => document.fonts.ready)
 
   const typography = await page.evaluate(() => {

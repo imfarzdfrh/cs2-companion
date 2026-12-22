@@ -29,7 +29,7 @@ Expected output after a successful local build: `app/build/outputs/apk/debug/app
 
 - Android project generation and `cap sync android`: executed successfully.
 - Gradle `assembleDebug`: passed in [GitHub Actions](https://github.com/imfarzdfrh/cs2-companion/actions/runs/39235327425).
-- [Download demo debug APK artifact](https://github.com/imfarzdfrh/cs2-companion/actions/runs/39235327425/artifacts/12179545372), unzip, then install `app-debug.apk`. GitHub sign-in may be required; artifacts have finite retention. The demo uses `https://cs2-companion.example.invalid` intentionally; choose **Explore demo**. It does not connect to a live backend.
+- An earlier CI debug APK (from [run 39235327425](https://github.com/imfarzdfrh/cs2-companion/actions/runs/39235327425)) was built from an older commit with a non-routable placeholder API URL and predates Steam-only session gating. Do not use that stale artifact to test the current app; build `app-debug.apk` from current source with `NUXT_PUBLIC_API_BASE` pointing to a reachable backend. GitHub sign-in may be required for artifacts, which also have finite retention.
 - Emulator/device execution and production release signing: **not executed**. A successful build does not verify device behavior.
 - Native Steam login: deliberately disabled in the UI. A system-browser callback cannot simply reuse its cookies in the Capacitor WebView. Implement and test an HTTPS-associated-link/one-use PKCE exchange and secure native credential storage before enabling it.
 - Native push: not configured. FCM setup, token registration, dispatch and delivery receipts are still required.

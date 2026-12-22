@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { mapName } from '../../utils/maps'
-import { nextMatchOffset, MATCH_PAGE_SIZE } from '../../utils/pagination'
+import { nextMatchOffset, MATCH_PAGE_SIZE, appendUniqueMatches } from '../../utils/pagination'
 import { Search } from 'lucide-vue-next'
 import type { Match } from '../../../../../packages/types'
+import { isFaceitUnlinkedError } from '../../utils/session'
 const store = useCompanion(),
   items = ref<Match[]>([]),
   query = ref(''),
@@ -10,6 +11,7 @@ const store = useCompanion(),
   loadingInitial = ref(false),
   loadingMore = ref(false),
   error = ref(''),
+  unlinked = ref(false),
   moreError = ref(''),
   offset = ref(0),
   hasMore = ref(true)
@@ -21,6 +23,7 @@ async function load(more = false) {
     items.value = []
     offset.value = 0
     hasMore.value = true
+    unlinked.value = false
   }
   const version = ++loadVersion
   if (more) loadingMore.value = true
@@ -36,26 +39,19 @@ async function load(more = false) {
     }
     const response = await store.matches(next ?? 0)
     if (version !== loadVersion) return
-    const batch: Match[] = []
-    const batchIds = new Set<string>()
-    for (const match of response) {
-      if (!batchIds.has(match.id)) {
-        batchIds.add(match.id)
-        batch.push(match)
-      }
-    }
-    if (more) {
-      // Preserve existing order while discarding intra-page and cross-page duplicates.
-      const seen = new Set(items.value.map((match) => match.id))
-      items.value = [...items.value, ...batch.filter((match) => !seen.has(match.id))]
-    } else {
-      items.value = batch
-    }
+    // Deduplicate inside the batch and across already-loaded pages (first
+    // occurrence wins, order preserved). hasMore uses the RAW response
+    // length: offset advancement is offset-based, not unique-count-based.
+    items.value = appendUniqueMatches(more ? items.value : [], response)
     offset.value = next ?? 0
     hasMore.value = response.length === MATCH_PAGE_SIZE && nextMatchOffset(offset.value) !== null
   } catch (e) {
     if (version === loadVersion) {
-      if (more) moreError.value = (e as Error).message
+      if (!more && isFaceitUnlinkedError(e)) {
+        items.value = []
+        hasMore.value = false
+        unlinked.value = true
+      } else if (more) moreError.value = (e as Error).message
       else error.value = (e as Error).message
     }
   } finally {
@@ -83,6 +79,8 @@ onMounted(() => load())
     <span class="eyebrow">ROUND BY ROUND</span>
     <h1>Match history</h1>
     <p class="subtitle">The wins. The lessons. The next one.</p>
+    <FaceitEmpty v-if="unlinked" />
+    <template v-else>
     <label class="search"
       ><Search :size="18" /><input
         v-model="query"
@@ -102,7 +100,7 @@ onMounted(() => load())
     </div>
     <AsyncState :loading="loadingInitial" :error="error" @retry="load()"
       ><div class="section-title">
-        <h2>{{ store.demo ? 'SAMPLE MATCHES' : 'FACEIT MATCHES' }}</h2>
+        <h2>FACEIT MATCHES</h2>
         <small>{{ filtered.length }} of {{ items.length }} loaded</small>
       </div>
       <p v-if="narrowing && items.length" class="fine-print">
@@ -117,10 +115,27 @@ onMounted(() => load())
             : 'No matches found. Try another search.'
         }}
       </p>
-      <p v-if="moreError" class="error" role="alert">{{ moreError }}</p>
-      <button v-if="hasMore" class="button secondary" :disabled="loadingMore" @click="load(true)">
+      <div v-if="moreError" class="panel error" role="alert">
+        <p>{{ moreError }}</p>
+      </div>
+      <button
+        v-if="moreError && hasMore"
+        class="button secondary"
+        :disabled="loadingMore"
+        aria-label="Load more (retry loading more)"
+        @click="load(true)"
+      >
+        Retry loading more
+      </button>
+      <button
+        v-else-if="hasMore"
+        class="button secondary"
+        :disabled="loadingMore"
+        @click="load(true)"
+      >
         Load more
       </button></AsyncState
     >
+    </template>
   </section>
 </template>

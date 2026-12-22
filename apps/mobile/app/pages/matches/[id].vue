@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { mapBanner, mapName } from '../../utils/maps'
 import type { Match } from '../../../../../packages/types'
+import { isFaceitUnlinkedError } from '../../utils/session'
 interface PlayerLine {
   id: string
   nickname: string
@@ -20,44 +21,33 @@ const route = useRoute(),
   store = useCompanion(),
   match = ref<MatchDetail | null>(null),
   error = ref(''),
+  unlinked = ref(false),
   loading = ref(true)
 let loadVersion = 0
 async function load() {
   const version = ++loadVersion
+  // Remember which match this load belongs to: a response is applied only
+  // while it is still the latest load AND the route still points at the
+  // same match, so a previous match can never appear under a new URL.
+  const requestedId = String(route.params.id)
+  const isCurrent = () => version === loadVersion && String(route.params.id) === requestedId
   loading.value = true
   error.value = ''
+  unlinked.value = false
+  match.value = null
   try {
-    if (store.demo) {
-      const found = store.demoMatches.find((m) => m.id === route.params.id)
-      if (!found) throw new Error('Sample match not found')
-      const data: MatchDetail = {
-        ...found,
-        players: [
-          {
-            id: 'sample',
-            nickname: 'Demo Player',
-            kills: '26',
-            deaths: '18',
-            assists: '7',
-            kd: '1.44',
-            hs: '46',
-          },
-        ],
-        eloChange: null,
-        timeline: null,
-      }
-      if (version === loadVersion) match.value = data
-    } else {
-      const data = await store.api<MatchDetail>(
-        '/v1/matches/' + encodeURIComponent(String(route.params.id))
-      )
-      // A newer load (e.g. navigation to another match) supersedes this response.
-      if (version === loadVersion) match.value = data
-    }
+    const data = await store.api<MatchDetail>(
+      '/v1/matches/' + encodeURIComponent(requestedId)
+    )
+    // A newer load (navigation to another match) supersedes this response.
+    if (isCurrent()) match.value = data
   } catch (e) {
-    if (version === loadVersion) error.value = (e as Error).message
+    if (isCurrent()) {
+      if (isFaceitUnlinkedError(e)) unlinked.value = true
+      else error.value = (e as Error).message
+    }
   } finally {
-    if (version === loadVersion) loading.value = false
+    if (isCurrent()) loading.value = false
   }
 }
 const score = computed(() =>
@@ -65,7 +55,12 @@ const score = computed(() =>
     ? Object.values(match.value.score).join(' : ')
     : match.value?.score || '—'
 )
-watch(() => route.params.id, () => load())
+// On param change (this page component may be reused), drop the previous
+// match immediately instead of showing it under the new match's URL.
+watch(() => route.params.id, () => {
+  match.value = null
+  void load()
+})
 onBeforeUnmount(() => {
   loadVersion += 1
 })
@@ -73,9 +68,10 @@ onMounted(load)
 </script>
 <template>
   <section class="page">
-    <AsyncState :loading="loading" :error="error" @retry="load"
+    <FaceitEmpty v-if="unlinked" />
+    <AsyncState v-else :loading="loading" :error="error" @retry="load"
       ><div class="match-hero" :style="mapBanner(match?.map) ? { backgroundImage: `linear-gradient(0deg, #101518ed, #10151870), url(${mapBanner(match?.map)})` } : undefined">
-        <span class="eyebrow">{{ store.demo ? 'SAMPLE MATCH' : 'FACEIT MATCH' }}</span>
+        <span class="eyebrow">FACEIT MATCH</span>
         <h1>{{ match?.map ? mapName(match.map) : 'Match details' }}</h1>
         <strong :class="{ loss: match?.result === 'Defeat', win: match?.result === 'Victory' }">{{
           match?.result || match?.status || 'Official record'
@@ -87,7 +83,6 @@ onMounted(load)
         <p v-if="match?.date">{{ new Date(match.date * 1000).toLocaleString() }}</p>
         <p class="note">Per-match ELO change and round timeline are unavailable.</p>
         <a
-          v-if="!store.demo"
           :href="
             'https://www.faceit.com/en/cs2/room/' + encodeURIComponent(String(route.params.id))
           "
@@ -115,7 +110,7 @@ onMounted(load)
         </div>
         <p class="note">K/D {{ player.kd ?? '—' }} · Headshots {{ player.hs ?? '—' }}%</p>
       </div>
-      <p v-if="!match?.players.length" class="empty">
+      <p v-if="!match?.players?.length" class="empty">
         Individual statistics are not available for this match.
       </p></AsyncState
     >

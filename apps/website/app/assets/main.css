@@ -238,7 +238,7 @@ em {
   border-bottom: 1px solid #ffffff0e;
   padding-bottom: 12px;
 }
-.demo-tag {
+.preview-tag {
   color: #d9a478;
 }
 .player-line {
@@ -267,13 +267,14 @@ em {
   color: #9099a5;
   margin-top: 4px;
 }
-.rank {
+.rank-verified {
   margin-left: auto;
   background: #ff831922;
   color: #ff9e48;
   border: 1px solid #ff831944;
-  padding: 7px 10px;
-  font-size: 11px;
+  padding: 5px 8px;
+  font-size: 8px;
+  letter-spacing: 0.8px;
 }
 .preview-stats {
   display: grid;
