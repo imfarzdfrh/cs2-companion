@@ -102,6 +102,21 @@
       }
     },
     "/v1/accounts/faceit": {
+      "get": {
+        "summary": "Faceit Account",
+        "description": "Public identity of the linked FACEIT account.\n\nRead-only: one FACEIT player lookup and no database write, so showing the\nnickname does not require /v1/stats (which records an ELO snapshot).",
+        "operationId": "faceit_account_v1_accounts_faceit_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      },
       "post": {
         "summary": "Link Faceit",
         "operationId": "link_faceit_v1_accounts_faceit_post",

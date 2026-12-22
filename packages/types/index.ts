@@ -44,6 +44,16 @@ export interface Match {
   date: number | null
   url?: string
   status?: string
+  /**
+   * The key of `score` that belongs to the signed-in player, from team
+   * membership. Null when the provider data does not establish it.
+   */
+  playerSide?: 'faction1' | 'faction2' | null
+}
+/** `GET /v1/accounts/faceit`: the linked account's public identity. */
+export interface FaceitAccount {
+  faceitId: string
+  nickname: string | null
 }
 export interface CatalogItem {
   id: string
