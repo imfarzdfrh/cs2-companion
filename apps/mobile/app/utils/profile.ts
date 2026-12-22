@@ -10,6 +10,13 @@
 /** How long a synced Steam persona name is considered fresh. */
 export const PROFILE_SYNC_INTERVAL_MS = 5 * 60 * 1000
 
+/**
+ * Minimum wait before an AUTOMATIC retry after a failed Steam profile sync.
+ * Prevents repeated focus/visibility events from re-querying Steam on every
+ * switch; the explicit "Try again" action ignores this backoff.
+ */
+export const PROFILE_RETRY_BACKOFF_MS = 30 * 1000
+
 /** Normalize a Steam persona name received from the backend. */
 export function normalizeDisplayName(value: unknown): string {
   if (typeof value !== 'string') return ''

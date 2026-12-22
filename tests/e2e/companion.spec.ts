@@ -75,7 +75,8 @@ test('saved demo starts instantly without requesting the backend', async ({ page
   })
   await page.goto('/')
   await expect(page.getByText('DEMO MODE · SAMPLE DATA')).toBeVisible()
-  await expect(page.getByRole('heading', { name: /Player/ })).toBeVisible()
+  // No fabricated account name is shown: the real identity only comes from Steam.
+  await expect(page.locator('.player-identity h1')).toBeVisible()
   expect(apiRequests).toBe(0)
 })
 
@@ -86,7 +87,8 @@ test('an unreachable API sends a fresh visitor to welcome and demo still works',
   await expect(page.getByText(/API server could not be reached/)).toBeVisible()
   await page.getByRole('button', { name: 'Explore demo' }).click()
   await expect(page.getByText('DEMO MODE · SAMPLE DATA')).toBeVisible()
-  await expect(page.getByRole('heading', { name: /Player/ })).toBeVisible()
+  // No fabricated account name is shown: the real identity only comes from Steam.
+  await expect(page.locator('.player-identity h1')).toBeVisible()
 })
 
 test('phone layout stays within 320–430px and bottom navigation is viewport-fixed', async ({ page }) => {

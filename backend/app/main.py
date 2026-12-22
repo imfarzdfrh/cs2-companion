@@ -238,6 +238,35 @@ def _profile_payload(user, csrf):
     }
 
 
+# In-flight Steam profile fetches per SteamID64, bound to the event loop that
+# started them. Overlapping refreshes for the SAME account (double submit, two
+# open tabs) share ONE Steam Web API request; different loops (tests, worker
+# processes) never share a task.
+_steam_profile_tasks = {}
+
+
+async def _fetch_steam_profile(steam_id):
+    """Fetch a Steam profile, coalescing concurrent identical requests."""
+    loop = asyncio.get_running_loop()
+    entry = _steam_profile_tasks.get(steam_id)
+    if entry and entry[0] is loop and not entry[1].done():
+        return await asyncio.shield(entry[1])
+    task = loop.create_task(profiles.profile(steam_id))
+    _steam_profile_tasks[steam_id] = (loop, task)
+
+    def _cleanup(done, _steam_id=steam_id):
+        current = _steam_profile_tasks.get(_steam_id)
+        if current and current[1] is done:
+            _steam_profile_tasks.pop(_steam_id, None)
+        if not done.cancelled():
+            # Mark any exception retrieved so an abandoned shared task can
+            # never surface as an unhandled-task warning.
+            done.exception()
+
+    task.add_done_callback(_cleanup)
+    return await asyncio.shield(task)
+
+
 async def _apply_steam_profile(db, user):
     """Refresh ``user`` from the Steam Web API, keeping the last valid values.
 
@@ -246,7 +275,7 @@ async def _apply_steam_profile(db, user):
     untouched so a verified identity is never downgraded.
     """
     try:
-        info = await profiles.profile(user.steam_id)
+        info = await _fetch_steam_profile(user.steam_id)
     except Exception:
         # Profile availability must not change a verified identity.
         return False
@@ -282,17 +311,25 @@ async def refresh_steam_profile(
     steam_id = user.steam_id
     user_id = user.id
     csrf = request.state.session.csrf
+    token_hash = request.state.session.token_hash
     # Release the auth dependency's request-scoped connection before awaiting
     # the Steam network call (same connection-starvation concern as /v1/stats).
     db.rollback()
     try:
-        info = await profiles.profile(steam_id)
+        info = await _fetch_steam_profile(steam_id)
     except Exception:
         # Never surface Steam/provider details; the key is in the request URL.
         raise HTTPException(502, "Steam profile unavailable; try again") from None
     name = profiles.clean_name(info.get("personaname")) if isinstance(info, dict) else None
     if not name:
         raise HTTPException(502, "Steam profile unavailable; try again")
+    # The Steam call awaited outside the auth check: re-verify the session was
+    # not revoked (logout) while it was in flight before persisting or
+    # returning any profile data. rollback() above expired cached objects, so
+    # this get() issues a fresh SELECT in a new transaction.
+    db.expire_all()
+    if db.get(Session, token_hash) is None:
+        raise HTTPException(401, "Sign in with Steam")
     row = db.get(User, user_id)
     if row is None:
         raise HTTPException(401, "Sign in with Steam")

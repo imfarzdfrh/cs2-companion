@@ -2,6 +2,7 @@ import { defineStore } from 'pinia'
 import { ApiError, createApi } from '../../../../packages/api-client'
 import type { Profile, Stats, Match, CatalogItem, Notice } from '../../../../packages/types'
 import {
+  PROFILE_RETRY_BACKOFF_MS,
   PROFILE_SYNC_INTERVAL_MS,
   normalizeDisplayName,
   profileSyncDue,
@@ -40,6 +41,10 @@ export const useCompanion = defineStore('companion', () => {
   const profileSyncing = ref(false)
   const profileError = ref('')
   let lastProfileSync = 0
+  // Last automatic attempt that FAILED. Automatic syncs respect a short
+  // backoff so repeated focus/visibility events cannot hammer the Steam API;
+  // the explicit retry action always bypasses it (force=true).
+  let lastProfileFailure = 0
 
   // Every queued action and response belongs to the session that issued it.
   let sessionEpoch = 0
@@ -60,6 +65,7 @@ export const useCompanion = defineStore('companion', () => {
     profileSyncing.value = false
     profileError.value = ''
     lastProfileSync = 0
+    lastProfileFailure = 0
     favorites.value = []
     connectionIssue.value = false
   }
@@ -212,10 +218,16 @@ export const useCompanion = defineStore('companion', () => {
     const uncertainAtStart = uncertainGeneration
     const result = await api<Profile>('/v1/me')
     if (epoch !== sessionEpoch || !profile.value) return null
+    // Never overwrite the visible identity with a response for another
+    // Steam account (e.g. an account switch committed between requests).
+    if (result.steamId && profile.value.steamId && result.steamId !== profile.value.steamId) {
+      return null
+    }
     profile.value = {
       ...result,
       profileAvailable: result.profileAvailable ?? !!normalizeDisplayName(result.nickname),
     }
+    if (normalizeDisplayName(result.nickname)) profileError.value = ''
     connectionIssue.value = false
     // Reconcile an uncertain sign-out state only when this validation was
     // initiated AFTER that outcome was recorded (same generation). A
@@ -250,24 +262,34 @@ export const useCompanion = defineStore('companion', () => {
       )
     if (!due) return profile.value
     if (profileSyncTask) return profileSyncTask
+    // Back off automatic retries after a failure; explicit retries pass force.
+    if (!force && lastProfileFailure && Date.now() - lastProfileFailure < PROFILE_RETRY_BACKOFF_MS) {
+      return profile.value
+    }
     const epoch = sessionEpoch
+    const steamIdAtStart = current.steamId
     profileSyncing.value = true
     profileError.value = ''
     const task = (async (): Promise<Profile | null> => {
       try {
         const result = await profileApi<Profile>('/v1/me/profile/refresh', 'POST')
         if (epoch !== sessionEpoch || !profile.value) return null
+        // A response for a different SteamID64 must never replace the current
+        // identity (account switch race); keep the current profile instead.
+        if (steamIdAtStart && result.steamId && result.steamId !== steamIdAtStart) return null
         profile.value = {
           ...result,
           profileAvailable: result.profileAvailable ?? !!normalizeDisplayName(result.nickname),
         }
         lastProfileSync = Date.now()
+        lastProfileFailure = 0
         profileError.value = ''
         return profile.value
       } catch (error) {
         if (epoch !== sessionEpoch || !profile.value) return null
         // 401 is handled once by sessionApi (clears state, returns to welcome).
         if (error instanceof ApiError && error.status === 401) return null
+        lastProfileFailure = Date.now()
         profileError.value =
           error instanceof ApiError && error.status !== 0
             ? 'Could not refresh your Steam profile. Try again.'

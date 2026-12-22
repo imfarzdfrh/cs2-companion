@@ -528,3 +528,218 @@ def test_migration_0003_clears_placeholders_and_keeps_real_names(tmp_path):
     assert conn.execute("SELECT nickname FROM users WHERE id = 5").fetchone()[0] == "M" * 120
     assert "profile_synced_at" not in [r[1] for r in conn.execute("PRAGMA table_info(users)")]
     conn.close()
+
+
+def test_migration_0003_postgres_clears_placeholders_and_keeps_real_names():
+    """Same 0003 verification on real PostgreSQL with legacy rows present.
+
+    Runs when SEEDED_PG_DATABASE_URL is set (CI provides it). The URL is only
+    an admin endpoint: the test creates a uniquely named throwaway database,
+    verifies every destructive step targets exactly that database, and drops
+    it in ``finally``.
+    """
+    import os
+    import uuid
+
+    import pytest
+    from sqlalchemy import create_engine, text
+    from sqlalchemy.engine import make_url
+
+    pg_url = os.environ.get("SEEDED_PG_DATABASE_URL")
+    if not pg_url:
+        pytest.skip("SEEDED_PG_DATABASE_URL not set")
+
+    dbname = f"cs2prof_{uuid.uuid4().hex[:12]}"
+    admin = create_engine(
+        make_url(pg_url).set(database="postgres"), isolation_level="AUTOCOMMIT"
+    )
+    created = False
+    try:
+        with admin.begin() as conn:
+            conn.execute(text(f'CREATE DATABASE "{dbname}"'))
+            created = True
+            owner = conn.execute(
+                text("SELECT datname FROM pg_database WHERE datname = :n"), {"n": dbname}
+            ).scalar()
+        assert owner == dbname
+    except Exception:
+        if created:
+            with admin.begin() as conn:
+                conn.execute(text(f'DROP DATABASE IF EXISTS "{dbname}"'))
+        admin.dispose()
+        pytest.skip("cannot create an ephemeral PostgreSQL database")
+
+    url = make_url(pg_url).set(database=dbname).render_as_string(hide_password=False)
+    assert make_url(url).database == dbname
+    engine = create_engine(url)
+    try:
+        def assert_current_db():
+            with engine.connect() as conn:
+                assert conn.execute(text("SELECT current_database()")).scalar() == dbname
+
+        assert_current_db()
+        _alembic(url, "upgrade", "0002")
+        assert_current_db()
+
+        legacy_rows = [
+            (1, "76561198000000000", "Player"),
+            (2, "76561198000000001", "Steam player"),
+            (3, "76561198000000002", "Private player"),
+            (4, "76561198000000003", "Real 玩家 🎯"),
+            (5, "76561198000000004", "L" * 120),
+            # A real account whose persona name merely contains a placeholder
+            # substring must be preserved verbatim.
+            (6, "76561198000000005", "Player One [IRL]"),
+        ]
+        with engine.begin() as conn:
+            for user_id, steam_id, nickname in legacy_rows:
+                conn.execute(
+                    text(
+                        "INSERT INTO users(id, steam_id, nickname, avatar, faceit_id,"
+                        " settings, created_at) VALUES (:id, :sid, :nick, '', NULL,"
+                        " '{}', '2026-01-01 00:00:00')"
+                    ),
+                    {"id": user_id, "sid": steam_id, "nick": nickname},
+                )
+
+        assert_current_db()
+        _alembic(url, "upgrade", "head")
+        assert_current_db()
+
+        with engine.connect() as conn:
+            stored = dict(conn.execute(text("SELECT id, nickname FROM users")).fetchall())
+            cols = {
+                r[0]
+                for r in conn.execute(
+                    text(
+                        "SELECT column_name FROM information_schema.columns"
+                        " WHERE table_name = 'users'"
+                    )
+                )
+            }
+        # Only the exact legacy placeholder strings are cleared.
+        assert stored[1] == "" and stored[2] == "" and stored[3] == ""
+        # Real names survive untouched, including Unicode/emoji and a name
+        # that merely contains a placeholder word.
+        assert stored[4] == "Real 玩家 🎯"
+        assert stored[5] == "L" * 120
+        assert stored[6] == "Player One [IRL]"
+        assert "profile_synced_at" in cols
+
+        # The widened column accepts a 255-character persona name on PostgreSQL.
+        with engine.begin() as conn:
+            conn.execute(
+                text("UPDATE users SET nickname = :n WHERE id = 5"), {"n": "M" * 255}
+            )
+            assert (
+                conn.execute(text("SELECT nickname FROM users WHERE id = 5")).scalar()
+                == "M" * 255
+            )
+
+        # Downgrade truncates to the 0001 width and drops sync metadata.
+        assert_current_db()
+        _alembic(url, "downgrade", "0002")
+        assert_current_db()
+        with engine.connect() as conn:
+            assert (
+                conn.execute(text("SELECT nickname FROM users WHERE id = 5")).scalar()
+                == "M" * 120
+            )
+            cols = {
+                r[0]
+                for r in conn.execute(
+                    text(
+                        "SELECT column_name FROM information_schema.columns"
+                        " WHERE table_name = 'users'"
+                    )
+                )
+            }
+            assert "profile_synced_at" not in cols
+            # Real names stay intact across downgrade/upgrade.
+            assert (
+                conn.execute(text("SELECT nickname FROM users WHERE id = 4")).scalar()
+                == "Real 玩家 🎯"
+            )
+        _alembic(url, "upgrade", "head")
+        assert_current_db()
+        with engine.connect() as conn:
+            assert (
+                conn.execute(text("SELECT nickname FROM users WHERE id = 6")).scalar()
+                == "Player One [IRL]"
+            )
+    finally:
+        engine.dispose()
+        with admin.begin() as conn:
+            try:
+                conn.execute(text(f'DROP DATABASE IF EXISTS "{dbname}" WITH (FORCE)'))
+            except Exception:
+                conn.execute(text(f'DROP DATABASE IF EXISTS "{dbname}"'))
+        admin.dispose()
+
+
+@pytest.mark.asyncio
+async def test_profile_adapter_rejects_malformed_steam_id_without_a_request(monkeypatch):
+    monkeypatch.setattr(profiles.settings, "steam_api_key", "key")
+    calls = []
+
+    def handler(request):
+        calls.append(request)
+
+    for bad in ("", "abc", "7656119800000000", "765611980000000000", None, "76 61"):
+        with pytest.raises(profiles.ProfileUnavailable):
+            await profiles.profile(bad, httpx.MockTransport(handler))
+    assert calls == []
+
+
+def test_refresh_does_not_persist_when_session_revoked_during_steam_call(api, monkeypatch):
+    client, factory = api
+    client.cookies.set("cs2_session", "token")
+
+    async def profile(steam_id):
+        # Simulate the user signing out while the Steam request is in flight.
+        with factory() as db:
+            db.query(Session).delete()
+            db.commit()
+        return {"personaname": "Late Response", "avatarfull": "https://a.test/late.jpg"}
+
+    monkeypatch.setattr(profiles, "profile", profile)
+    response = client.post("/v1/me/profile/refresh", headers={"x-csrf-token": "csrf"})
+    assert response.status_code == 401
+    # Neither the response nor the stored row carries the late profile data.
+    assert "Late Response" not in response.text
+    with factory() as db:
+        user = db.query(User).filter_by(steam_id="76561198000000000").one()
+        assert user.nickname == "Test"
+        assert user.profile_synced_at is None
+
+
+@pytest.mark.asyncio
+async def test_overlapping_profile_fetches_share_one_steam_call(monkeypatch):
+    import asyncio
+
+    calls = []
+    gate = asyncio.Event()
+
+    async def profile(steam_id):
+        calls.append(steam_id)
+        await gate.wait()
+        return {"personaname": "Coalesced", "avatarfull": ""}
+
+    monkeypatch.setattr(profiles, "profile", profile)
+    first = asyncio.create_task(main_module._fetch_steam_profile("76561198000000000"))
+    await asyncio.sleep(0)
+    second = asyncio.create_task(main_module._fetch_steam_profile("76561198000000000"))
+    await asyncio.sleep(0)
+    third = asyncio.create_task(main_module._fetch_steam_profile("76561198000000001"))
+    await asyncio.sleep(0)
+    gate.set()
+    r1, r2, r3 = await asyncio.gather(first, second, third)
+    # Same account: one Steam call. Different account: its own call.
+    assert calls.count("76561198000000000") == 1
+    assert calls.count("76561198000000001") == 1
+    assert r1["personaname"] == r2["personaname"] == r3["personaname"] == "Coalesced"
+
+    # A later fetch starts fresh (the completed task was cleaned up).
+    result = await main_module._fetch_steam_profile("76561198000000000")
+    assert result["personaname"] == "Coalesced"
+    assert calls.count("76561198000000000") == 2

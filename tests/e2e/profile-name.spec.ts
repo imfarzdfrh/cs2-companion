@@ -365,3 +365,68 @@ test('a Steam refresh finishing after logout cannot restore the previous identit
   await expect(page.getByText('Late Steam Refresh')).toHaveCount(0)
   await expect(page.getByText('m0NESY')).toHaveCount(0)
 })
+
+test('repeated focus events do not re-request Steam while the profile is fresh', async ({
+  page,
+}) => {
+  let refreshes = 0
+  await routeSession(page, {
+    me: () => profile({ profileSyncedAt: new Date().toISOString() }),
+    refresh: () => {
+      refreshes += 1
+      return { status: 200, body: profile() }
+    },
+  })
+  await page.goto('/')
+  await expect(page.locator('.player-identity h1')).toHaveText('m0NESY')
+  for (let i = 0; i < 4; i += 1) {
+    await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
+  }
+  await page.waitForTimeout(300)
+  // Fresh profile: no Steam call at all.
+  expect(refreshes).toBe(0)
+})
+
+test('a failed Steam refresh backs off instead of hammering Steam on every focus', async ({
+  page,
+}) => {
+  let refreshes = 0
+  await routeSession(page, {
+    me: () => profile({ profileSyncedAt: '2020-01-01T00:00:00Z' }),
+    refresh: () => {
+      refreshes += 1
+      return { status: 502, detail: 'Steam profile unavailable; try again' }
+    },
+  })
+  await page.goto('/')
+  await expect(page.locator('.player-identity h1')).toHaveText('m0NESY')
+  await expect.poll(() => refreshes).toBe(1)
+  for (let i = 0; i < 3; i += 1) {
+    await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
+  }
+  await page.waitForTimeout(300)
+  // Automatic syncs respect the failure backoff: still only one Steam call.
+  expect(refreshes).toBe(1)
+})
+
+test('a refresh response for a different Steam account never replaces the identity', async ({
+  page,
+}) => {
+  await routeSession(page, {
+    me: () => profile({ nickname: 'Account One', steamId: '76561198000000001' }),
+  })
+  await page.route('**/v1/me/profile/refresh', (route) =>
+    fulfillJson(
+      route,
+      200,
+      profile({ nickname: 'Wrong Account', steamId: '76561198000000009' })
+    )
+  )
+  await page.goto('/')
+  await expect(page.locator('.player-identity h1')).toHaveText('Account One')
+  await page.getByRole('navigation').getByRole('link', { name: 'Profile' }).click()
+  await page.getByRole('button', { name: 'Update from Steam' }).click()
+  await page.waitForTimeout(300)
+  await expect(page.locator('.profile-card h2')).toHaveText('Account One')
+  await expect(page.getByText('Wrong Account')).toHaveCount(0)
+})

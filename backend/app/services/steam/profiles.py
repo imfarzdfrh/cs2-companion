@@ -52,8 +52,17 @@ def clean_avatar(value):
     return url
 
 
+def _is_steam_id(value):
+    text_value = str(value) if value is not None else ""
+    return text_value.isdigit() and len(text_value) == 17
+
+
 async def profile(steam_id, transport=None):
     if not settings.steam_api_key:
+        raise ProfileUnavailable("Steam profile unavailable")
+    if not _is_steam_id(steam_id):
+        # Reject malformed identifiers before spending a Steam Web API call
+        # (our quota and the key stay unused) or forwarding arbitrary params.
         raise ProfileUnavailable("Steam profile unavailable")
     try:
         async with httpx.AsyncClient(timeout=10, transport=transport) as client:
