@@ -26,6 +26,8 @@ export interface Stats {
   level: number | null
   matches?: string | null
   streak?: string | null
+  /** FACEIT nickname of the linked account, as returned by `/v1/stats`. */
+  nickname?: string | null
   /**
    * Raw FACEIT lifetime segments (e.g. per-map breakdowns). The segment
    * shape is provider-defined and not contractually typed here: render only

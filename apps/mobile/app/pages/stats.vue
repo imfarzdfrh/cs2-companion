@@ -1,150 +1,314 @@
 <script setup lang="ts">
+import { ChevronDown, Minus, TrendingDown, TrendingUp } from 'lucide-vue-next'
 import type { Stats } from '../../../../packages/types'
+import { mapStatRows } from '../utils/maps'
 import { isFaceitUnlinkedError } from '../utils/session'
-const store = useCompanion(),
-  data = ref<Stats | null>(null),
-  days = ref(30),
-  points = ref<{ elo: number; date: string }[]>([]),
-  error = ref(''),
-  unlinked = ref(false),
-  loading = ref(true)
-let loadVersion = 0
+
+type Snapshot = { elo: number; date: string }
+
+const periods = [
+  { days: 7, label: '7 days' },
+  { days: 30, label: '30 days' },
+  { days: 90, label: '90 days' },
+  { days: 0, label: 'All time' },
+]
+const chart = { width: 320, height: 140, pad: 8 }
+
+const store = useCompanion()
+const data = ref<Stats | null>(null)
+const loading = ref(true)
+const error = ref('')
+const unlinked = ref(false)
+const days = ref(30)
+const points = ref<Snapshot[]>([])
+const historyLoading = ref(true)
+const historyError = ref('')
+// Requests are versioned so a slow, superseded response is ignored.
+let statsVersion = 0
+let historyVersion = 0
+
 async function load() {
-  const version = ++loadVersion
+  const version = ++statsVersion
   loading.value = true
   error.value = ''
   unlinked.value = false
   try {
     const stats = await store.stats()
-    if (version !== loadVersion) return
+    if (version !== statsVersion) return
     data.value = stats
-    const history = await store.api<{ elo: number; date: string }[]>(
-      '/v1/snapshots?days=' + days.value
-    )
-    if (version !== loadVersion) return
+    // After stats, because the stats request records the latest snapshot.
+    void loadHistory()
+  } catch (e) {
+    if (version !== statsVersion) return
+    data.value = null
+    if (isFaceitUnlinkedError(e)) unlinked.value = true
+    else error.value = (e as Error).message
+  } finally {
+    if (version === statsVersion) loading.value = false
+  }
+}
+
+async function loadHistory() {
+  const version = ++historyVersion
+  historyLoading.value = true
+  historyError.value = ''
+  try {
+    const history = await store.api<Snapshot[]>('/v1/snapshots?days=' + days.value)
+    if (version !== historyVersion) return
     points.value = (Array.isArray(history) ? history : [])
       .filter((p) => Number.isFinite(p?.elo) && Number.isFinite(Date.parse(p?.date)))
       .sort((a, b) => Date.parse(a.date) - Date.parse(b.date))
   } catch (e) {
-    if (version !== loadVersion) return
-    data.value = null
+    if (version !== historyVersion) return
     points.value = []
     if (isFaceitUnlinkedError(e)) unlinked.value = true
-    else error.value = (e as Error).message
+    else historyError.value = (e as Error).message
   } finally {
-    if (version === loadVersion) loading.value = false
+    if (version === historyVersion) historyLoading.value = false
   }
 }
-const coordinates = computed(() => {
+
+const count = (value?: string | null) =>
+  value != null && Number.isFinite(Number(value)) ? Number(value).toLocaleString('en-US') : value
+const percent = (value?: string | null) => (value != null ? value + '%' : null)
+const lifetime = computed(() => [
+  { label: 'K/D ratio', value: data.value?.kd },
+  { label: 'Win rate', value: percent(data.value?.winRate) },
+  { label: 'Headshots', value: percent(data.value?.hs) },
+  { label: 'Matches', value: count(data.value?.matches) },
+  { label: 'Win streak', value: data.value?.streak },
+])
+const maps = computed(() => mapStatRows(data.value?.maps))
+
+const range = computed(() => {
   const values = points.value.map((p) => p.elo)
-  if (!values.length) return []
-  const min = Math.min(...values) - 20, max = Math.max(...values) + 20
-  const start = Date.parse(points.value[0]!.date), end = Date.parse(points.value[points.value.length - 1]!.date)
-  return points.value.map((p, i) => ({
-    x: start === end ? 20 + (i * 300) / Math.max(1, values.length - 1) : 20 + ((Date.parse(p.date) - start) / (end - start)) * 300,
-    y: 135 - ((p.elo - min) / (max - min)) * 105,
-    elo: p.elo,
-    date: p.date,
-  }))
+  return { min: Math.min(...values), max: Math.max(...values) }
+})
+const flat = computed(() => range.value.min === range.value.max)
+const coordinates = computed(() => {
+  const total = points.value.length
+  if (!total) return []
+  const { width, height, pad } = chart
+  const { min, max } = range.value
+  const start = Date.parse(points.value[0]!.date)
+  const end = Date.parse(points.value[total - 1]!.date)
+  return points.value.map((p, i) => {
+    const progress =
+      start === end ? i / Math.max(1, total - 1) : (Date.parse(p.date) - start) / (end - start)
+    return {
+      x: pad + progress * (width - pad * 2),
+      y: flat.value
+        ? height / 2
+        : height - pad - ((p.elo - min) / (max - min)) * (height - pad * 2),
+      elo: p.elo,
+      date: p.date,
+    }
+  })
 })
 const line = computed(() => coordinates.value.map((p) => `${p.x},${p.y}`).join(' '))
-const change = computed(() => points.value.length > 1 ? points.value[points.value.length - 1]!.elo - points.value[0]!.elo : null)
+const area = computed(() => {
+  const first = coordinates.value[0]
+  const last = coordinates.value[coordinates.value.length - 1]
+  return first && last ? `${first.x},${chart.height} ${line.value} ${last.x},${chart.height}` : ''
+})
+const change = computed(() =>
+  points.value.length > 1 ? points.value[points.value.length - 1]!.elo - points.value[0]!.elo : null
+)
+const newestFirst = computed(() => [...points.value].reverse())
+
+function elo(value: number) {
+  return value.toLocaleString('en-US')
+}
 function shortDate(date: string) {
-  return new Date(date).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })
+  return new Date(date).toLocaleDateString(undefined, {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+  })
+}
+const periodGroup = ref<HTMLElement>()
+async function showAllTime() {
+  days.value = 0
+  // The button that was pressed disappears, so move focus to the chosen period.
+  await nextTick()
+  periodGroup.value?.querySelector<HTMLButtonElement>('[aria-pressed="true"]')?.focus()
 }
 onMounted(load)
-watch(days, load)
+watch(days, loadHistory)
 </script>
 <template>
   <section class="page">
-    <span class="eyebrow">THE BIGGER PICTURE</span>
     <h1>Your progress</h1>
-    <p class="subtitle">Every match tells a story.</p>
-    <template v-if="unlinked && !loading && !error">
-      <FaceitEmpty />
-    </template>
-    <template v-else>
-      <div class="segmented">
-        <button
-          v-for="period in [
-            { v: 7, t: '7 days' },
-            { v: 30, t: '30 days' },
-            { v: 90, t: '90 days' },
-            { v: 0, t: 'All time' },
-          ]"
-          :key="period.v"
-          :class="{ active: days === period.v }"
-          :aria-pressed="days === period.v"
-          @click="days = period.v"
+    <FaceitEmpty v-if="unlinked" />
+    <AsyncState
+      v-else
+      :loading="loading"
+      :error="error"
+      variant="stats"
+      title="Couldn’t load your stats"
+      @retry="load"
+    >
+      <RankDisplay
+        :level="data?.level ?? null"
+        :elo="data?.elo ?? null"
+        :handle="data?.nickname"
+        compact
+      />
+
+      <div class="panel chart-card">
+        <div class="panel-heading"><h2>ELO history</h2></div>
+        <div ref="periodGroup" class="segmented" role="group" aria-label="ELO history period">
+          <button
+            v-for="period in periods"
+            :key="period.days"
+            type="button"
+            :class="{ active: days === period.days }"
+            :aria-pressed="days === period.days"
+            @click="days = period.days"
+          >
+            {{ period.label }}
+          </button>
+        </div>
+        <AsyncState
+          :loading="historyLoading"
+          :error="historyError"
+          variant="block"
+          title="Couldn’t load ELO history"
+          @retry="loadHistory"
         >
-          {{ period.t }}
-        </button>
+          <template v-if="points.length > 1">
+            <p class="elo-summary">
+              <span
+                v-if="change !== null"
+                class="elo-change"
+                :class="{ negative: change < 0, flat: change === 0 }"
+              >
+                <TrendingUp v-if="change > 0" :size="18" aria-hidden="true" />
+                <TrendingDown v-else-if="change < 0" :size="18" aria-hidden="true" />
+                <Minus v-else :size="18" aria-hidden="true" />
+                {{ change > 0 ? '+' : '' }}{{ change }} ELO
+              </span>
+              <small>across {{ points.length }} snapshots</small>
+            </p>
+            <div class="elo-plot">
+              <div class="elo-axis" :class="{ single: flat }" aria-hidden="true">
+                <span>{{ elo(range.max) }}</span>
+                <span v-if="!flat">{{ elo(range.min) }}</span>
+              </div>
+              <svg
+                :viewBox="`0 0 ${chart.width} ${chart.height}`"
+                role="img"
+                aria-label="ELO snapshot history"
+              >
+                <path
+                  class="elo-grid"
+                  :d="`M0 ${chart.pad}H${chart.width} M0 ${chart.height / 2}H${chart.width} M0 ${chart.height - chart.pad}H${chart.width}`"
+                />
+                <polygon class="elo-area" :points="area" />
+                <polyline class="elo-line" :points="line" />
+                <circle
+                  v-for="(point, index) in coordinates"
+                  :key="index"
+                  class="elo-dot"
+                  :cx="point.x"
+                  :cy="point.y"
+                  :r="index === coordinates.length - 1 ? 5 : 3"
+                >
+                  <title>{{ shortDate(point.date) }}: {{ elo(point.elo) }} ELO</title>
+                </circle>
+              </svg>
+              <div class="chart-dates">
+                <span>{{ shortDate(points[0]!.date) }}</span>
+                <span>{{ shortDate(points[points.length - 1]!.date) }}</span>
+              </div>
+            </div>
+            <details class="values-toggle">
+              <summary><ChevronDown :size="16" aria-hidden="true" /> Show values</summary>
+              <table class="data-table">
+                <caption class="sr-only">
+                  ELO snapshots, newest first
+                </caption>
+                <thead>
+                  <tr>
+                    <th scope="col">Date</th>
+                    <th scope="col">ELO</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr v-for="point in newestFirst" :key="point.date">
+                    <td>{{ shortDate(point.date) }}</td>
+                    <td>{{ elo(point.elo) }}</td>
+                  </tr>
+                </tbody>
+              </table>
+            </details>
+          </template>
+          <div v-else class="chart-empty">
+            <p class="empty">
+              {{
+                points.length === 1
+                  ? 'First ELO snapshot recorded. The chart appears after another observation.'
+                  : days
+                    ? 'No snapshots in this period yet.'
+                    : 'No snapshots recorded yet.'
+              }}
+            </p>
+            <button
+              v-if="days && !points.length"
+              class="button secondary empty-action"
+              type="button"
+              @click="showAllTime"
+            >
+              View full history
+            </button>
+          </div>
+        </AsyncState>
+        <p class="fine-print chart-note">
+          Snapshots recorded over time, not per-match changes. A new one can be added when your
+          stats refresh.
+        </p>
       </div>
-      <AsyncState :loading="loading" :error="error" @retry="load"
-        ><RankDisplay :level="data?.level ?? null" :elo="data?.elo ?? null" compact />
-        <div class="panel chart-panel">
-          <div class="section-title"><h2>ELO history</h2></div>
-          <div class="chart-summary">
-            <span v-if="change !== null" class="elo-change" :class="{ negative: change < 0 }">{{ change > 0 ? '+' : '' }}{{ change }} ELO <small>in selected period</small></span>
-          </div>
-          <svg
-            v-if="points.length > 1"
-            viewBox="0 0 340 160"
-            role="img"
-            aria-label="ELO snapshot history"
-          >
-            <defs>
-              <linearGradient id="area" x1="0" y1="0" x2="0" y2="1">
-                <stop stop-color="#f2a633" stop-opacity=".3" />
-                <stop offset="1" stop-color="#f2a633" stop-opacity="0" />
-              </linearGradient>
-            </defs>
-            <path d="M20 40H320 M20 85H320 M20 130H320" stroke="currentColor" opacity=".09" />
-            <polygon :points="'20,155 ' + line + ' 320,155'" fill="url(#area)" />
-            <polyline
-              :points="line"
-              fill="none"
-              stroke="#f2a633"
-              stroke-width="3"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-            />
-            <circle v-for="(point, index) in coordinates" :key="index" :cx="point.x" :cy="point.y" r="3" fill="#f2a633"><title>{{ shortDate(point.date) }}: {{ point.elo }} ELO</title></circle>
-          </svg>
-          <div v-if="points.length > 1" class="chart-dates"><span>{{ shortDate(points[0]!.date) }}</span><span>{{ shortDate(points[points.length - 1]!.date) }}</span></div>
-          <p v-else class="empty chart-empty">
-            {{ points.length === 1 ? 'First ELO snapshot recorded. The chart appears after another observation.' : 'No snapshots in this period yet.' }}
-          </p>
-          <p class="fine-print">
-            Recorded observations over time, not per-match ELO changes. Open the app later or run the sync worker to collect more.
-          </p>
+
+      <div class="section-title"><h2>Lifetime on FACEIT</h2></div>
+      <div class="stat-board lifetime">
+        <div v-for="metric in lifetime" :key="metric.label" class="stat-card">
+          <small>{{ metric.label }}</small>
+          <strong>{{ metric.value ?? '—' }}</strong>
         </div>
-        <div class="stat-grid stats-six">
-          <div
-            v-for="metric in [
-              { label: 'K/D ratio', value: data?.kd },
-              { label: 'Win rate', value: data?.winRate != null ? data.winRate + '%' : null },
-              { label: 'Headshots', value: data?.hs != null ? data.hs + '%' : null },
-              { label: 'Matches', value: data?.matches },
-              { label: 'Win streak', value: data?.streak },
-              { label: 'K/R', value: null },
-            ]"
-            :key="metric.label"
-            class="stat-card"
-          >
-            <small>{{ metric.label }}</small
-            ><strong>{{ metric.value ?? '—' }}</strong>
-          </div>
+      </div>
+
+      <div v-if="maps.length" class="panel table-panel map-table-panel">
+        <div class="panel-heading">
+          <h2>Maps</h2>
+          <small>Lifetime</small>
         </div>
-        <div class="panel">
-          <h2>Keep the momentum</h2>
-          <p class="subtitle">Your next milestone: build a history worth learning from.</p>
-          <p class="note">
-            Lifetime metrics come from FACEIT. Period filters apply to saved ELO snapshots only.
-            Unavailable metrics remain blank.
-          </p>
-        </div></AsyncState
-      >
-    </template>
+        <table class="data-table">
+          <caption class="sr-only">
+            Lifetime FACEIT statistics by map, most played first
+          </caption>
+          <thead>
+            <tr>
+              <th scope="col">Map</th>
+              <th scope="col">Matches</th>
+              <th scope="col">Win rate</th>
+              <th scope="col">K/D</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="(row, index) in maps" :key="row.name + index">
+              <th scope="row">{{ row.name }}</th>
+              <td>{{ row.matches?.toLocaleString('en-US') ?? '—' }}</td>
+              <td>
+                {{ row.winRate != null ? row.winRate + '%' : '—' }}
+                <span v-if="row.winRate != null" class="win-bar" aria-hidden="true">
+                  <i :style="{ width: Math.min(100, Math.max(0, row.winRate)) + '%' }" />
+                </span>
+              </td>
+              <td>{{ row.kd ?? '—' }}</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </AsyncState>
   </section>
 </template>

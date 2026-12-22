@@ -19,3 +19,48 @@ export function mapName(map?: string | null): string {
   if (!map) return 'Map unavailable'
   return mapNames[mapKey(map)] || map.replace(/^(de|cs)_/i, '').replace(/_/g, ' ').replace(/\b\w/g, (letter) => letter.toUpperCase())
 }
+
+export interface MapStatRow {
+  name: string
+  matches: number | null
+  winRate: number | null
+  kd: string | null
+}
+
+type Segment = Record<string, unknown> & { label: string; stats: Record<string, unknown> }
+
+function isMapSegment(segment: Record<string, unknown> | null | undefined): segment is Segment {
+  return (
+    !!segment &&
+    typeof segment.label === 'string' &&
+    (segment.type === undefined || segment.type === 'Map') &&
+    !!segment.stats &&
+    typeof segment.stats === 'object'
+  )
+}
+
+function toNumber(value: unknown): number | null {
+  const parsed = typeof value === 'string' && value.trim() ? Number(value) : value
+  return typeof parsed === 'number' && Number.isFinite(parsed) ? parsed : null
+}
+
+/**
+ * Table rows for FACEIT lifetime map segments, most played first. Only values
+ * present in the payload are returned; nothing is derived or invented.
+ */
+export function mapStatRows(segments?: Array<Record<string, unknown>> | null): MapStatRow[] {
+  const maps = (Array.isArray(segments) ? segments : []).filter(isMapSegment)
+  // FACEIT reports each mode separately (5v5, Wingman…); prefer 5v5 when present.
+  const competitive = maps.filter((segment) => segment.mode === '5v5')
+  return (competitive.length ? competitive : maps)
+    .map((segment) => {
+      const kd = segment.stats['Average K/D Ratio']
+      return {
+        name: mapName(segment.label),
+        matches: toNumber(segment.stats['Matches']),
+        winRate: toNumber(segment.stats['Win Rate %']),
+        kd: typeof kd === 'string' ? kd : null,
+      }
+    })
+    .sort((a, b) => (b.matches ?? -1) - (a.matches ?? -1))
+}

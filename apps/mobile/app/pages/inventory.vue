@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Search, Heart, Box, ChevronRight } from 'lucide-vue-next'
+import { Search, Heart, Box, ChevronRight, X } from 'lucide-vue-next'
 import type { CatalogItem } from '../../../../packages/types'
 const store = useCompanion(),
   items = ref<CatalogItem[]>([]),
@@ -139,7 +139,9 @@ onUnmounted(() => {
     >
     <div v-if="preview && selected" class="modal-backdrop" @click.self="preview = false">
       <section role="dialog" aria-modal="true" aria-labelledby="preview-title" class="modal">
-        <button class="icon-button" aria-label="Close preview" @click="preview = false">✕</button>
+        <button class="icon-button" aria-label="Close preview" @click="preview = false">
+          <X :size="20" aria-hidden="true" />
+        </button>
         <h2 id="preview-title">{{ selected.name }}</h2>
         <img :src="selected.image" :alt="selected.name" />
         <p>This is a representative 2D game render, not your personal item. No 3D model is available.</p>
