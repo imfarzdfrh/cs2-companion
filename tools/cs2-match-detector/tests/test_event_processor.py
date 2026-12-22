@@ -2,7 +2,7 @@
 
 import time
 
-from detector.events import EventProcessor, MatchEvent
+from detector.events import EventProcessor
 
 
 def _now():

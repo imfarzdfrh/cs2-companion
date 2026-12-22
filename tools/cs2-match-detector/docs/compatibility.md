@@ -8,7 +8,7 @@
 | Windowed mode | ✅ Supported | ✅ Supported | ✅ Supported | Works, but prompt region may differ from fullscreen. |
 | Template matching | ✅ Supported | ✅ Supported | ✅ Supported | Resolution-sensitive; create template at gameplay resolution. |
 | OCR (pytesseract) | ✅ With tesseract installed | ✅ With tesseract installed | ✅ With tesseract installed | Optional; install `tesseract-ocr` separately. |
-| CPU/RAM monitoring | ✅ /proc fallback | ✅ /proc/stat + /proc/self/status | ✅ /proc/stat + /proc/self/status | Falls back to zeros on non-Linux. |
+| CPU/RAM monitoring | ❌ Returns zeros (Linux-only `/proc`) | ✅ /proc/stat + /proc/self/status | ✅ /proc/stat + /proc/self/status | On Windows, use Task Manager / Resource Monitor instead. |
 | Stub (test) backend | ✅ | ✅ | ✅ | No display required; for CI/automated tests. |
 
 ## Capture backend selection
@@ -46,4 +46,7 @@ At 5 fps on a 1920x1080 capture region, expect roughly:
 - **CPU:** 2–8% of one core (varies by region size and template matching cost)
 - **RAM:** 30–60 MB RSS
 
-Measure on your actual PC using the built-in resource reporting (`--log-dir` writes JSON lines; the `ResourceMonitor` samples CPU/RSS).
+Measure on your actual PC using `--resource-interval 60` (prints a
+`[detector] resource …` sample to stderr every 60 frames; Linux only —
+on Windows use Task Manager / Resource Monitor) or `--log-dir` for
+event JSON lines.

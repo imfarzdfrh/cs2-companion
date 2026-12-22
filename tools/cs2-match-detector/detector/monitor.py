@@ -36,10 +36,14 @@ class ResourceMonitor:
         """Read utime+stime for the process from /proc/self/stat (clock ticks)."""
         try:
             with open("/proc/self/stat", "r", encoding="utf-8") as f:
-                fields = f.read().split()
-            # Field indices (1-based): 14=utime, 15=stime
-            utime = float(fields[13])
-            stime = float(fields[14])
+                content = f.read()
+            # The comm field (field 2, in parentheses) may itself contain
+            # spaces or parentheses, which shifts a naive whitespace split.
+            # Anchor on the last ')' and count fields from there:
+            # fields after ')' are state(3), ppid(4), ..., utime(14), stime(15).
+            rest = content[content.rindex(")") + 2 :].split()
+            utime = float(rest[11])  # 14 - 3
+            stime = float(rest[12])  # 15 - 3
             return utime + stime
         except Exception:
             return 0.0

@@ -53,8 +53,10 @@ class CaptureFrame:
 
     def region(self, left: int, top: int, right: int, bottom: int) -> "CaptureFrame":
         """Return a cropped view of the frame."""
-        import cv2
-
+        if left < 0 or top < 0 or right <= left or bottom <= top:
+            raise ValueError("region must satisfy 0 <= left < right and 0 <= top < bottom")
+        if right > self.image.shape[1] or bottom > self.image.shape[0]:
+            raise ValueError("region extends beyond the frame")
         crop = self.image[top:bottom, left:right]
         return CaptureFrame(
             image=crop,
@@ -100,6 +102,10 @@ class MSSCapture(ScreenCapture):
         monitor_spec: dict
         if region is not None:
             left, top, right, bottom = region
+            if left < 0 or top < 0 or right <= left or bottom <= top:
+                raise ValueError(
+                    "region must satisfy 0 <= left < right and 0 <= top < bottom"
+                )
             monitor_spec = {
                 "left": left,
                 "top": top,
@@ -170,6 +176,7 @@ class StubCapture(ScreenCapture):
     def capture(
         self, region: Optional[tuple[int, int, int, int]] = None
     ) -> CaptureFrame:
+        region = region or self._region
         if self._index < len(self._frames):
             img = self._frames[self._index]
         else:
@@ -211,11 +218,27 @@ def create_capture(backend: str = "auto", **kwargs) -> ScreenCapture:
             "See docs/compatibility.md for X11/Wayland notes."
         )
     if backend == "auto":
-        # Prefer mss if importable; fall back to stub.
+        # Prefer mss if importable; fall back to stub, but warn loudly:
+        # a stub silently substituted for a real display would run forever
+        # on synthetic blank frames and report no detections.
         if _mss is not None:
             try:
                 return MSSCapture(**kwargs)
-            except Exception:
+            except Exception as exc:  # noqa: BLE001 - fallback is intentional
+                import sys
+
+                print(
+                    f"[detector] WARNING: mss capture unavailable ({exc}); "
+                    "falling back to stub backend (synthetic frames only).",
+                    file=sys.stderr,
+                )
                 return StubCapture(**kwargs)
+        import sys
+
+        print(
+            "[detector] WARNING: mss is not installed; "
+            "falling back to stub backend (synthetic frames only).",
+            file=sys.stderr,
+        )
         return StubCapture(**kwargs)
     raise ValueError(f"Unknown capture backend: {backend}")

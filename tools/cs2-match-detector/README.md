@@ -13,9 +13,10 @@ isolated proof of concept for the detection half of remote match acceptance.
 
 ## Repository location
 
-`tools/cs2-match-detector/` (isolated directory, on branch
-`feat/remote-match-accept-poc`, based on `origin/main` commit
-`e317c6d00f45df6ab89009b4394eb32f7fd0804e`).
+`tools/cs2-match-detector/` (isolated directory, recovered Phase 02-A
+implementation; see `docs/manual_verification.md` for the real-game
+procedure). This POC is detection only and is not connected to the
+backend or mobile app.
 
 ## How it works
 
@@ -76,8 +77,13 @@ python -m detector --list-monitors
 
 ```bash
 source .venv/bin/activate
-python -m detector --fps 5 --template path/to/match_found_template.png
+python -m detector --fps 5 --backend mss --template path/to/match_found_template.png
 ```
+
+Use `--backend stub` only for offline testing with synthetic frames; the
+`auto` backend falls back to `stub` (with a stderr warning) when `mss`
+cannot open a display, so prefer explicit `--backend mss` on a gaming PC.
+Flags left out fall back to the `CS2_DETECT_*` environment variables.
 
 ### Run for a fixed number of frames (testing)
 
@@ -126,6 +132,11 @@ appears on **your** PC at your gameplay resolution.
 
 > **Important:** Templates are resolution- and UI-scale-sensitive. Re-capture
 > the template if you change resolution, aspect ratio, or CS2 UI scaling.
+> If you also pass `--region`, the region must fully contain the template
+> area; a template cropped from a full-frame screenshot will not match a
+> region capture that cuts it off. Single-scale matching is a POC
+> limitation: use `--scale` only to compensate a known template/frame
+> size mismatch, not as resolution independence.
 
 ## Automated tests
 
@@ -135,14 +146,17 @@ pip install pytest
 pytest tests/ -v
 ```
 
-Tests cover:
+Tests cover (33 tests; synthetic frames only — not real-game evidence):
 - Positive detection (banner present → event)
-- One event per pending prompt (dedup)
-- Prompt disappearance invalidation
+- One event per pending prompt (dedup), including a prompt that stays
+  visible past the max event age and flicker reappearances
+- Prompt disappearance invalidation and dedup cooldown
 - Confidence scoring range [0, 1]
 - Negative detection (blank / gameplay-like frames → zero events)
-- 15-minute negative test simulation at 5 fps (4500 frames, zero false positives)
+- 15-minute negative test simulation at 5 fps (4500 synthetic frames,
+  zero false positives — a synthetic benchmark, not a real CS2 session)
 - Event processor: timestamps, dedup window, disappearance, max age
+- Capture-failure recovery, unsupported backends, config validation
 - Resource monitor: valid RSS/CPU ranges
 
 ## Compatibility

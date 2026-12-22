@@ -6,14 +6,11 @@ non-match CS2 gameplay is documented in docs/manual_verification.md.
 
 import time
 
-import cv2
 import numpy as np
-import pytest
 
 from detector.config import DetectorConfig
 from detector.capture import StubCapture
 from detector.detector_loop import MatchDetector
-from tests.test_util import make_banner_frame
 
 
 def _blank_frame():

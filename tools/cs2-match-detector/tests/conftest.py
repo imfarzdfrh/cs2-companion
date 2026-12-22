@@ -5,9 +5,6 @@ import pytest
 
 from detector.capture import StubCapture
 from detector.config import DetectorConfig
-from detector.detector_loop import MatchDetector
-from detector.events import EventProcessor
-from detector.matching import OCRMatcher, TemplateMatcher
 
 
 @pytest.fixture

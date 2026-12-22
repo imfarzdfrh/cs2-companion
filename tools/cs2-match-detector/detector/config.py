@@ -6,7 +6,7 @@ All values are tunable via environment variables or the constructor.
 from __future__ import annotations
 
 import os
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 
 def _env_float(name: str, default: float) -> float:
@@ -36,6 +36,8 @@ class DetectorConfig:
     capture_region: tuple[int, int, int, int] | None = None
     # Monitor index for MSS (0 = all monitors combined).
     monitor: int = _env_int("CS2_DETECT_MONITOR", 0)
+    # Capture backend: auto | mss | stub | x11 | wayland.
+    capture_backend: str = os.environ.get("CS2_DETECT_BACKEND", "auto")
 
     # --- Template matching ---
     # Path to a reference "Match Found" prompt image (grayscale PNG).
@@ -78,6 +80,26 @@ class DetectorConfig:
             raise ValueError("fps must be positive")
         if self.dedup_window_seconds < 0:
             raise ValueError("dedup_window_seconds must be non-negative")
+        if self.match_scale <= 0:
+            raise ValueError("match_scale must be positive")
+        if self.disappearance_frames < 1:
+            raise ValueError("disappearance_frames must be at least 1")
+        if self.max_event_age_seconds <= 0:
+            raise ValueError("max_event_age_seconds must be positive")
+        if self.monitor < 0:
+            raise ValueError("monitor must be non-negative")
+        if self.capture_region is not None:
+            if len(self.capture_region) != 4:
+                raise ValueError("capture_region must be (left, top, right, bottom)")
+            left, top, right, bottom = self.capture_region
+            if left < 0 or top < 0 or right <= left or bottom <= top:
+                raise ValueError(
+                    "capture_region must satisfy 0 <= left < right and 0 <= top < bottom"
+                )
+        if not self.ocr_keyword.strip():
+            raise ValueError("ocr_keyword must not be empty")
+        if self.capture_backend.lower() not in {"auto", "mss", "stub", "x11", "wayland"}:
+            raise ValueError(f"unknown capture_backend: {self.capture_backend!r}")
 
 
 @dataclass

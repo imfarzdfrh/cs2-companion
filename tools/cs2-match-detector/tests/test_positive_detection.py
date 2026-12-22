@@ -4,17 +4,13 @@ These tests use synthetic frames (stub capture) — no real CS2 required.
 Owner testing against real CS2 prompts is documented in docs/manual_verification.md.
 """
 
-import time
 
 import cv2
-import numpy as np
-import pytest
 
 from detector.config import DetectorConfig
 from detector.capture import StubCapture
 from detector.detector_loop import MatchDetector
-from detector.events import EventProcessor
-from detector.matching import OCRMatcher, TemplateMatcher
+from detector.matching import TemplateMatcher
 from tests.test_util import make_banner_frame, make_template_from_frame
 
 BANNER_RECT = (760, 500, 1160, 600)
@@ -141,18 +137,14 @@ def test_prompt_disappearance_invalidates_event():
     detector._capture = capture
 
     active = None
-    expired_seen = False
     for _ in range(8):
         event = detector.run_once()
         if event is not None and event.status == "active":
             active = event
-        elif event is None and active is not None:
-            # After disappearance, active should be None.
-            expired_seen = True
 
     assert active is not None, "Event should have become active"
     # After processing all frames, no active event should remain.
-    final = detector.run_once()
+    detector.run_once()
     # Push one more absent to ensure invalidation processed.
     capture.push_frame(absent_frame)
     detector.run_once()

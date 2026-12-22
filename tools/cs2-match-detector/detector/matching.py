@@ -76,7 +76,12 @@ class TemplateMatcher:
         if self.scale != 1.0:
             new_w = max(1, int(img.shape[1] * self.scale))
             new_h = max(1, int(img.shape[0] * self.scale))
-            img = cv2.resize(img, (new_w, new_h), interpolation=cv2.INTER_AREA)
+            # INTER_AREA is a downscale-only filter; upscaling with it
+            # produces aliased templates that match poorly.
+            interpolation = (
+                cv2.INTER_AREA if self.scale < 1.0 else cv2.INTER_LINEAR
+            )
+            img = cv2.resize(img, (new_w, new_h), interpolation=interpolation)
         self._template = img
         self._template_size = (img.shape[1], img.shape[0])
 
@@ -114,7 +119,16 @@ class OCRMatcher:
     def __init__(self, keyword: str = "Match Found", lang: str = "eng"):
         self.keyword = keyword.lower()
         self.lang = lang
-        self._available = pytesseract is not None
+        self._available = False
+        if pytesseract is not None:
+            # The Python package alone does not mean the tesseract binary
+            # exists; verify it so status() never reports OCR as available
+            # when every call will fail.
+            try:
+                pytesseract.get_tesseract_version()
+                self._available = True
+            except Exception:
+                self._available = False
 
     def is_available(self) -> bool:
         return self._available
@@ -129,27 +143,33 @@ class OCRMatcher:
             data = _pt.image_to_data(
                 frame_rgb, lang=self.lang, output_type=_pt.Output.DICT
             )
-            best_conf = 0.0
-            found = False
-            for i, word in enumerate(data.get("text", [])):
-                if not word:
-                    continue
-                if self.keyword in word.lower():
-                    conf = float(data.get("conf", [0])[i])
-                    if conf > best_conf:
-                        best_conf = conf
-                        found = True
-            # Also check multi-word phrase across adjacent tokens.
-            if not found:
-                full_text = " ".join(t for t in data.get("text", []) if t).lower()
-                if self.keyword in full_text:
-                    # Phrase found but no single-token confidence; use average.
-                    confs = [float(c) for c in data.get("conf", []) if c not in (-1, None)]
-                    best_conf = sum(confs) / len(confs) if confs else 50.0
-                    found = True
-            if not found:
-                return None
-            return min(max(best_conf / 100.0, 0.0), 1.0)
+            texts = data.get("text", [])
+            confs_raw = data.get("conf", [])
+
+            def _conf(index: int) -> float:
+                if index >= len(confs_raw):
+                    return 0.0
+                try:
+                    return float(confs_raw[index])
+                except (TypeError, ValueError):
+                    return 0.0
+
+            # Multi-word keywords (the default "Match Found") can never be
+            # a substring of a single OCR token, so check the joined text
+            # first and report the mean confidence of the tokens forming
+            # the match. Single-word keywords still take the best token.
+            full_text = " ".join(t for t in texts if t).lower()
+            if self.keyword in full_text:
+                matched = [
+                    _conf(i)
+                    for i, word in enumerate(texts)
+                    if word and _conf(i) >= 0
+                ]
+                return min(max((sum(matched) / len(matched)) / 100.0, 0.0), 1.0)
+            for i, word in enumerate(texts):
+                if word and self.keyword in word.lower():
+                    return min(max(_conf(i) / 100.0, 0.0), 1.0)
+            return None
         except Exception:
             return None
 

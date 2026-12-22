@@ -38,19 +38,36 @@ Verify the detector against **genuine** CS2 Match Found prompts:
 
 ```bash
 cd tools/cs2-match-detector
+# Create a fresh virtual environment (Windows: .venv\Scripts\activate)
+python3 -m venv .venv
 source .venv/bin/activate
+pip install -r requirements.txt
+pip install pytest
+
 python -m detector \
   --fps 5 \
+  --backend mss \
   --template match_found_template.png \
   --log-dir ./detector_logs \
-  --region 760,500,1160,600
+  --resource-interval 60
 ```
 
-Omit `--region` for full-screen capture. Adjust `--region` to the area where the
-"Match Found" prompt appears on your screen (use a screenshot to determine
-coordinates).
+Run the automated tests first, on the same PC:
+
+```bash
+pytest tests/ -v   # expect 33 passed; synthetic frames only
+```
+
+Omit `--region` for full-screen capture (recommended for the first run).
+If you do use `--region`, it must fully contain the template area — a
+template cropped from a full-frame screenshot will not match a region
+that cuts it off. Use `--backend mss` explicitly: `auto` falls back to
+synthetic `stub` frames (with a stderr warning) when no display can be
+opened, which would look like a healthy run that never detects anything.
 
 Watch stdout for `[EVENT] match_found ...` and `[EXPIRE] ...` lines.
+A run with no `[EVENT]` lines while a prompt is visibly on screen is a
+failure to investigate (template, region, display mode), not a pass.
 
 ## Step 3 — Positive detection test (5 consecutive prompts)
 
@@ -73,6 +90,20 @@ For each of five consecutive matchmaking queues:
 - Latency ≤ 1 second for each.
 - One event per prompt (no duplicate event_ids for the same prompt).
 - Each event invalidated (EXPIRE) when the prompt disappears.
+- While a single prompt stays visible, exactly one `[EVENT]` line is
+  emitted for it (no second event when the prompt remains on screen for
+  the full accept window — the regression fixed in the Phase 02-A
+  review). A second `[EVENT]` for the same visible prompt is a failure.
+
+## Step 3b — Continuous-prompt check (real accept window)
+
+While a genuine prompt is visible, do not accept immediately. Watch the
+detector for the whole time the prompt remains on screen: it must keep
+the same event_id and emit no additional `[EVENT]`. Accept normally
+once the prompt is still showing. This is the real-game counterpart of
+the synthetic continuous-detection regression test; the synthetic test
+alone is not evidence for this step. Do not let a real match expire
+just to test max-age expiry — that path is covered synthetically.
 
 ## Step 4 — Negative test (15 minutes, zero false positives)
 
@@ -89,12 +120,25 @@ For each of five consecutive matchmaking queues:
 While the detector runs during normal gameplay (idle or in-match, not queuing):
 
 1. Let it run for at least 5 minutes.
-2. Review `detector_logs/events.jsonl` (if `--log-dir` used) or observe stdout.
-3. Estimate CPU/RAM from your OS task manager, or add instrumentation via the
-   `ResourceMonitor` API (`detector/monitor.py`).
+2. Review the `[detector] resource …` stderr lines printed by
+   `--resource-interval 60` (Linux only; `ResourceMonitor` reads `/proc`
+   and reports zeros on Windows) or `detector_logs/events.jsonl` (if
+   `--log-dir` used).
+3. On Windows, record CPU/RAM from Task Manager / Resource Monitor.
 
 **Target:** CPU under ~10% of one core, RSS under ~100 MB at 5 fps on a
-1920x1080 capture region. Record actual measured values.
+1920x1080 capture region. Record actual measured values — the numbers in
+`docs/compatibility.md` are estimates, not measurements.
+
+## Step 5b — Capture-failure behaviour (synthetic only)
+
+Transient capture failures are unit-tested with a fake capture backend
+(`tests/test_lifecycle_regression.py`: recovery after two failures, and
+giving up after consecutive failures). There is no safe way to simulate
+a display failure mid-queue in a real CS2 session, so this step is
+**not** real-game evidence; a genuine failure on the owner's PC should
+be reported as `[detector] capture failure …` on stderr followed by
+recovery, not a silent exit.
 
 ## Step 6 — Disappearance invalidation
 
@@ -134,11 +178,14 @@ Example record:
 After owner testing, record:
 - [ ] 5 prompts detected, with event_ids and timestamps
 - [ ] Detection latency for each (≤ 1 s)
-- [ ] One event per prompt (no duplicates)
+- [ ] One event per prompt (no duplicates, including while a prompt stays visible)
 - [ ] EXPIRE logged after each prompt disappears
 - [ ] 15-minute negative test: zero false positives
 - [ ] Measured CPU and RAM
 - [ ] Screenshots of detector stdout during a detection (optional, no credentials)
+- [ ] Explicitly state whether each result came from a real CS2 session or
+      from synthetic frames — synthetic results must never be reported
+      as real-game validation
 
 ## Known limitations (manual testing)
 
