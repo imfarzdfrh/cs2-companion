@@ -33,20 +33,41 @@ const filtered = computed(() =>
 function onPreviewKeydown(event: KeyboardEvent) {
   if (event.key === 'Escape') preview.value = false
 }
-// Focus management for the render modal (initial focus, Tab trap, and
-// returning focus to the trigger when the modal closes).
+// Focus management for the render modal: initial focus, Tab trap, focus
+// containment, and focus restoration to the trigger on close.
 const modalEl = ref<HTMLElement | null>(null)
 let returnFocus: HTMLElement | null = null
+// Epoch fences stale async continuations: a focus task from an earlier open
+// must never fire after a rapid close/reopen sequence.
+let previewEpoch = 0
+
+function modalFocusables(): HTMLElement[] {
+  const root = modalEl.value
+  if (!root) return []
+  return [
+    ...root.querySelectorAll<HTMLElement>('button, [href], input, select, textarea, [tabindex]'),
+  ].filter((el) => {
+    if (el.tabIndex < 0 || el.hasAttribute('disabled')) return false
+    if (el.closest('[inert], [hidden], [aria-hidden="true"]')) return false
+    const style = getComputedStyle(el)
+    return style.display !== 'none' && style.visibility !== 'hidden' && el.getClientRects().length > 0
+  })
+}
+
 function trapTab(event: KeyboardEvent) {
-  if (event.key !== 'Tab' || !modalEl.value) return
-  const focusables = [
-    ...modalEl.value.querySelectorAll<HTMLElement>('button, [href], input, select, textarea'),
-  ].filter((el) => !el.hasAttribute('disabled'))
-  if (!focusables.length) return
+  if (event.key !== 'Tab' || !preview.value || !modalEl.value) return
+  const focusables = modalFocusables()
+  const active = document.activeElement
+  const inside = !!active && modalEl.value.contains(active)
+  if (!focusables.length) {
+    if (!inside) {
+      event.preventDefault()
+      modalEl.value.focus()
+    }
+    return
+  }
   const first = focusables[0]!
   const last = focusables[focusables.length - 1]!
-  const active = document.activeElement
-  const inside = active instanceof Node && modalEl.value.contains(active)
   if (event.shiftKey && (!inside || active === first)) {
     event.preventDefault()
     last.focus()
@@ -55,24 +76,45 @@ function trapTab(event: KeyboardEvent) {
     first.focus()
   }
 }
-watch(preview, async (open) => {
+
+// Containment backstop: any focus move that lands outside the open modal
+// (stray script, browser chrome returning focus) is pulled back inside.
+function onFocusIn(event: FocusEvent) {
+  if (!preview.value || !modalEl.value) return
+  const target = event.target
+  if (target instanceof Node && modalEl.value.contains(target)) return
+  const focusables = modalFocusables()
+  ;(focusables[0] ?? modalEl.value).focus({ preventScroll: true })
+}
+
+watch(preview, (open) => {
   document.body.style.overflow = open ? 'hidden' : ''
+  const epoch = ++previewEpoch
   if (open) {
     returnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null
-    await nextTick()
-    modalEl.value?.querySelector<HTMLElement>('.icon-button')?.focus()
+    void nextTick().then(() => {
+      // Ignore continuations that lost the race to a close or a newer open.
+      if (epoch !== previewEpoch || !preview.value) return
+      const focusables = modalFocusables()
+      ;(focusables[0] ?? modalEl.value)?.focus({ preventScroll: true })
+    })
   } else if (returnFocus) {
-    returnFocus.focus()
+    const trigger = returnFocus
     returnFocus = null
+    if (trigger.isConnected) trigger.focus({ preventScroll: true })
   }
 })
 onMounted(() => {
   void load()
   window.addEventListener('keydown', onPreviewKeydown)
+  window.addEventListener('focusin', onFocusIn)
 })
 onUnmounted(() => {
   window.removeEventListener('keydown', onPreviewKeydown)
+  window.removeEventListener('focusin', onFocusIn)
   document.body.style.overflow = ''
+  // Invalidate any pending focus continuation from a still-open modal.
+  previewEpoch += 1
 })
 </script>
 <template>
@@ -174,6 +216,7 @@ onUnmounted(() => {
         aria-modal="true"
         aria-labelledby="preview-title"
         class="modal"
+        tabindex="-1"
         @keydown="trapTab"
       >
         <button class="icon-button" aria-label="Close preview" @click="preview = false">✕</button>

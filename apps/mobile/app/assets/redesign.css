@@ -249,9 +249,9 @@ label.search {
   backdrop-filter: blur(16px);
 }
 
-.app-header > .icon-button {
-  width: 42px;
-  height: 42px;
+.app-header .icon-button {
+  width: 44px;
+  height: 44px;
   border-radius: var(--r-2);
   background: var(--surface);
   border-color: var(--border);
@@ -259,8 +259,8 @@ label.search {
 }
 
 .header-back {
-  width: 42px;
-  height: 42px;
+  width: 44px;
+  height: 44px;
   display: grid;
   place-items: center;
   border-radius: var(--r-2);
@@ -379,8 +379,8 @@ label.search {
 }
 
 .icon-button {
-  width: 42px;
-  height: 42px;
+  width: 44px;
+  height: 44px;
   border-radius: var(--r-2);
 }
 
@@ -467,10 +467,6 @@ label.search {
   border-radius: var(--r-3);
 }
 
-.chart-panel svg {
-  overflow: visible;
-}
-
 .stats-six {
   gap: 8px;
 }
@@ -480,6 +476,16 @@ label.search {
   border-top: 2px solid var(--gold);
   box-shadow: var(--ring), var(--lift-2);
   background: radial-gradient(ellipse at 50% 0, color-mix(in srgb, var(--gold) 12%, transparent), transparent 62%), var(--surface);
+}
+
+/* Data-driven text must wrap even mid font-swap: an unbroken long name or
+   title can never widen the page (long-content regression test). */
+.profile-card h2,
+.skin-showcase h2,
+.modal h2,
+.notice strong,
+.settings-row strong {
+  overflow-wrap: anywhere;
 }
 
 .profile-card .avatar {
@@ -579,9 +585,9 @@ label.search {
   box-shadow: var(--ring-strong), var(--lift-3);
 }
 
-.brand-splash {
-  background: var(--bg);
-}
+/* .brand-splash stays on main.css's fixed dark backdrop: its labels use
+   hardcoded light-on-dark colors, so a theme-aware background here would
+   regress contrast in the light theme. */
 
 .login-screen {
   background: radial-gradient(ellipse 100% 52% at 50% 26%, #223146 0%, #121c2c 45%, var(--bg) 100%);
@@ -635,39 +641,44 @@ label.search {
 }
 
 @media (prefers-reduced-motion: no-preference) {
+  /* Entrances run on leaf items only (emil): an animated element never
+     wraps other animated elements, so transforms never compound. Panels
+     holding stat cards defer to their cards. main.css's legacy `.dashboard`
+     content-rise choreography is superseded here (same specificity, later
+     sheet) so one system owns entrance motion everywhere. */
   .player-intro,
-  .rank-link,
-  .dashboard-section,
-  .stat-grid,
-  .match-list,
+  .stat-card,
+  .match-row,
+  .catalog-row,
   .catalog-promo,
   .companion-callout,
-  .chart-panel,
-  .profile-card,
   .segmented,
   .search,
   .skin-showcase,
-  .price-panel,
-  .panel,
-  .notice,
-  .match-hero {
+  .match-hero,
+  .panel:not(:has(.stat-card)) {
     animation: rd-rise var(--d-3) var(--e-out) both;
+    animation-delay: 0ms;
   }
 
-  .match-row,
-  .catalog-row {
+  .dashboard .stat-grid .stat-card:nth-child(n),
+  .dashboard .match-row:nth-child(n) {
     animation: rd-rise var(--d-3) var(--e-out) both;
     animation-delay: 0ms;
   }
 
   /* Small stagger across list rows (emil: 30–80ms steps, capped) */
   .match-row:nth-child(2),
-  .catalog-row:nth-child(2) {
+  .catalog-row:nth-child(2),
+  .dashboard .stat-grid .stat-card:nth-child(2),
+  .dashboard .match-row:nth-child(2) {
     animation-delay: 35ms;
   }
 
   .match-row:nth-child(3),
-  .catalog-row:nth-child(3) {
+  .catalog-row:nth-child(3),
+  .dashboard .stat-grid .stat-card:nth-child(3),
+  .dashboard .match-row:nth-child(3) {
     animation-delay: 70ms;
   }
 
@@ -702,27 +713,25 @@ label.search {
 }
 
 @media (prefers-reduced-motion: reduce) {
+  /* main.css ships a blanket `* { animation/transition: none !important }`
+     guard under reduce; these selectors restate it for the redesign layer so
+     the contract survives any future change to that guard. */
   .modal-backdrop,
   .modal,
   .toast,
   .player-intro,
-  .rank-link,
-  .dashboard-section,
-  .stat-grid,
-  .match-list,
+  .stat-card,
+  .match-row,
+  .catalog-row,
   .catalog-promo,
   .companion-callout,
-  .chart-panel,
-  .profile-card,
   .segmented,
   .search,
   .skin-showcase,
-  .price-panel,
-  .panel,
-  .notice,
   .match-hero,
-  .match-row,
-  .catalog-row {
+  .panel:not(:has(.stat-card)),
+  .dashboard .stat-grid .stat-card:nth-child(n),
+  .dashboard .match-row:nth-child(n) {
     animation: none;
   }
 
