@@ -26,6 +26,8 @@ export interface Stats {
   level: number | null
   matches?: string | null
   streak?: string | null
+  /** FACEIT nickname of the linked account, as returned by `/v1/stats`. */
+  nickname?: string | null
   /**
    * Raw FACEIT lifetime segments (e.g. per-map breakdowns). The segment
    * shape is provider-defined and not contractually typed here: render only
@@ -42,6 +44,16 @@ export interface Match {
   date: number | null
   url?: string
   status?: string
+  /**
+   * The key of `score` that belongs to the signed-in player, from team
+   * membership. Null when the provider data does not establish it.
+   */
+  playerSide?: 'faction1' | 'faction2' | null
+}
+/** `GET /v1/accounts/faceit`: the linked account's public identity. */
+export interface FaceitAccount {
+  faceitId: string
+  nickname: string | null
 }
 export interface CatalogItem {
   id: string

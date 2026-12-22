@@ -390,6 +390,59 @@ export const useCompanion = defineStore('companion', () => {
     return api<Notice[]>('/v1/notifications')
   }
 
+  /**
+   * Toast a failed request. An expired session is skipped: `api` has already
+   * said so and left the page, and that message must not be replaced.
+   */
+  function messageError(error: unknown, fallback: string) {
+    if (error instanceof ApiError && error.status === 401) return
+    message((error as Error)?.message || fallback)
+  }
+
+  // FACEIT unlink lives here, not in the Profile page, so a request that is
+  // still in flight survives leaving the page and cannot be sent twice.
+  const unlinkingSteamId = ref('')
+  let unlinkTask: { epoch: number; done: Promise<boolean> } | null = null
+  // Keyed by account, so it never disables another account's controls.
+  const faceitUnlinking = computed(
+    () => !!unlinkingSteamId.value && unlinkingSteamId.value === profile.value?.steamId
+  )
+
+  /**
+   * Resolves true once the server confirmed the unlink for the session that
+   * asked, and false when that session ended or changed first (an expired
+   * session is handled by `api`). Rejects when the request itself fails.
+   */
+  function unlinkFaceit(): Promise<boolean> {
+    if (authStatus.value !== 'authenticated' || !profile.value) return Promise.resolve(false)
+    const epoch = sessionEpoch
+    if (unlinkTask?.epoch === epoch) return unlinkTask.done
+    unlinkingSteamId.value = profile.value.steamId
+    const done = (async () => {
+      try {
+        await api('/v1/accounts/faceit', 'DELETE')
+        if (epoch !== sessionEpoch || !profile.value) return false
+        // Confirmed by the server: show it even if revalidation fails.
+        profile.value = { ...profile.value, faceitId: null }
+        // Revalidate before Connect is enabled again, so this older response
+        // cannot arrive after a newer link and overwrite it.
+        await refreshProfile().catch(() => null)
+        return epoch === sessionEpoch
+      } catch (error) {
+        const expired = error instanceof ApiError && error.status === 401
+        if (expired || epoch !== sessionEpoch) return false
+        throw error
+      } finally {
+        if (unlinkTask?.epoch === epoch) {
+          unlinkTask = null
+          unlinkingSteamId.value = ''
+        }
+      }
+    })()
+    unlinkTask = { epoch, done }
+    return done
+  }
+
   return {
     authStatus,
     authError,
@@ -416,5 +469,8 @@ export const useCompanion = defineStore('companion', () => {
     matches,
     catalog,
     notifications,
+    faceitUnlinking,
+    unlinkFaceit,
+    messageError,
   }
 })

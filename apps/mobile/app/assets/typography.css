@@ -29,7 +29,6 @@ button {
   font-weight: var(--cs2-weight-button);
 }
 .page > .eyebrow,
-.player-kicker,
 .rank-top,
 .dashboard-section-label,
 .login-kicker,
@@ -54,7 +53,7 @@ button {
   letter-spacing: 0.12em;
 }
 .rank-level strong {
-  font-size: clamp(44px, 14vw, 58px);
+  font-size: 32px;
   font-weight: var(--cs2-weight-faceit);
   letter-spacing: -0.035em;
   font-variant-numeric: lining-nums tabular-nums;
@@ -63,12 +62,12 @@ button {
   font-weight: var(--cs2-weight-faceit);
 }
 .rank-value > span {
-  font-size: 14px;
+  font-size: 13px;
   font-weight: 500;
 }
 .rank-value strong {
   max-width: 100%;
-  font-size: clamp(41px, 13vw, 55px);
+  font-size: clamp(44px, 13.5vw, 54px);
   font-weight: var(--cs2-weight-elo);
   letter-spacing: -0.025em;
   line-height: 0.98;
@@ -78,23 +77,21 @@ button {
     'tnum' 1,
     'lnum' 1;
 }
-.rank-value small {
-  font-size: 12px;
-  line-height: 1.25;
-}
 .rank-scale-labels {
-  font-size: 10px;
+  font-size: 12px;
   font-weight: 500;
   letter-spacing: 0.045em;
 }
 .rank-scale-labels b {
-  font-size: 11px;
+  font-size: 12px;
   font-weight: var(--cs2-weight-navigation);
 }
 .dashboard-section h2,
-.section-title h2 {
-  font-size: 18px;
+.section-title h2,
+.panel-heading h2 {
+  font-size: 16px;
   font-weight: var(--cs2-weight-section);
+  letter-spacing: 0.06em;
 }
 .dashboard-section a,
 .section-title a {
@@ -113,6 +110,7 @@ button {
   font-weight: var(--cs2-weight-secondary);
 }
 .match-name strong {
+  font-size: 16px;
   font-weight: 600;
 }
 .match-name small,
@@ -137,7 +135,10 @@ button {
   line-height: 1.1;
   white-space: nowrap;
 }
-.segmented button,
+.segmented button {
+  font-size: 14px;
+  font-weight: var(--cs2-weight-navigation);
+}
 .pill {
   font-size: 12px;
   font-weight: var(--cs2-weight-navigation);
@@ -155,10 +156,7 @@ select {
 }
 .fine-print,
 .note,
-.empty,
 .account-hint,
-.settings-row,
-.settings-row small,
 .catalog-row,
 .catalog-row small,
 .skin-showcase p,
@@ -166,7 +164,6 @@ select {
 .elo-card small,
 .match-name small,
 .chart-dates,
-.login-secure,
 .login-disclaimer {
   font-size: 12px;
   line-height: 1.45;
@@ -179,22 +176,115 @@ select {
 }
 .login-kicker,
 .hero-caption {
-  font-size: 11px;
+  font-size: 12px;
 }
-.login-secure,
 .login-disclaimer {
   font-size: 12px;
 }
 
-@media (max-width: 355px) {
-  .rank-level strong {
-    font-size: 44px;
+/* Design system type roles (see docs/ui-redesign/03-design-system.md). */
+.empty,
+.state-card p,
+.steam-id,
+.settings-row,
+.login-description {
+  font-size: 14px;
+  line-height: 1.45;
+}
+.settings-row {
+  font-size: 15px;
+}
+.settings-row small,
+.player-meta,
+.panel-heading small,
+.login-assurances li,
+.record-strip small,
+.chart-note {
+  font-size: 13px;
+  line-height: 1.4;
+}
+.state-card .state-title {
+  font-size: 17px;
+  letter-spacing: 0.01em;
+  line-height: 1.2;
+}
+.stat-board .stat-card strong {
+  font-size: 24px;
+  font-weight: var(--cs2-weight-stat);
+  font-variant-numeric: lining-nums tabular-nums;
+}
+.login-topline {
+  font-size: 12px;
+}
+.login-features li,
+.link-list strong,
+.record-strip,
+.confirm-unlink p,
+.my-performance p {
+  font-size: 15px;
+}
+.link-list strong {
+  font-weight: var(--cs2-weight-navigation);
+}
+.result-badge {
+  font-size: 15px;
+  font-weight: var(--cs2-weight-score);
+}
+.form-strip i,
+.you-tag,
+.player-table thead th,
+.data-table thead th,
+.elo-axis,
+.rank-handle {
+  font-size: 12px;
+  font-weight: var(--cs2-weight-navigation);
+}
+.match-hero h1 {
+  font-size: 28px;
+}
+.match-hero .scoreboard {
+  font-size: 56px;
+  font-weight: var(--cs2-weight-score);
+  line-height: 1;
+  letter-spacing: 0.02em;
+}
+.hero-eyebrow,
+.result-pill {
+  font-size: 13px;
+  font-weight: var(--cs2-weight-navigation);
+  letter-spacing: var(--cs2-tracking-tactical);
+}
+.hero-date,
+.score-note {
+  font-size: 13px;
+}
+.player-table {
+  font-size: 15px;
+}
+.player-table tbody th {
+  font-weight: var(--cs2-weight-navigation);
+}
+.data-table {
+  font-size: 14px;
+}
+.identity h2,
+.identity h2.section {
+  font-size: 22px;
+}
+.elo-summary .elo-change {
+  font-size: 18px;
+  font-weight: var(--cs2-weight-score);
+}
+
+@media (max-width: 360px) {
+  .player-table {
+    font-size: 14px;
   }
+}
+
+@media (max-width: 355px) {
   .rank-value strong {
     font-size: clamp(40px, 13vw, 44px);
-  }
-  .bottom-nav a {
-    font-size: 11px;
   }
 }
 

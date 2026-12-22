@@ -91,7 +91,7 @@ const showSessionError = computed(
             :aria-current="activeTab === index ? 'page' : undefined"
           >
             <span class="nav-icon"><component :is="tab.icon" :size="22" /></span>
-            <span>{{ tab.label }}</span>
+            <span class="nav-label">{{ tab.label }}</span>
           </NuxtLink>
         </nav>
       </template>
@@ -100,7 +100,7 @@ const showSessionError = computed(
         <NuxtPage />
       </main>
 
-      <div v-else-if="showSessionError" class="session-error-wrap">
+      <main v-else-if="showSessionError" id="main-content" class="session-error-wrap">
         <section class="session-error panel" role="alert" aria-labelledby="session-error-title">
           <span class="eyebrow">CONNECTION CHECK</span>
           <h1 id="session-error-title">Couldn’t verify your session</h1>
@@ -113,7 +113,7 @@ const showSessionError = computed(
           </button>
           <p class="fine-print session-error-detail">{{ store.authError }}</p>
         </section>
-      </div>
+      </main>
 
       <div
         v-else
@@ -130,6 +130,13 @@ const showSessionError = computed(
       </div>
     </div>
 
-    <div v-if="store.toast" class="toast" role="status">{{ store.toast }}</div>
+    <div
+      v-if="store.toast"
+      class="toast"
+      :class="{ 'toast-top': !showAuthenticatedShell }"
+      role="status"
+    >
+      {{ store.toast }}
+    </div>
   </div>
 </template>

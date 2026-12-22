@@ -65,10 +65,24 @@ const filtered = computed(() =>
   items.value.filter(
     (m) =>
       (filter.value === 'All' || m.result === filter.value) &&
-      (mapName(m.map) + ' ' + (m.map || '') + ' ' + m.id).toLowerCase().includes(query.value.toLowerCase())
+      (mapName(m.map) + ' ' + (m.map || '') + ' ' + m.id)
+        .toLowerCase()
+        .includes(query.value.toLowerCase())
   )
 )
 const narrowing = computed(() => filter.value !== 'All' || query.value.trim().length > 0)
+const filterGroup = ref<HTMLElement>()
+function clearNarrowing() {
+  query.value = ''
+  filter.value = 'All'
+  // The button that was pressed disappears, so keep keyboard focus nearby.
+  filterGroup.value?.querySelector('button')?.focus()
+}
+// A summary of the matches that are loaded, not of the whole FACEIT history.
+const record = computed(() => ({
+  wins: items.value.filter((m) => m.result === 'Victory').length,
+  losses: items.value.filter((m) => m.result === 'Defeat').length,
+}))
 onBeforeUnmount(() => {
   loadVersion += 1
 })
@@ -76,66 +90,96 @@ onMounted(() => load())
 </script>
 <template>
   <section class="page">
-    <span class="eyebrow">ROUND BY ROUND</span>
     <h1>Match history</h1>
-    <p class="subtitle">The wins. The lessons. The next one.</p>
     <FaceitEmpty v-if="unlinked" />
     <template v-else>
-    <label class="search"
-      ><Search :size="18" /><input
-        v-model="query"
-        placeholder="Search map or match ID"
-        aria-label="Search matches"
-    /></label>
-    <div class="segmented">
-      <button
-        v-for="value in ['All', 'Victory', 'Defeat']"
-        :key="value"
-        :class="{ active: filter === value }"
-        :aria-pressed="filter === value"
-        @click="filter = value"
-      >
-        {{ value }}
-      </button>
-    </div>
-    <AsyncState :loading="loadingInitial" :error="error" @retry="load()"
-      ><div class="section-title">
-        <h2>FACEIT MATCHES</h2>
-        <small>{{ filtered.length }} of {{ items.length }} loaded</small>
+      <label class="search"
+        ><Search :size="18" aria-hidden="true" /><input
+          v-model="query"
+          type="search"
+          enterkeyhint="search"
+          placeholder="Search map or match ID"
+          aria-label="Search matches"
+      /></label>
+      <div ref="filterGroup" class="segmented" role="group" aria-label="Filter by result">
+        <button
+          v-for="value in ['All', 'Victory', 'Defeat']"
+          :key="value"
+          type="button"
+          :class="{ active: filter === value }"
+          :aria-pressed="filter === value"
+          @click="filter = value"
+        >
+          {{ value }}
+        </button>
       </div>
-      <p v-if="narrowing && items.length" class="fine-print">
-        Search and filters apply to the {{ items.length }} matches loaded so far, not your
-        entire FACEIT history.
-      </p>
-      <MatchRow v-for="match in filtered" :key="match.id" :match="match" />
-      <p v-if="!filtered.length" class="empty">
-        {{
-          items.length
-            ? 'No loaded matches match your search or filter.'
-            : 'No matches found. Try another search.'
-        }}
-      </p>
-      <div v-if="moreError" class="panel error" role="alert">
-        <p>{{ moreError }}</p>
-      </div>
-      <button
-        v-if="moreError && hasMore"
-        class="button secondary"
-        :disabled="loadingMore"
-        aria-label="Load more (retry loading more)"
-        @click="load(true)"
+      <AsyncState
+        :loading="loadingInitial"
+        :error="error"
+        variant="history"
+        title="Couldn’t load your matches"
+        @retry="load()"
       >
-        Retry loading more
-      </button>
-      <button
-        v-else-if="hasMore"
-        class="button secondary"
-        :disabled="loadingMore"
-        @click="load(true)"
-      >
-        Load more
-      </button></AsyncState
-    >
+        <div v-if="record.wins + record.losses" class="record-strip">
+          <span
+            ><b class="win">{{ record.wins }} W</b> ·
+            <b class="loss">{{ record.losses }} L</b></span
+          >
+          <span class="record-bar" aria-hidden="true">
+            <i :style="{ flex: record.wins }" />
+            <i class="loss" :style="{ flex: record.losses }" />
+          </span>
+          <small>Results in loaded matches</small>
+        </div>
+        <div class="section-title">
+          <h2>FACEIT MATCHES</h2>
+          <small>{{ filtered.length }} of {{ items.length }} loaded</small>
+        </div>
+        <p v-if="narrowing && items.length" class="fine-print">
+          Search and filters apply to the {{ items.length }} matches loaded so far, not your entire
+          FACEIT history.
+        </p>
+        <div class="match-list">
+          <MatchRow v-for="match in filtered" :key="match.id" :match="match" />
+        </div>
+        <p v-if="!filtered.length" class="empty">
+          {{
+            items.length
+              ? 'No loaded matches match your search or filter.'
+              : 'No matches found. Try another search.'
+          }}
+        </p>
+        <button
+          v-if="!filtered.length && items.length && narrowing"
+          class="button secondary empty-action"
+          type="button"
+          @click="clearNarrowing"
+        >
+          Clear search and filters
+        </button>
+        <div v-if="moreError" class="panel error" role="alert">
+          <p>{{ moreError }}</p>
+        </div>
+        <button
+          v-if="moreError && hasMore"
+          class="button secondary load-more"
+          type="button"
+          :disabled="loadingMore"
+          aria-label="Load more (retry loading more)"
+          @click="load(true)"
+        >
+          Retry loading more
+        </button>
+        <button
+          v-else-if="hasMore"
+          class="button secondary load-more"
+          type="button"
+          :disabled="loadingMore"
+          @click="load(true)"
+        >
+          {{ loadingMore ? 'Loading…' : 'Load more' }}
+        </button>
+      </AsyncState>
     </template>
   </section>
 </template>

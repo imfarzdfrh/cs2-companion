@@ -21,7 +21,7 @@ async function read(item: Notice) {
     await store.api('/v1/notifications/' + item.id + '/read', 'POST')
     item.read = true
   } catch (e) {
-    store.message((e as Error).message)
+    store.messageError(e, 'Could not mark the notification as read.')
   }
 }
 onMounted(load)

@@ -4,6 +4,10 @@ from fastapi import HTTPException
 from .schemas import History
 from urllib.parse import quote
 from .client import faceit
+from .statistics import scalar_stat
+
+# FACEIT keys both `teams` and `results.score` by these two sides.
+FACTIONS = ("faction1", "faction2")
 
 
 async def history(player_id, offset=0, limit=20):
@@ -23,9 +27,23 @@ async def statistics(match_id, ttl=None):
     return await faceit.get(f"matches/{quote(match_id, safe='')}/stats", ttl=ttl)
 
 
+async def statistics_or_empty(match_id):
+    """Match statistics, or none when FACEIT has no statistics record (404).
+
+    The match record (status, score, date) stays viewable without them, as
+    expected for a forfeited or cancelled match. Other errors still propagate.
+    """
+    try:
+        return await statistics(match_id)
+    except HTTPException as error:
+        if error.status_code != 404:
+            raise
+        return {"rounds": []}
+
+
 async def detail_bundle(match_id):
     """Fetch match record + statistics concurrently (bounded by the client)."""
-    return await asyncio.gather(details(match_id), statistics(match_id))
+    return await asyncio.gather(details(match_id), statistics_or_empty(match_id))
 
 
 def validate(data):
@@ -42,14 +60,14 @@ def played_map(stats):
         return None
     maps = []
     for round_ in rounds:
-        if not isinstance(round_, dict):
-            continue
-        round_stats = round_.get("round_stats")
+        round_stats = round_.get("round_stats") if isinstance(round_, dict) else None
         name = round_stats.get("Map") if isinstance(round_stats, dict) else None
-        if isinstance(name, str) and name.strip():
-            maps.append(name.strip())
-    # A series can contain multiple maps; do not pretend the first one is the whole match.
-    return maps[0] if maps and len(set(maps)) == 1 else None
+        maps.append(name.strip() if isinstance(name, str) else "")
+    # A series can contain multiple maps; do not pretend the first one is the
+    # whole match, and do not assume an unnamed map equals the named one.
+    if len(set(maps)) != 1:
+        return None
+    return maps[0] or None
 
 
 async def history_maps(items):
@@ -112,19 +130,42 @@ async def history_maps(items):
                 task.cancel()
 
 
-def history_result(item, player_id):
-    teams = item.get("teams") or {}
-    if not isinstance(teams, dict):
+def player_side(teams, player_id):
+    """The faction whose member list contains the player, else None.
+
+    History rows list members under `players`, match records under `roster`.
+    This membership is the only evidence of which `score` entry is the
+    player's: round counts and the winner say nothing about ownership. A
+    player listed on both sides is unknown rather than guessed.
+    """
+    if not isinstance(teams, dict) or not player_id:
         return None
-    for key, team in teams.items():
+    sides = []
+    for side in FACTIONS:
+        team = teams.get(side)
         if not isinstance(team, dict):
             continue
-        roster = team.get("players") or team.get("roster") or []
-        if isinstance(roster, list) and any(isinstance(p, dict) and p.get("player_id") == player_id for p in roster):
-            winner = (item.get("results") or {}).get("winner")
-            if winner:
-                return "Victory" if winner == key else "Defeat"
-    return None
+        members = [
+            member
+            for key in ("players", "roster")
+            if isinstance(team.get(key), list)
+            for member in team[key]
+        ]
+        if any(isinstance(m, dict) and m.get("player_id") == player_id for m in members):
+            sides.append(side)
+    return sides[0] if len(sides) == 1 else None
+
+
+def match_result(winner, side):
+    """Victory/Defeat only when both the player's side and the winner are known."""
+    if side is None or winner not in FACTIONS:
+        return None
+    return "Victory" if winner == side else "Defeat"
+
+
+def history_result(item, player_id):
+    winner = (item.get("results") or {}).get("winner")
+    return match_result(winner, player_side(item.get("teams"), player_id))
 
 
 def normalize_details(record, stats, player_id):
@@ -132,38 +173,33 @@ def normalize_details(record, stats, player_id):
     score = results.get("score") or {}
     picked = record.get("voting", {}).get("map", {}).get("pick", [])
     rows = []
-    for round_ in stats.get("rounds", []):
+    # FACEIT calls each map of a series a "round"; number them so that the same
+    # map played twice is not merged into one scoreboard.
+    for map_number, round_ in enumerate(stats.get("rounds") or [], start=1):
         for team in round_.get("teams", []):
             for player in team.get("players", []):
-                data = player.get("player_stats", {})
+                data = player.get("player_stats") or {}
                 rows.append(
                     {
                         "id": player.get("player_id"),
                         "nickname": player.get("nickname"),
                         "map": round_.get("round_stats", {}).get("Map"),
-                        "kills": data.get("Kills"),
-                        "deaths": data.get("Deaths"),
-                        "assists": data.get("Assists"),
-                        "kd": data.get("K/D Ratio"),
-                        "hs": data.get("Headshots %"),
+                        "mapNumber": map_number,
+                        # Blank provider values are missing, never zero.
+                        "kills": scalar_stat(data.get("Kills")),
+                        "deaths": scalar_stat(data.get("Deaths")),
+                        "assists": scalar_stat(data.get("Assists")),
+                        "kd": scalar_stat(data.get("K/D Ratio")),
+                        "hs": scalar_stat(data.get("Headshots %")),
                     }
                 )
-    team_id = next(
-        (
-            key
-            for key, team in record.get("teams", {}).items()
-            if any(p.get("player_id") == player_id for p in team.get("roster", []))
-        ),
-        None,
-    )
-    result = None
-    if team_id and results.get("winner"):
-        result = "Victory" if results["winner"] == team_id else "Defeat"
+    side = player_side(record.get("teams"), player_id)
     return {
         "source": "faceit",
         "id": record.get("match_id"),
         "map": played_map(stats) or (picked[0] if len(picked) == 1 and isinstance(picked[0], str) and picked[0].startswith(("de_", "cs_")) else None),
-        "result": result,
+        "result": match_result(results.get("winner"), side),
+        "playerSide": side,
         "status": record.get("status"),
         "score": score,
         "date": record.get("finished_at") or record.get("started_at"),

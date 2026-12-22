@@ -71,6 +71,7 @@ def test_health_and_capabilities(client):
         ("GET", "/v1/notifications"),
         ("PUT", "/v1/settings"),
         ("POST", "/v1/auth/logout"),
+        ("GET", "/v1/accounts/faceit"),
         ("POST", "/v1/accounts/faceit"),
         ("DELETE", "/v1/accounts/faceit"),
         ("PUT", "/v1/favorites/ak47-redline"),
@@ -293,3 +294,93 @@ def test_match_history_includes_map_and_result(client, monkeypatch):
     item = response.json()['items'][0]
     assert item['map'] == 'de_inferno'
     assert item['result'] == 'Victory'
+
+
+def _link(client, monkeypatch):
+    from app.services.faceit import players
+
+    async def lookup(_steam_id):
+        return {'player_id': 'faceit-player'}
+
+    monkeypatch.setattr(players, 'by_steam', lookup)
+    client.cookies.set('cs2_session', 'token')
+    client.post('/v1/accounts/faceit', headers={'x-csrf-token': 'csrf'})
+
+
+def test_faceit_account_reads_the_nickname_without_recording_a_snapshot(client, monkeypatch):
+    from app.models.database import Snapshot
+    from app.services.faceit import players, statistics
+
+    lookups = []
+
+    async def player(player_id):
+        lookups.append(player_id)
+        return {'nickname': 'public_name', 'games': {'cs2': {'faceit_elo': 1800}}}
+
+    async def forbidden(_player_id):
+        raise AssertionError('the nickname lookup must not request statistics')
+
+    _link(client, monkeypatch)
+    monkeypatch.setattr(players, 'player', player)
+    monkeypatch.setattr(statistics, 'statistics', forbidden)
+    response = client.get('/v1/accounts/faceit')
+    assert response.status_code == 200
+    assert response.json() == {'faceitId': 'faceit-player', 'nickname': 'public_name'}
+    assert lookups == ['faceit-player']
+    with next(app.dependency_overrides[db_session]()) as db:
+        assert db.query(Snapshot).count() == 0
+
+
+def test_faceit_account_requires_a_linked_account(client):
+    client.cookies.set('cs2_session', 'token')
+    assert client.get('/v1/accounts/faceit').status_code == 409
+
+
+def test_faceit_account_without_a_nickname_reports_none(client, monkeypatch):
+    from app.services.faceit import players
+
+    async def player(_player_id):
+        return {'nickname': ''}
+
+    _link(client, monkeypatch)
+    monkeypatch.setattr(players, 'player', player)
+    assert client.get('/v1/accounts/faceit').json()['nickname'] is None
+
+
+def test_history_and_detail_identify_the_players_side(client, monkeypatch):
+    from app.services.faceit import matches
+
+    teams = {
+        'faction1': {'players': [{'player_id': 'rival'}]},
+        'faction2': {'players': [{'player_id': 'faceit-player'}]},
+    }
+
+    async def history(_player_id, offset, limit):
+        return {'items': [
+            {'match_id': 'win', 'status': 'FINISHED', 'teams': teams,
+             'results': {'winner': 'faction2', 'score': {'faction1': 8, 'faction2': 5}}},
+            {'match_id': 'not-mine', 'status': 'CANCELLED', 'results': {}},
+        ]}
+
+    async def details(_match_id):
+        return {'match_id': 'win', 'teams': teams,
+                'results': {'winner': 'faction2', 'score': {'faction1': 8, 'faction2': 5}}}
+
+    async def match_stats(_match_id, ttl=None):
+        return {'rounds': []}
+
+    _link(client, monkeypatch)
+    monkeypatch.setattr(matches, 'history', history)
+    monkeypatch.setattr(matches, 'details', details)
+    monkeypatch.setattr(matches, 'statistics', match_stats)
+    mine, other = client.get('/v1/matches').json()['items']
+    # Added field; the provider's score object is passed through unchanged.
+    assert mine['playerSide'] == 'faction2'
+    assert mine['result'] == 'Victory'
+    assert mine['score'] == {'faction1': 8, 'faction2': 5}
+    assert other['playerSide'] is None
+    assert other['result'] is None
+    assert other['score'] is None
+    detail = client.get('/v1/matches/win').json()
+    assert detail['playerSide'] == 'faction2'
+    assert detail['result'] == 'Victory'

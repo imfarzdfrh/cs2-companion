@@ -341,6 +341,18 @@ def unlink_faceit(
     return {"ok": True}
 
 
+@app.get("/v1/accounts/faceit")
+async def faceit_account(user: User = Depends(current_user)):
+    """Public identity of the linked FACEIT account.
+
+    Read-only: one FACEIT player lookup and no database write, so showing the
+    nickname does not require /v1/stats (which records an ELO snapshot).
+    """
+    pid = faceit_id(user)
+    found = await players.player(pid)
+    return {"faceitId": pid, "nickname": found.get("nickname") or None}
+
+
 def faceit_id(user):
     if not user.faceit_id:
         raise HTTPException(409, "Connect FACEIT in Profile")
@@ -462,6 +474,7 @@ async def match_history(
                 "id": m["match_id"],
                 "map": map_names.get(m["match_id"]),
                 "result": matches.history_result(m, pid),
+                "playerSide": matches.player_side(m.get("teams"), pid),
                 "date": m.get("finished_at"),
                 "status": m.get("status"),
                 "score": m.get("results", {}).get("score"),
