@@ -109,6 +109,8 @@ export const useCompanion = defineStore('companion', () => {
   const api = sessionApi(15000)
   // Steam profile refreshes may wait on the backend's 10s provider timeout.
   const profileApi = sessionApi(16000)
+  // A large Steam inventory is several upstream pages; the backend allows 45 s.
+  const inventoryApi = sessionApi(60000)
   const checkClient = createApi(apiBase, () => profile.value?.csrf || '', 10000)
 
   function isValidSessionPayload(value: unknown): value is Profile {
@@ -543,6 +545,7 @@ export const useCompanion = defineStore('companion', () => {
     displayName,
     syncProfile,
     api,
+    inventoryApi,
     message,
     initTheme,
     init,

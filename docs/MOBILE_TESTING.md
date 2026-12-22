@@ -73,7 +73,8 @@ Sign in through **Continue with Steam** on `/welcome`. All app routes are protec
 - The bottom navigation stays above the Android/iOS system gesture area.
 - The page can scroll behind the bottom navigation without the last row being hidden.
 - Search and select controls do not zoom the page unexpectedly when focused.
-- Inventory preview opens centered in the phone viewport; close it with its button or Escape (where a keyboard is available).
+- Inventory shows your real Steam items; follow the acceptance steps in [INVENTORY.md](INVENTORY.md#acceptance-test-with-a-real-account).
+- The skin catalog preview (Inventory → Skin catalog and favorites) opens centered in the phone viewport; close it with its button or Escape (where a keyboard is available).
 - Light, dark and system themes persist after reload.
 - Refreshing `/` or a protected URL keeps a valid session signed in on that page; opening it without a session redirects to `/welcome`.
 - If `/v1/me` cannot reach the backend, a clear session-check error with **Try again** is shown instead of dashboard data.

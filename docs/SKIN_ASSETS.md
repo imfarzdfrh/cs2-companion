@@ -1,6 +1,6 @@
 # CS2 skin artwork
 
-The three curated skin cards use original in-game inventory renders extracted from Counter-Strike 2, not generated artwork or photographs of real weapons. The files are bundled locally so the authenticated catalog loads reliably without third-party image requests at runtime. The catalog (`/v1/catalog` and `/inventory`) requires a signed-in Steam session and explicitly shows `owned: false` and `price: null`.
+The three curated skin cards use original in-game inventory renders extracted from Counter-Strike 2, not generated artwork or photographs of real weapons. The files are bundled locally so the authenticated catalog loads reliably without third-party image requests at runtime. The catalog (`/v1/catalog` and `/inventory/catalog`) requires a signed-in Steam session and explicitly shows `owned: false` and `price: null`.
 
 Source mirror: https://github.com/renzynx/cs2-assets/tree/19267528fe05df7dba6f4307ca16ec3a1f465c1e/static/panorama/images/econ/default_generated
 

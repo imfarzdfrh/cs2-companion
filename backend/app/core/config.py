@@ -1,3 +1,4 @@
+from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -9,6 +10,11 @@ class Settings(BaseSettings):
     app_base_url: str = "http://localhost:8000"
     mobile_url: str = "http://localhost:3000"
     secure_cookies: bool = False
+    # Seconds before a cached inventory counts as old, and between two manual
+    # refreshes of one account. Page size is Steam's maximum unless lowered.
+    steam_inventory_cache_ttl: int = Field(900, ge=60)
+    steam_inventory_refresh_cooldown: int = Field(60, ge=10)
+    steam_inventory_page_size: int = Field(2000, ge=250, le=2000)
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
 

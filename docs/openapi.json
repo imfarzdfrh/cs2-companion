@@ -102,6 +102,124 @@
         }
       }
     },
+    "/v1/me/inventory": {
+      "get": {
+        "summary": "Steam Inventory",
+        "description": "The signed-in account's public CS2 inventory, cached when possible.",
+        "operationId": "steam_inventory_v1_me_inventory_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InventoryResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The inventory is not public",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InventoryErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Refreshed too recently",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InventoryErrorResponse"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Steam sent an unusable response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InventoryErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Steam is limiting requests or unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InventoryErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/me/inventory/refresh": {
+      "post": {
+        "summary": "Refresh Steam Inventory",
+        "description": "Read the inventory from Steam again.\n\nWhen Steam fails and older data exists, that data is returned with\n``lastError`` set instead of an error status.",
+        "operationId": "refresh_steam_inventory_v1_me_inventory_refresh_post",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InventoryResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The inventory is not public",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InventoryErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Refreshed too recently",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InventoryErrorResponse"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Steam sent an unusable response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InventoryErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Steam is limiting requests or unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InventoryErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/auth/logout": {
       "post": {
         "summary": "Logout",
@@ -505,6 +623,22 @@
   },
   "components": {
     "schemas": {
+      "CategoryCount": {
+        "properties": {
+          "assets": {
+            "type": "integer",
+            "title": "Assets",
+            "default": 0
+          },
+          "quantity": {
+            "type": "integer",
+            "title": "Quantity",
+            "default": 0
+          }
+        },
+        "type": "object",
+        "title": "CategoryCount"
+      },
       "HTTPValidationError": {
         "properties": {
           "detail": {
@@ -517,6 +651,580 @@
         },
         "type": "object",
         "title": "HTTPValidationError"
+      },
+      "InventoryErrorResponse": {
+        "properties": {
+          "detail": {
+            "type": "string",
+            "title": "Detail"
+          },
+          "code": {
+            "type": "string",
+            "title": "Code"
+          },
+          "retryAfter": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Retryafter"
+          }
+        },
+        "type": "object",
+        "required": [
+          "detail",
+          "code"
+        ],
+        "title": "InventoryErrorResponse"
+      },
+      "InventoryItem": {
+        "properties": {
+          "assetId": {
+            "type": "string",
+            "title": "Assetid"
+          },
+          "classId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Classid"
+          },
+          "instanceId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Instanceid"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name",
+            "description": "Null when Steam sent no description"
+          },
+          "marketHashName": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Markethashname"
+          },
+          "itemType": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Itemtype"
+          },
+          "category": {
+            "type": "string",
+            "enum": [
+              "weapon",
+              "knife",
+              "glove",
+              "agent",
+              "sticker",
+              "case",
+              "capsule",
+              "key",
+              "music_kit",
+              "graffiti",
+              "charm",
+              "patch",
+              "collectible",
+              "tool",
+              "pass",
+              "other"
+            ],
+            "title": "Category",
+            "default": "other"
+          },
+          "weaponType": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Weapontype"
+          },
+          "imageUrl": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Imageurl"
+          },
+          "imageUrlLarge": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Imageurllarge"
+          },
+          "rarity": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rarity"
+          },
+          "rarityColor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Raritycolor"
+          },
+          "rarityRank": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rarityrank",
+            "description": "0 (lowest) to 7, for sorting"
+          },
+          "exterior": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Exterior"
+          },
+          "statTrak": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stattrak"
+          },
+          "souvenir": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Souvenir"
+          },
+          "tradable": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tradable"
+          },
+          "marketable": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Marketable"
+          },
+          "quantity": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Quantity",
+            "default": 1
+          },
+          "descriptions": {
+            "items": {
+              "$ref": "#/components/schemas/InventoryText"
+            },
+            "type": "array",
+            "title": "Descriptions",
+            "default": []
+          },
+          "tags": {
+            "items": {
+              "$ref": "#/components/schemas/InventoryTag"
+            },
+            "type": "array",
+            "title": "Tags",
+            "default": []
+          },
+          "wearRating": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Wearrating",
+            "description": "Only when Steam reports it"
+          },
+          "patternTemplate": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Patterntemplate",
+            "description": "Only when Steam reports it"
+          },
+          "inspectLink": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Inspectlink"
+          },
+          "marketUrl": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Marketurl"
+          }
+        },
+        "type": "object",
+        "required": [
+          "assetId"
+        ],
+        "title": "InventoryItem"
+      },
+      "InventoryProblem": {
+        "properties": {
+          "code": {
+            "type": "string",
+            "title": "Code"
+          },
+          "message": {
+            "type": "string",
+            "title": "Message"
+          },
+          "retryAfter": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Retryafter"
+          }
+        },
+        "type": "object",
+        "required": [
+          "code",
+          "message"
+        ],
+        "title": "InventoryProblem"
+      },
+      "InventoryResponse": {
+        "properties": {
+          "source": {
+            "type": "string",
+            "const": "steam-community",
+            "title": "Source",
+            "default": "steam-community"
+          },
+          "steamId": {
+            "type": "string",
+            "title": "Steamid"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "complete",
+              "partial"
+            ],
+            "title": "Status",
+            "description": "partial: retrieval stopped before Steam's last page"
+          },
+          "partialReason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Partialreason"
+          },
+          "stale": {
+            "type": "boolean",
+            "title": "Stale",
+            "description": "Cached data that is due for a refresh"
+          },
+          "syncedAt": {
+            "type": "string",
+            "title": "Syncedat"
+          },
+          "refreshAvailableIn": {
+            "type": "integer",
+            "title": "Refreshavailablein",
+            "description": "Seconds until a refresh is accepted"
+          },
+          "reportedCount": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reportedcount",
+            "description": "Steam's own total, including items it does not list"
+          },
+          "hiddenCount": {
+            "type": "integer",
+            "title": "Hiddencount",
+            "description": "Items Steam counts but does not list publicly",
+            "default": 0
+          },
+          "lastError": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/InventoryProblem"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why the latest refresh failed, when older data is returned"
+          },
+          "summary": {
+            "$ref": "#/components/schemas/InventorySummary"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/InventoryItem"
+            },
+            "type": "array",
+            "title": "Items"
+          }
+        },
+        "type": "object",
+        "required": [
+          "steamId",
+          "status",
+          "stale",
+          "syncedAt",
+          "refreshAvailableIn",
+          "summary",
+          "items"
+        ],
+        "title": "InventoryResponse"
+      },
+      "InventorySummary": {
+        "properties": {
+          "uniqueAssets": {
+            "type": "integer",
+            "title": "Uniqueassets",
+            "description": "Number of distinct asset IDs"
+          },
+          "totalQuantity": {
+            "type": "integer",
+            "title": "Totalquantity",
+            "description": "Sum of the quantities of those assets"
+          },
+          "undescribedAssets": {
+            "type": "integer",
+            "title": "Undescribedassets",
+            "description": "Assets Steam sent without metadata"
+          },
+          "categories": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/CategoryCount"
+            },
+            "propertyNames": {
+              "enum": [
+                "weapon",
+                "knife",
+                "glove",
+                "agent",
+                "sticker",
+                "case",
+                "capsule",
+                "key",
+                "music_kit",
+                "graffiti",
+                "charm",
+                "patch",
+                "collectible",
+                "tool",
+                "pass",
+                "other"
+              ]
+            },
+            "type": "object",
+            "title": "Categories"
+          }
+        },
+        "type": "object",
+        "required": [
+          "uniqueAssets",
+          "totalQuantity",
+          "undescribedAssets",
+          "categories"
+        ],
+        "title": "InventorySummary"
+      },
+      "InventoryTag": {
+        "properties": {
+          "category": {
+            "type": "string",
+            "title": "Category"
+          },
+          "categoryName": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Categoryname"
+          },
+          "internalName": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Internalname"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "color": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Color"
+          }
+        },
+        "type": "object",
+        "required": [
+          "category"
+        ],
+        "title": "InventoryTag"
+      },
+      "InventoryText": {
+        "properties": {
+          "text": {
+            "type": "string",
+            "title": "Text"
+          },
+          "color": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Color"
+          }
+        },
+        "type": "object",
+        "required": [
+          "text"
+        ],
+        "title": "InventoryText",
+        "description": "One plain-text description line. Steam's markup is already removed."
       },
       "Preferences": {
         "properties": {

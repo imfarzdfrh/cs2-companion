@@ -63,3 +63,74 @@ export interface Notice {
   read: boolean
   date: string
 }
+export type InventoryCategory =
+  | 'weapon'
+  | 'knife'
+  | 'glove'
+  | 'agent'
+  | 'sticker'
+  | 'case'
+  | 'capsule'
+  | 'key'
+  | 'music_kit'
+  | 'graffiti'
+  | 'charm'
+  | 'patch'
+  | 'collectible'
+  | 'tool'
+  | 'pass'
+  | 'other'
+export interface InventoryTag {
+  category: string
+  categoryName: string | null
+  internalName: string | null
+  name: string | null
+  color: string | null
+}
+/** One owned Steam asset. `null` always means Steam did not send the value. */
+export interface InventoryItem {
+  assetId: string
+  classId: string | null
+  instanceId: string | null
+  name: string | null
+  marketHashName: string | null
+  itemType: string | null
+  category: InventoryCategory
+  weaponType: string | null
+  imageUrl: string | null
+  imageUrlLarge: string | null
+  rarity: string | null
+  rarityColor: string | null
+  rarityRank: number | null
+  exterior: string | null
+  statTrak: boolean | null
+  souvenir: boolean | null
+  tradable: boolean | null
+  marketable: boolean | null
+  quantity: number
+  descriptions: { text: string; color: string | null }[]
+  tags: InventoryTag[]
+  wearRating: number | null
+  patternTemplate: number | null
+  inspectLink: string | null
+  marketUrl: string | null
+}
+export interface Inventory {
+  source: 'steam-community'
+  steamId: string
+  status: 'complete' | 'partial'
+  partialReason: string | null
+  stale: boolean
+  syncedAt: string
+  refreshAvailableIn: number
+  reportedCount: number | null
+  hiddenCount: number
+  lastError: { code: string; message: string; retryAfter: number | null } | null
+  summary: {
+    uniqueAssets: number
+    totalQuantity: number
+    undescribedAssets: number
+    categories: Partial<Record<InventoryCategory, { assets: number; quantity: number }>>
+  }
+  items: InventoryItem[]
+}
