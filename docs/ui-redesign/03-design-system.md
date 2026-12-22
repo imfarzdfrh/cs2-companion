@@ -16,9 +16,13 @@ sizing) now lives in `design-system.css`.
 
 ## Data
 
-No backend or API-client changes. One added request: Profile calls
-`GET /v1/stats` (already used by Home and Stats) to show the linked FACEIT
-nickname, and shows "Name unavailable" if that fails.
+The API contract is in `docs/API.md`; what the screens depend on:
+
+- History and match details carry `playerSide`, which alone decides whose score
+  comes first. Details also number each map of a series (`mapNumber`).
+- Profile reads the linked nickname from `GET /v1/accounts/faceit` (one FACEIT
+  player lookup, no database write) and shows "Name unavailable" if that fails.
+- A blank provider value is missing (`utils/stats.ts`), never `0`.
 
 ## Colour tokens
 
@@ -91,23 +95,35 @@ Barlow Condensed only, self-hosted, lining tabular numerals. Nothing below 12 px
 ## Components
 
 - **Bottom navigation:** five tabs. The selected tab has amber icon and label,
-  a tinted pill and a top tick, so it does not rely on colour alone.
+  a tinted pill and a top tick, so it does not rely on colour alone. Past about
+  1.4x text the labels are visually hidden and remain the accessible names.
 - **Rating card** (`RankDisplay`): hexagon level badge, ELO, ten level segments
   and the FACEIT nickname. Missing values show `—` and "Level unavailable".
 - **Stat board:** related numbers share one bordered surface instead of one card
-  each.
+  each. Three per row, wrapping when large text needs wider cells.
 - **Section heading:** uppercase with a slanted amber tick, the one decorative
   motif. An optional link keeps a 44 px target.
 - **Match row** (`MatchRow`): `W`/`L`/`–` badge, map art, name and date, score
-  and result text. The whole row is the link.
+  and result text, plus "Side unknown" when the score cannot be attributed. The
+  score moves below the name when there is no room. The whole row is the link.
 - **Recent form and record strip:** `W`/`L` letters or counts for the matches
-  that are loaded, never presented as a career record.
-- **Scoreboard:** a real table sorted by kills, one per map. Your row is tinted,
-  marked with an amber edge and tagged "You".
+  that are loaded, never presented as a career record. In recent form a match
+  without a known result keeps its place as `–`.
+- **Scoreboard:** a real table sorted by kills, one per played map (the same map
+  twice gives two). Your row is tinted, marked with an amber edge and tagged
+  "You". "Your performance" appears only for a single map.
+- **Map statistics:** the 5v5 table when FACEIT reports it, otherwise one table
+  per game mode. The mode is always named.
 - **ELO chart:** SVG with min and max labels, first and last date, a change
   summary and a "Show values" table for touch and keyboard users.
 - **Buttons:** primary (amber fill), secondary (bordered), danger (FACEIT unlink
   confirmation only). One primary action per screen.
+- **Unlink:** the request lives in the store, so only one can be in flight per
+  account. Controls read "Unlinking…"; the pressed button stays focusable
+  (`aria-disabled`).
+- **Dialog** (Inventory preview): focus moves to Close, Tab stays inside, the
+  rest of the app is `inert`, and focus returns to the opener
+  (`utils/modal.ts`).
 - **Connect FACEIT card** (`FaceitEmpty`): kept as it was; it already matches
   the system once it picks up the new tokens.
 - **State card** (`AsyncState`): icon, a title naming what failed, the message
@@ -118,9 +134,10 @@ Barlow Condensed only, self-hosted, lining tabular numerals. Nothing below 12 px
 ### Score order
 
 FACEIT returns `score` as `{ faction1, faction2 }` in provider order.
-`utils/score.ts` puts your side first when the higher number must be the
-winner's: a completed CS2 map (13 or more rounds) or a map count (3 or less).
-Other cases keep the provider order.
+`utils/score.ts` puts your side first only when the API's `playerSide` names it.
+The numbers and the result are never used for that: a forfeit can be won with
+the lower score. Without `playerSide` the provider order is kept and labelled
+"Side unknown" (row) or "Your side is unknown · FACEIT team order" (details).
 
 ## States by screen
 
@@ -130,7 +147,7 @@ Other cases keep the provider order.
 | Stats | skeletons; ELO history separately | period message and "View full history" | page card, or chart-only card | Connect FACEIT card |
 | Match history | row skeletons | empty text; filtered: "Clear search and filters" | page card; load-more keeps loaded rows | Connect FACEIT card |
 | Match details | hero and table skeletons | "Individual statistics are not available" | card with retry | Connect FACEIT card |
-| Profile | nickname "Loading…" | "Name unavailable" | toast | Connect button |
+| Profile | nickname "Loading…", "Unlinking…" | "Name unavailable" | toast; an expired session keeps its own message | Connect button |
 | Login | spinner and "Connecting to Steam…" | n/a | inline alert | n/a |
 
 ## Motion
@@ -145,6 +162,13 @@ Other cases keep the provider order.
 
 `prefers-reduced-motion: reduce` turns all of it off.
 
+## Large text
+
+Android applies the system font size to the WebView as text zoom, so the layout
+must survive larger text at the same width. At 320px and 200% nothing may scroll
+sideways or be clipped. Use wrapping flex rows and `em`, not fixed heights or
+widths around text.
+
 ## Rules for changes
 
 1. New colours go through tokens and are checked in both themes.
@@ -152,4 +176,5 @@ Other cases keep the provider order.
    ELO. It is not a body text colour.
 3. Win and loss always carry a letter or a word.
 4. A missing value shows `—`. Nothing is estimated or filled in.
-5. Re-run `tests/visual/metrics.spec.ts` after layout changes.
+5. `tests/e2e/accessibility.spec.ts` must pass (axe, targets, small text,
+   200% text). Add new screens to it.
