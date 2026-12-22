@@ -38,7 +38,7 @@ pnpm dev:mobile
 pnpm dev:website
 ```
 
-Mobile Nuxt app: http://localhost:3000 — choose **Explore demo**. Website: http://localhost:3001. API docs: http://localhost:8000/docs. The mobile app is tested in a phone browser; Android Studio is not part of this Nuxt development workflow.
+Mobile Nuxt app: http://localhost:3000 — requires Steam OpenID sign-in (anonymous visitors are redirected to `/welcome`; see [docs/REAL_ACCOUNTS_FA.md](docs/REAL_ACCOUNTS_FA.md) for Steam/FACEIT keys). There is no demo or guest mode. Website: http://localhost:3001. API docs: http://localhost:8000/docs. The mobile app is tested in a phone browser; Android Studio is not part of this Nuxt development workflow.
 
 For scheduled snapshots, with the backend environment active:
 

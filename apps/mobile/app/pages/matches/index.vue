@@ -3,6 +3,7 @@ import { mapName } from '../../utils/maps'
 import { nextMatchOffset, MATCH_PAGE_SIZE, appendUniqueMatches } from '../../utils/pagination'
 import { Search } from 'lucide-vue-next'
 import type { Match } from '../../../../../packages/types'
+import { isFaceitUnlinkedError } from '../../utils/session'
 const store = useCompanion(),
   items = ref<Match[]>([]),
   query = ref(''),
@@ -10,6 +11,7 @@ const store = useCompanion(),
   loadingInitial = ref(false),
   loadingMore = ref(false),
   error = ref(''),
+  unlinked = ref(false),
   moreError = ref(''),
   offset = ref(0),
   hasMore = ref(true)
@@ -21,6 +23,7 @@ async function load(more = false) {
     items.value = []
     offset.value = 0
     hasMore.value = true
+    unlinked.value = false
   }
   const version = ++loadVersion
   if (more) loadingMore.value = true
@@ -44,7 +47,11 @@ async function load(more = false) {
     hasMore.value = response.length === MATCH_PAGE_SIZE && nextMatchOffset(offset.value) !== null
   } catch (e) {
     if (version === loadVersion) {
-      if (more) moreError.value = (e as Error).message
+      if (!more && isFaceitUnlinkedError(e)) {
+        items.value = []
+        hasMore.value = false
+        unlinked.value = true
+      } else if (more) moreError.value = (e as Error).message
       else error.value = (e as Error).message
     }
   } finally {
@@ -72,6 +79,8 @@ onMounted(() => load())
     <span class="eyebrow">ROUND BY ROUND</span>
     <h1>Match history</h1>
     <p class="subtitle">The wins. The lessons. The next one.</p>
+    <FaceitEmpty v-if="unlinked" />
+    <template v-else>
     <label class="search"
       ><Search :size="18" /><input
         v-model="query"
@@ -91,7 +100,7 @@ onMounted(() => load())
     </div>
     <AsyncState :loading="loadingInitial" :error="error" @retry="load()"
       ><div class="section-title">
-        <h2>{{ store.demo ? 'SAMPLE MATCHES' : 'FACEIT MATCHES' }}</h2>
+        <h2>FACEIT MATCHES</h2>
         <small>{{ filtered.length }} of {{ items.length }} loaded</small>
       </div>
       <p v-if="narrowing && items.length" class="fine-print">
@@ -127,5 +136,6 @@ onMounted(() => load())
         Load more
       </button></AsyncState
     >
+    </template>
   </section>
 </template>

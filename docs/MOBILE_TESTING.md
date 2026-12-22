@@ -64,7 +64,7 @@ In Chrome, Firefox or Safari on the phone, open:
 http://192.168.1.20:3000
 ```
 
-Choose **Explore demo** to verify the mobile UI without a Steam/FACEIT account. The demo is local sample data and is clearly labeled. For authenticated provider data, configure the backend keys and test the Steam login flow separately.
+Sign in through **Continue with Steam** on `/welcome`. All app routes are protected by a server-checked Steam session (`/v1/me`); there is no local or guest preview mode. For phone-over-Wi-Fi testing set `APP_BASE_URL` to `http://<computer-LAN-IP>:8000`, `MOBILE_URL` to `http://<computer-LAN-IP>:3000` and `NUXT_PUBLIC_API_BASE` to `http://<computer-LAN-IP>:8000` so cookies and Steam OpenID `return_to` stay on consistent origins (see [REAL_ACCOUNTS_FA.md](REAL_ACCOUNTS_FA.md) for configuring Steam API/OpenID settings). Without a linked FACEIT account, stats and match pages show the Connect FACEIT empty state.
 
 ## 6. What to verify
 
@@ -75,8 +75,9 @@ Choose **Explore demo** to verify the mobile UI without a Steam/FACEIT account. 
 - Search and select controls do not zoom the page unexpectedly when focused.
 - Inventory preview opens centered in the phone viewport; close it with its button or Escape (where a keyboard is available).
 - Light, dark and system themes persist after reload.
-- Demo mode still opens after a refresh and does not need a reachable API.
-- On an authenticated session, the phone can reach `/v1/me`, `/v1/stats` and `/v1/matches`.
+- Refreshing `/` or a protected URL keeps a valid session signed in on that page; opening it without a session redirects to `/welcome`.
+- If `/v1/me` cannot reach the backend, a clear session-check error with **Try again** is shown instead of dashboard data.
+- On an authenticated session, the phone can reach `/v1/me`, `/v1/stats` and `/v1/matches` (showing Connect FACEIT empty state when FACEIT is unlinked).
 
 ## Troubleshooting
 

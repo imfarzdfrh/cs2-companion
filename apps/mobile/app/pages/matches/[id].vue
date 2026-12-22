@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { mapBanner, mapName } from '../../utils/maps'
 import type { Match } from '../../../../../packages/types'
+import { isFaceitUnlinkedError } from '../../utils/session'
 interface PlayerLine {
   id: string
   nickname: string
@@ -20,6 +21,7 @@ const route = useRoute(),
   store = useCompanion(),
   match = ref<MatchDetail | null>(null),
   error = ref(''),
+  unlinked = ref(false),
   loading = ref(true)
 let loadVersion = 0
 async function load() {
@@ -31,36 +33,19 @@ async function load() {
   const isCurrent = () => version === loadVersion && String(route.params.id) === requestedId
   loading.value = true
   error.value = ''
+  unlinked.value = false
+  match.value = null
   try {
-    if (store.demo) {
-      const found = store.demoMatches.find((m) => m.id === requestedId)
-      if (!found) throw new Error('Sample match not found')
-      const data: MatchDetail = {
-        ...found,
-        players: [
-          {
-            id: 'sample',
-            nickname: 'Demo Player',
-            kills: '26',
-            deaths: '18',
-            assists: '7',
-            kd: '1.44',
-            hs: '46',
-          },
-        ],
-        eloChange: null,
-        timeline: null,
-      }
-      if (isCurrent()) match.value = data
-    } else {
-      const data = await store.api<MatchDetail>(
-        '/v1/matches/' + encodeURIComponent(requestedId)
-      )
-      // A newer load (navigation to another match) supersedes this response.
-      if (isCurrent()) match.value = data
-    }
+    const data = await store.api<MatchDetail>(
+      '/v1/matches/' + encodeURIComponent(requestedId)
+    )
+    // A newer load (navigation to another match) supersedes this response.
+    if (isCurrent()) match.value = data
   } catch (e) {
-    if (isCurrent()) error.value = (e as Error).message
+    if (isCurrent()) {
+      if (isFaceitUnlinkedError(e)) unlinked.value = true
+      else error.value = (e as Error).message
+    }
   } finally {
     if (isCurrent()) loading.value = false
   }
@@ -83,9 +68,10 @@ onMounted(load)
 </script>
 <template>
   <section class="page">
-    <AsyncState :loading="loading" :error="error" @retry="load"
+    <FaceitEmpty v-if="unlinked" />
+    <AsyncState v-else :loading="loading" :error="error" @retry="load"
       ><div class="match-hero" :style="mapBanner(match?.map) ? { backgroundImage: `linear-gradient(0deg, #101518ed, #10151870), url(${mapBanner(match?.map)})` } : undefined">
-        <span class="eyebrow">{{ store.demo ? 'SAMPLE MATCH' : 'FACEIT MATCH' }}</span>
+        <span class="eyebrow">FACEIT MATCH</span>
         <h1>{{ match?.map ? mapName(match.map) : 'Match details' }}</h1>
         <strong :class="{ loss: match?.result === 'Defeat', win: match?.result === 'Victory' }">{{
           match?.result || match?.status || 'Official record'
@@ -97,7 +83,6 @@ onMounted(load)
         <p v-if="match?.date">{{ new Date(match.date * 1000).toLocaleString() }}</p>
         <p class="note">Per-match ELO change and round timeline are unavailable.</p>
         <a
-          v-if="!store.demo"
           :href="
             'https://www.faceit.com/en/cs2/room/' + encodeURIComponent(String(route.params.id))
           "
@@ -125,7 +110,7 @@ onMounted(load)
         </div>
         <p class="note">K/D {{ player.kd ?? '—' }} · Headshots {{ player.hs ?? '—' }}%</p>
       </div>
-      <p v-if="!match?.players.length" class="empty">
+      <p v-if="!match?.players?.length" class="empty">
         Individual statistics are not available for this match.
       </p></AsyncState
     >

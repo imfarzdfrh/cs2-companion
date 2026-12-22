@@ -1,0 +1,46 @@
+"""Committed OpenAPI schema and public route contract stay in sync with FastAPI."""
+
+import json
+from pathlib import Path
+
+from app.main import app, capabilities
+
+
+COMMITTED_SCHEMA = Path(__file__).resolve().parents[2] / "docs" / "openapi.json"
+
+
+def test_committed_openapi_matches_running_app():
+    committed = json.loads(COMMITTED_SCHEMA.read_text(encoding="utf-8"))
+    assert committed == app.openapi()
+
+
+def test_expected_api_surface_and_public_capabilities_contract():
+    paths = set(app.openapi()["paths"])
+    assert paths == {
+        "/health",
+        "/v1/capabilities",
+        "/v1/auth/steam",
+        "/v1/auth/steam/callback",
+        "/v1/me",
+        "/v1/auth/logout",
+        "/v1/accounts/faceit",
+        "/v1/stats",
+        "/v1/snapshots",
+        "/v1/matches",
+        "/v1/matches/{match_id}",
+        "/v1/catalog",
+        "/v1/favorites",
+        "/v1/favorites/{item_id}",
+        "/v1/settings",
+        "/v1/notifications",
+        "/v1/notifications/{notification_id}/read",
+        "/v1/webhooks/faceit",
+    }
+    caps = capabilities()
+    assert "demo" not in caps and set(caps) == {
+        "steam",
+        "faceit",
+        "inventory",
+        "push",
+        "matchCompanion",
+    }
