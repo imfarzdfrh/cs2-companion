@@ -70,11 +70,22 @@ const showSessionError = computed(
           </NuxtLink>
           <NuxtLink v-else to="/" class="wordmark" aria-label="CS2 Companion home">
             <BrandMark class="header-brand-mark" />
-            <span class="header-brand-copy"><b>CS2 <i>COMPANION</i></b></span>
+            <span class="header-brand-copy"><b><i>COMPANION</i></b></span>
           </NuxtLink>
-          <NuxtLink to="/notifications" class="icon-button" aria-label="Notifications">
-            <Bell :size="20" />
-          </NuxtLink>
+          <div class="header-actions">
+            <NuxtLink
+              v-if="store.profile"
+              to="/profile"
+              class="header-identity"
+              :aria-label="store.displayName ? 'Profile: ' + store.displayName : 'Profile'"
+            >
+              <PlayerAvatar class="header-avatar" :icon-size="16" />
+              <PlayerName class="header-name" />
+            </NuxtLink>
+            <NuxtLink to="/notifications" class="icon-button" aria-label="Notifications">
+              <Bell :size="20" />
+            </NuxtLink>
+          </div>
         </header>
 
         <main id="main-content">

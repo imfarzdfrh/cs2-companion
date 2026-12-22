@@ -85,6 +85,23 @@
         }
       }
     },
+    "/v1/me/profile/refresh": {
+      "post": {
+        "summary": "Refresh Steam Profile",
+        "description": "Re-read the Steam persona name/avatar for the verified SteamID64.\n\nUsed on app startup, session recovery and explicit retries so a Steam name\nchange is reflected without signing in again. A Steam failure returns 502\nand leaves the last valid stored profile untouched; a client that already\nholds that name keeps displaying it, and an account with no valid name\nshows an error state with retry.",
+        "operationId": "refresh_steam_profile_v1_me_profile_refresh_post",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/auth/logout": {
       "post": {
         "summary": "Logout",

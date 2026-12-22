@@ -1,0 +1,88 @@
+"""Configuration for the CS2 Match Found detector.
+
+All values are tunable via environment variables or the constructor.
+"""
+
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass, field
+
+
+def _env_float(name: str, default: float) -> float:
+    try:
+        return float(os.environ.get(name, default))
+    except (TypeError, ValueError):
+        return default
+
+
+def _env_int(name: str, default: int) -> int:
+    try:
+        return int(os.environ.get(name, default))
+    except (TypeError, ValueError):
+        return default
+
+
+def _env_bool(name: str, default: bool) -> bool:
+    return os.environ.get(name, str(default)).strip().lower() in {"1", "true", "yes", "on"}
+
+
+@dataclass
+class DetectorConfig:
+    # --- Capture ---
+    # Frames per second to scan. Higher = lower latency, higher CPU.
+    fps: float = _env_float("CS2_DETECT_FPS", 5.0)
+    # Capture region: None = full screen. (left, top, right, bottom) in pixels.
+    capture_region: tuple[int, int, int, int] | None = None
+    # Monitor index for MSS (0 = all monitors combined).
+    monitor: int = _env_int("CS2_DETECT_MONITOR", 0)
+
+    # --- Template matching ---
+    # Path to a reference "Match Found" prompt image (grayscale PNG).
+    template_path: str | None = os.environ.get("CS2_DETECT_TEMPLATE")
+    # Match threshold (0..1). Higher = stricter.
+    match_threshold: float = _env_float("CS2_DETECT_THRESHOLD", 0.80)
+    # Resize scale for template matching (1.0 = native resolution).
+    match_scale: float = _env_float("CS2_DETECT_SCALE", 1.0)
+
+    # --- OCR ---
+    # OCR language for tesseract.
+    ocr_lang: str = os.environ.get("CS2_DETECT_OCR_LANG", "eng")
+    # OCR keyword to look for (case-insensitive substring).
+    ocr_keyword: str = os.environ.get("CS2_DETECT_OCR_KEYWORD", "Match Found")
+
+    # --- Event processing ---
+    # Minimum confidence (0..1) to raise a Match Found event.
+    confidence_min: float = _env_float("CS2_DETECT_CONFIDENCE_MIN", 0.70)
+    # Seconds to wait before re-emitting the same prompt (duplicate suppression).
+    dedup_window_seconds: float = _env_float("CS2_DETECT_DEDUP_WINDOW", 30.0)
+    # Consecutive frames the prompt must be absent before invalidating the event.
+    disappearance_frames: int = _env_int("CS2_DETECT_DISAPPEAR_FRAMES", 3)
+    # Maximum age (seconds) of an event before it is considered stale.
+    max_event_age_seconds: float = _env_float("CS2_DETECT_MAX_AGE", 300.0)
+
+    # --- Resource monitoring ---
+    # Report CPU/RAM every N frames (0 = disabled).
+    resource_report_interval_frames: int = _env_int("CS2_DETECT_RESOURCE_INTERVAL", 60)
+
+    # --- Output ---
+    # Directory to write detected event logs (JSON lines).
+    event_log_dir: str | None = os.environ.get("CS2_DETECT_LOG_DIR")
+
+    def __post_init__(self) -> None:
+        if not 0.0 <= self.match_threshold <= 1.0:
+            raise ValueError("match_threshold must be between 0 and 1")
+        if not 0.0 <= self.confidence_min <= 1.0:
+            raise ValueError("confidence_min must be between 0 and 1")
+        if self.fps <= 0:
+            raise ValueError("fps must be positive")
+        if self.dedup_window_seconds < 0:
+            raise ValueError("dedup_window_seconds must be non-negative")
+
+
+@dataclass
+class CaptureConfig:
+    """Per-backend capture options."""
+    backend: str = "auto"  # auto | mss | x11 | wayland | stub
+    monitor: int = 0
+    region: tuple[int, int, int, int] | None = None

@@ -42,8 +42,7 @@ h4 {
 }
 .hero h1,
 .closing h2,
-.logo > span,
-.logo > b {
+.logo > span {
   font-weight: var(--cs2-weight-brand);
 }
 .site-header nav {
@@ -93,9 +92,6 @@ svg text {
 }
 .button {
   font-size: 13px;
-}
-.logo small {
-  font-size: 9px;
 }
 .hero .eyebrow,
 .feature-content .eyebrow,

@@ -62,6 +62,9 @@ function fulfillJson(route: Route, status: number, body: unknown) {
 /** Register the standard authenticated session: /v1/me always succeeds. */
 async function routeSession(page: Page) {
   await page.route('**/v1/me', (route) => fulfillJson(route, 200, profileFixture))
+  await page.route('**/v1/me/profile/refresh', (route) =>
+    fulfillJson(route, 200, profileFixture)
+  )
   await page.route('**/v1/favorites', (route) => fulfillJson(route, 200, []))
 }
 

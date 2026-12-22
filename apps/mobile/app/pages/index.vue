@@ -65,12 +65,12 @@ onMounted(() => {
   <section class="page dashboard">
     <div class="player-intro">
       <NuxtLink to="/profile" class="avatar player-avatar" aria-label="Your profile">
-        <img v-if="store.profile?.avatar" :src="store.profile.avatar" alt="" />
-        <span v-else>{{ (store.profile?.nickname || 'Player').charAt(0).toUpperCase() }}</span>
+        <PlayerAvatar :icon-size="22" />
       </NuxtLink>
       <div class="player-identity">
         <span class="player-kicker">PLAYER DASHBOARD</span>
-        <h1>{{ store.profile?.nickname || 'Player' }}</h1>
+        <h1><PlayerName tag="span" /></h1>
+        <ProfileRetry />
       </div>
       <NuxtLink class="player-profile-link" to="/profile" aria-label="Open profile"><ChevronRight :size="22" /></NuxtLink>
     </div>

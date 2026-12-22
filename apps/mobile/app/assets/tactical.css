@@ -21,7 +21,7 @@
   background: radial-gradient(ellipse 100% 350px at 90% 0%, #45638c20, transparent 80%), var(--bg);
 }
 .app-header { min-height: calc(60px + env(safe-area-inset-top, 0px)); padding: calc(6px + env(safe-area-inset-top, 0px)) 18px 6px; }
-.wordmark .header-brand-mark { width: 36px; height: 36px; }
+.wordmark .header-brand-mark { width: 64px; height: 36px; }
 .header-brand-copy b { font-size: 15px; letter-spacing: -.5px; }
 .header-brand-copy b i { color: var(--text); font-weight: 500; font-size: 12px; letter-spacing: .8px; }
 .app-header > .icon-button { border-radius: 12px; }
@@ -125,7 +125,7 @@
 .bottom-nav a.selected .nav-icon { transform: translateY(-2px); }
 .bottom-nav a:active .nav-icon { transform: scale(.85); }
 .bottom-nav a.selected > span:last-child { color: var(--gold); }
-.splash-mark { width: 100px; height: 100px; }
+.splash-mark { width: 192px; height: 96px; }
 .brand-splash { background: #0c111b; }
 .login-screen { background: radial-gradient(ellipse 100% 50% at 50% 28%, #28364b 0%, #141e2c 42%, #0c111b 100%); }
 .steam-button { background: linear-gradient(105deg,#175f99,#247eb5); border-color: #499dd1; }

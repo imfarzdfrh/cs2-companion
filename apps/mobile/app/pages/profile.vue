@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ShieldCheck, Link, LogOut, ChevronRight, SunMoon } from 'lucide-vue-next'
+import { ShieldCheck, Link, LogOut, ChevronRight, SunMoon, RefreshCw } from 'lucide-vue-next'
 import { ApiError } from '../../../../packages/api-client'
 const store = useCompanion(),
   sound = ref(true),
@@ -27,6 +27,14 @@ async function connect() {
   } finally {
     busy.value = false
   }
+}
+async function refreshSteam() {
+  const updated = await store.syncProfile(true)
+  // A 401 is handled by the store (state cleared, redirect to Welcome).
+  if (!store.profile) return
+  store.message(
+    updated ? 'Steam profile updated' : store.profileError || 'Could not refresh Steam profile. Try again.'
+  )
 }
 async function disconnect() {
   try {
@@ -67,14 +75,22 @@ watch(() => store.profile?.settings, syncPreferences)
     <h1>Your profile</h1>
     <div class="profile-card panel">
       <div class="avatar large">
-        <img v-if="store.profile?.avatar" :src="store.profile.avatar" alt="Steam avatar" /><span
-          v-else
-          >{{ (store.profile?.nickname || 'S').charAt(0).toUpperCase() }}</span
-        >
+        <PlayerAvatar :icon-size="30" />
       </div>
-      <h2>{{ store.profile?.nickname }}</h2>
-      <p>{{ store.profile?.steamId }}</p>
+      <h2 class="profile-identity"><PlayerName tag="span" /></h2>
+      <ProfileRetry />
+      <p>{{ store.profile?.steamId || 'No account connected' }}</p>
       <span class="pill">STEAM VERIFIED</span>
+      <button
+        v-if="store.profile"
+        type="button"
+        class="profile-refresh"
+        :disabled="store.profileSyncing"
+        @click="refreshSteam"
+      >
+        <RefreshCw :size="14" :class="{ spinning: store.profileSyncing }" aria-hidden="true" />
+        {{ store.profileSyncing ? 'Updating…' : 'Update from Steam' }}
+      </button>
     </div>
     <div class="section-title">
       <h2>Connected accounts</h2>
