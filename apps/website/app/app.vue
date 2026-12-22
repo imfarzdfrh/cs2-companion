@@ -5,8 +5,10 @@ const menu = ref(false)
 <template>
   <div>
     <header class="site-header">
-      <NuxtLink to="/" class="logo"
-        ><b>//</b><span>CS2<small>COMPANION</small></span></NuxtLink
+      <NuxtLink to="/" class="logo" aria-label="CS2 Companion home">
+        <img src="/brand/cs2-logo.webp" alt="" width="660" height="327" />
+        <span>COMPANION</span>
+      </NuxtLink
       ><button
         class="menu-toggle"
         aria-label="Toggle navigation"
@@ -24,8 +26,10 @@ const menu = ref(false)
     </header>
     <main><NuxtPage /></main>
     <footer>
-      <NuxtLink to="/" class="logo"
-        ><b>//</b><span>CS2<small>COMPANION</small></span></NuxtLink
+      <NuxtLink to="/" class="logo" aria-label="CS2 Companion home">
+        <img src="/brand/cs2-logo.webp" alt="" width="660" height="327" />
+        <span>COMPANION</span>
+      </NuxtLink
       >
       <p>Your stats. Your progress. Your game.</p>
       <div>

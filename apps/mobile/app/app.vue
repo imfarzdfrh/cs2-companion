@@ -70,7 +70,7 @@ const showSessionError = computed(
           </NuxtLink>
           <NuxtLink v-else to="/" class="wordmark" aria-label="CS2 Companion home">
             <BrandMark class="header-brand-mark" />
-            <span class="header-brand-copy"><b>CS2 <i>COMPANION</i></b></span>
+            <span class="header-brand-copy"><b><i>COMPANION</i></b></span>
           </NuxtLink>
           <div class="header-actions">
             <NuxtLink

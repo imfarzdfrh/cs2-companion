@@ -2,7 +2,7 @@
 
 The generated Capacitor 8 Android source is in `apps/mobile/android`. App ID: `com.cs2companion.app`. SDK configuration: min 24, compile/target 36. The project uses Java 21 source compatibility. Install the matching Android SDK/build tools through Android Studio and use an appropriate JDK 21 toolchain.
 
-The project contains original vector launcher/splash resources, safe-area CSS, back-button handling and `cs2companion://open/notifications` deep-link navigation. This is a notification navigation link, **not an authentication callback**.
+The project contains launcher/splash resources using the CS2 wordmark, safe-area CSS, back-button handling and `cs2companion://open/notifications` deep-link navigation. This is a notification navigation link, **not an authentication callback**.
 
 ## Prepare
 

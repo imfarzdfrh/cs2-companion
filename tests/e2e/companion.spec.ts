@@ -13,6 +13,10 @@ test('authenticated navigation, theme persistence and server-backed favorites', 
   await mockAppData(page, { favorites: [] })
 
   await page.goto('/')
+  const headerLogo = page.locator('.header-brand-mark')
+  await expect(headerLogo).toBeVisible()
+  await expect(headerLogo).toHaveAttribute('src', '/brand/cs2-logo.webp')
+  await expect(headerLogo).toHaveJSProperty('naturalWidth', 660)
   await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('link', { name: 'Inventory' }).click()
   await expect(page).toHaveURL(/\/inventory$/)
   await expect(page.getByText('Curated CS2 skins · not your Steam inventory')).toBeVisible()
@@ -40,6 +44,12 @@ test('authenticated navigation, theme persistence and server-backed favorites', 
 test('website renders honest download state and has no demo branding or tags', async ({ page }) => {
   await page.goto('http://localhost:3001')
   await expect(page.getByRole('heading', { name: 'YOUR ULTIMATE CS2 COMPANION.' })).toBeVisible()
+  const websiteLogos = page.locator('.logo img')
+  await expect(websiteLogos).toHaveCount(2)
+  for (const logo of await websiteLogos.all()) {
+    await expect(logo).toHaveAttribute('src', '/brand/cs2-logo.webp')
+    await expect(logo).toHaveJSProperty('naturalWidth', 660)
+  }
   expect(await page.locator('[class*="demo"]').count()).toBe(0)
   expect(await page.locator('body').innerText()).not.toMatch(/\bdemo\b/i)
 
@@ -162,11 +172,18 @@ test('brand splash leads to Steam sign in only (never a demo button)', async ({ 
   await page.goto('/')
   await expect.poll(() => requested).toBe(true)
   await expect(page.getByRole('status', { name: 'Loading CS2 Companion' })).toBeVisible()
-  await expect(page.getByRole('img', { name: 'CS2 Companion logo' })).toBeVisible()
+  const splashLogo = page.getByRole('img', { name: 'CS2 Companion logo' })
+  await expect(splashLogo).toBeVisible()
+  await expect(splashLogo).toHaveAttribute('src', '/brand/cs2-logo.webp')
+  await expect(splashLogo).toHaveJSProperty('naturalWidth', 660)
   await expect(page.locator('.steam-button')).toHaveCount(0)
   gate.resolve()
   await expect(page).toHaveURL(/\/welcome$/)
   await expect(page.getByRole('heading', { name: /Your game/ })).toBeVisible()
+  const loginLogo = page.locator('.login-mark')
+  await expect(loginLogo).toBeVisible()
+  await expect(loginLogo).toHaveAttribute('src', '/brand/cs2-logo.webp')
+  await expect(loginLogo).toHaveJSProperty('naturalWidth', 660)
   await expect(page.getByRole('link', { name: 'Continue with Steam' })).toHaveAttribute('href', /\/v1\/auth\/steam$/)
   await expectNoDemoText(page)
 })

@@ -18,6 +18,7 @@ export default defineNuxtConfig({
   app: {
     head: {
       title: 'CS2 Companion',
+      link: [{ rel: 'icon', type: 'image/png', sizes: '192x192', href: '/brand/cs2-icon.png' }],
       htmlAttrs: { lang: 'en' },
       meta: [
         { name: 'description', content: 'Your stats. Your progress. Your game.' },
