@@ -105,7 +105,6 @@ export async function mockAppData(page: Page, options: {
   catalog?: CatalogItem[]
   notifications?: Notice[]
   settingsStatus?: number
-  steamId?: string
 } = {}) {
   const state = {
     favorites: [...(options.favorites ?? [])],
@@ -175,12 +174,7 @@ export async function mockAppData(page: Page, options: {
   await mockSteamImages(page)
   await page.route(
     (url) => url.pathname === '/v1/me/inventory',
-    (route) =>
-      fulfillJson(
-        route,
-        200,
-        inventoryBody([inventoryItem(1)], { steamId: options.steamId ?? aliceProfile.steamId })
-      )
+    (route) => fulfillJson(route, 200, inventoryBody([inventoryItem(1)]))
   )
   await page.route(
     (url) => url.pathname === '/v1/notifications',
