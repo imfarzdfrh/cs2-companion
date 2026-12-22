@@ -1668,6 +1668,74 @@ select { min-height: 48px; font-size: 16px; }
 .chart-dates { display: flex; justify-content: space-between; gap: 8px; color: var(--muted); font-size: 10px; margin-bottom: 14px; }
 .chart-empty { padding-block: 25px; }
 
+/* Shared real Steam identity (Header, Dashboard, Profile) */
+.header-actions { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.header-identity {
+  display: flex; align-items: center; gap: 7px; min-width: 0; max-width: 148px;
+  min-height: 44px; padding: 0 4px; color: var(--text);
+}
+.header-avatar {
+  width: 30px; height: 30px; flex: 0 0 30px; border-radius: 9px;
+  overflow: hidden; border: 1px solid #e6a75980;
+  background: linear-gradient(140deg, #674a2d, #243346); color: #fff;
+  font-size: 13px; font-weight: 800;
+}
+.header-name {
+  font-size: 13px; font-weight: 700; letter-spacing: -.1px; line-height: 1.15;
+  max-width: 105px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  text-align: left;
+}
+.player-name { display: inline-block; max-width: 100%; overflow-wrap: anywhere; }
+.profile-identity .player-name { display: block; }
+.player-name-skeleton {
+  display: inline-block; width: min(190px, 60%); height: 1em; min-height: 18px;
+  vertical-align: middle; border-radius: 6px;
+}
+.profile-identity .player-name-skeleton { width: 170px; height: 22px; }
+.header-name.player-name-skeleton { width: 78px; height: 15px; min-height: 15px; }
+.player-name-error { color: var(--muted); font-size: 0.72em; font-weight: 600; }
+.player-intro .player-name-error { font-size: 13px; }
+.profile-card .player-name-error { font-size: 14px; }
+.skeleton-line {
+  background: linear-gradient(90deg, var(--surface), var(--panel), var(--surface));
+  background-size: 200%; animation: shimmer 1.5s infinite;
+}
+.avatar .avatar-skeleton { width: 100%; height: 100%; border-radius: inherit; display: block; }
+.avatar .avatar-fallback-icon { display: grid; place-items: center; color: #fff; opacity: .92; }
+.profile-retry {
+  display: inline-flex; align-items: center; gap: 6px; min-height: 34px;
+  margin-top: 6px; padding: 0 11px; border: 1px solid var(--border); border-radius: 8px;
+  background: var(--surface); color: var(--gold); font-size: 11px; font-weight: 700;
+}
+.profile-retry svg.spinning { animation: boot-spin 900ms linear infinite; }
+.player-intro .player-identity { flex: 1; min-width: 0; }
+.player-intro .profile-retry { margin-top: 4px; }
+.player-intro .player-identity h1 { overflow: visible; }
+.profile-refresh {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  min-height: 38px; margin-top: 12px; padding: 0 12px; border: 1px solid var(--border);
+  border-radius: 8px; background: var(--surface); color: var(--gold);
+  font-size: 11px; font-weight: 700;
+}
+.profile-refresh svg.spinning { animation: boot-spin 900ms linear infinite; }
+.profile-card .profile-refresh { margin-bottom: 4px; }
+.wordmark { min-width: 0; }
+.header-actions { flex: 0 1 auto; }
+.header-identity { flex: 0 1 auto; }
+.header-name { min-width: 0; flex: 0 1 auto; }
+@media (max-width: 360px) {
+  .header-identity { max-width: 104px; }
+  .header-name { max-width: 56px; font-size: 12px; }
+}
+@media (max-width: 340px) {
+  .header-identity { max-width: none; padding: 0 2px; }
+  .header-name { display: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .skeleton-line { animation: none; }
+  .profile-retry svg.spinning,
+  .profile-refresh svg.spinning { animation: none; }
+}
 /* Session gate splash, connection error and Steam sign-in states */
 .splash-inner { display: flex; flex-direction: column; align-items: center; gap: 14px; color: #d8a25a; text-align: center; padding: 24px; }
 .splash-label { font-weight: 800; letter-spacing: 2.5px; font-size: 13px; color: #e9d8b8; }

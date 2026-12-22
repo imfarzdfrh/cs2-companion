@@ -22,6 +22,7 @@ def test_expected_api_surface_and_public_capabilities_contract():
         "/v1/auth/steam",
         "/v1/auth/steam/callback",
         "/v1/me",
+        "/v1/me/profile/refresh",
         "/v1/auth/logout",
         "/v1/accounts/faceit",
         "/v1/stats",

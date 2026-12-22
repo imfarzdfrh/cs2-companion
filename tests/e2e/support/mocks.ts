@@ -187,6 +187,20 @@ export async function mockSessionUser(page: Page, user: Profile | null) {
     (url) => url.pathname === '/v1/me',
     (route) => (user ? fulfillJson(route, 200, user) : fulfillJson(route, 401, { detail: 'Unauthorized' }))
   )
+  // The store re-reads the Steam persona name on session restore; keep the
+  // suite hermetic by answering with the same account fixture (a real
+  // backend would return the account's Steam persona name here).
+  await page.route(
+    (url) => url.pathname === '/v1/me/profile/refresh',
+    (route) =>
+      user
+        ? fulfillJson(route, 200, {
+            ...user,
+            profileAvailable: true,
+            profileSyncedAt: new Date().toISOString(),
+          })
+        : fulfillJson(route, 401, { detail: 'Unauthorized' })
+  )
 }
 
 export async function expectNoDemoText(page: Page) {
