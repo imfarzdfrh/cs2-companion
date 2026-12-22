@@ -1,11 +1,13 @@
 <script setup lang="ts">
 import { ChevronRight, ExternalLink, LogOut, Radio, ShieldCheck } from 'lucide-vue-next'
 import { ApiError } from '../../../../packages/api-client'
+import type { FaceitAccount } from '../../../../packages/types'
 const store = useCompanion(),
   sound = ref(true),
   vibration = ref(true),
   busy = ref(false)
 async function connect() {
+  if (busy.value) return
   busy.value = true
   try {
     await store.api('/v1/accounts/faceit', 'POST')
@@ -28,62 +30,74 @@ async function connect() {
         'FACEIT is not configured or is temporarily unavailable. Check the server configuration and try again.'
       )
     } else {
-      store.message((e as Error).message || 'Could not connect FACEIT. Please try again.')
+      store.messageError(e, 'Could not connect FACEIT. Please try again.')
     }
   } finally {
     busy.value = false
   }
 }
 // Unlinking hides stats and match history, so it takes a second, explicit tap.
+// The request and its in-flight state live in the store (`unlinkFaceit`).
 const confirmingUnlink = ref(false)
-const unlinking = ref(false)
 const connectButton = ref<HTMLButtonElement>()
 const unlinkButton = ref<HTMLButtonElement>()
 const cancelButton = ref<HTMLButtonElement>()
+const confirmButton = ref<HTMLButtonElement>()
 async function askUnlink() {
   confirmingUnlink.value = true
   await nextTick()
   cancelButton.value?.focus()
 }
 async function cancelUnlink() {
+  // A request that was sent cannot be called back.
+  if (store.faceitUnlinking) return
   confirmingUnlink.value = false
   await nextTick()
   unlinkButton.value?.focus()
 }
 async function disconnect() {
-  unlinking.value = true
+  if (store.faceitUnlinking) return
   try {
-    await store.api('/v1/accounts/faceit', 'DELETE')
+    // False: the session ended or changed first, so there is nothing to claim.
+    if (!(await store.unlinkFaceit())) return
     confirmingUnlink.value = false
-    await store.refreshProfile()
+    store.message('FACEIT unlinked')
     await nextTick()
     connectButton.value?.focus()
   } catch (e) {
-    store.message((e as Error).message)
-  } finally {
-    unlinking.value = false
+    store.messageError(e, 'Could not unlink FACEIT. Please try again.')
+    await nextTick()
+    confirmButton.value?.focus()
   }
 }
-// The linked FACEIT nickname is only returned by /v1/stats. It is optional:
-// if the lookup fails, the row still says an account is linked.
+// The nickname comes from the read-only account lookup. It is optional: if the
+// lookup fails, the row still says an account is linked.
 const faceitName = ref<string | null>(null)
 const nameLoading = ref(false)
 let nameVersion = 0
 async function loadFaceitName() {
   const version = ++nameVersion
+  const faceitId = store.profile?.faceitId
   faceitName.value = null
-  nameLoading.value = !!store.profile?.faceitId
-  if (!store.profile?.faceitId) return
+  nameLoading.value = !!faceitId
+  if (!faceitId) return
   try {
-    const stats = await store.stats()
-    if (version === nameVersion) faceitName.value = stats.nickname || null
+    const account = await store.api<FaceitAccount>('/v1/accounts/faceit')
+    // Only ever name the account that is linked right now.
+    if (version === nameVersion && account?.faceitId === faceitId) {
+      faceitName.value = account.nickname || null
+    }
   } catch {
     // Intentionally silent; see above.
   } finally {
     if (version === nameVersion) nameLoading.value = false
   }
 }
-watch(() => store.profile?.faceitId, loadFaceitName)
+// A confirmation and a nickname belong to one account and one link.
+watch([() => store.profile?.steamId, () => store.profile?.faceitId], () => {
+  confirmingUnlink.value = false
+  void loadFaceitName()
+})
 async function save() {
   try {
     await store.api('/v1/settings', 'PUT', {
@@ -94,7 +108,7 @@ async function save() {
     })
     store.message('Preferences saved')
   } catch (e) {
-    store.message((e as Error).message)
+    store.messageError(e, 'Could not save preferences. Please try again.')
   }
 }
 function syncPreferences() {
@@ -152,7 +166,7 @@ watch(() => store.profile?.settings, syncPreferences)
             ref="connectButton"
             type="button"
             class="row-action connect"
-            :disabled="busy"
+            :disabled="busy || store.faceitUnlinking"
             @click="connect"
           >
             {{ busy ? '…' : 'Connect' }}
@@ -162,9 +176,10 @@ watch(() => store.profile?.settings, syncPreferences)
             ref="unlinkButton"
             type="button"
             class="row-action"
+            :disabled="store.faceitUnlinking"
             @click="askUnlink"
           >
-            Unlink
+            {{ store.faceitUnlinking ? 'Unlinking…' : 'Unlink' }}
           </button>
         </div>
         <div v-if="store.profile?.faceitId" class="faceit-identity">
@@ -181,19 +196,33 @@ watch(() => store.profile?.settings, syncPreferences)
           /></a>
         </div>
         <div
-          v-if="confirmingUnlink"
+          v-if="confirmingUnlink && store.profile?.faceitId"
           class="confirm-unlink"
           role="group"
           aria-label="Confirm unlinking FACEIT"
+          :aria-busy="store.faceitUnlinking"
           @keydown.esc="cancelUnlink"
         >
           <p>Unlink FACEIT? Your stats and match history stay hidden until you connect again.</p>
           <div class="confirm-actions">
-            <button ref="cancelButton" type="button" class="button secondary" @click="cancelUnlink">
+            <button
+              ref="cancelButton"
+              type="button"
+              class="button secondary"
+              :disabled="store.faceitUnlinking"
+              @click="cancelUnlink"
+            >
               Cancel
             </button>
-            <button type="button" class="button danger" :disabled="unlinking" @click="disconnect">
-              Unlink FACEIT
+            <!-- aria-disabled, not disabled: the pressed button keeps focus. -->
+            <button
+              ref="confirmButton"
+              type="button"
+              class="button danger"
+              :aria-disabled="store.faceitUnlinking"
+              @click="disconnect"
+            >
+              {{ store.faceitUnlinking ? 'Unlinking…' : 'Unlink FACEIT' }}
             </button>
           </div>
         </div>

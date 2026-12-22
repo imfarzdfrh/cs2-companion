@@ -2,6 +2,7 @@
 import { Box, ChevronRight, Radio } from 'lucide-vue-next'
 import type { Stats, Match } from '../../../../packages/types'
 import { isFaceitUnlinkedError } from '../utils/session'
+import { statPercent, statText } from '../utils/stats'
 
 const store = useCompanion()
 const stats = ref<Stats | null>(null)
@@ -50,23 +51,27 @@ async function loadMatches() {
     if (version === matchesVersion) matchesLoading.value = false
   }
 }
-const percent = (value?: string | null) => (value != null ? value + '%' : null)
 const metrics = computed(() => [
-  { label: 'K/D ratio', value: stats.value?.kd },
-  { label: 'Win rate', value: percent(stats.value?.winRate) },
-  { label: 'Headshots', value: percent(stats.value?.hs) },
+  { label: 'K/D ratio', value: statText(stats.value?.kd) },
+  { label: 'Win rate', value: statPercent(stats.value?.winRate) },
+  { label: 'Headshots', value: statPercent(stats.value?.hs) },
 ])
-// Newest first, from results that are already loaded.
+// The newest loaded matches, in order. A match without a known result keeps
+// its place as unknown: it is neither skipped nor counted as a loss.
 const recentForm = computed(() =>
   matches.value
-    .filter((match) => match.result)
     .slice(0, 5)
-    .map((match) => (match.result === 'Victory' ? 'win' : 'loss'))
+    .map((match) =>
+      match.result === 'Victory' ? 'win' : match.result === 'Defeat' ? 'loss' : 'unknown'
+    )
 )
+const showForm = computed(() => recentForm.value.some((outcome) => outcome !== 'unknown'))
+const formMarks = { win: 'W', loss: 'L', unknown: '–' }
 const formLabel = computed(() => {
   const count = recentForm.value.length
-  const scope = count === 1 ? 'Latest result' : `Last ${count} results, newest first`
-  return `${scope}: ${recentForm.value.join(', ')}`
+  const scope = count === 1 ? 'Latest match' : `Last ${count} matches, newest first`
+  const outcomes = recentForm.value.map((o) => (o === 'unknown' ? 'unknown result' : o))
+  return `${scope}: ${outcomes.join(', ')}`
 })
 onMounted(() => {
   void loadStats()
@@ -130,9 +135,9 @@ onMounted(() => {
     >
       <div class="section-title dashboard-section">
         <h2>Recent matches</h2>
-        <span v-if="recentForm.length" class="form-strip" role="img" :aria-label="formLabel">
+        <span v-if="showForm" class="form-strip" role="img" :aria-label="formLabel">
           <i v-for="(outcome, index) in recentForm" :key="index" :class="outcome">{{
-            outcome === 'win' ? 'W' : 'L'
+            formMarks[outcome]
           }}</i>
         </span>
         <NuxtLink to="/matches">View all <ChevronRight :size="15" aria-hidden="true" /></NuxtLink>

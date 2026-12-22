@@ -1,3 +1,5 @@
+import { statNumber, statText } from './stats.ts'
+
 const mapNames: Record<string, string> = {
   dust2: 'Dust II', dustii: 'Dust II', mirage: 'Mirage', inferno: 'Inferno',
   ancient: 'Ancient', anubis: 'Anubis', nuke: 'Nuke', overpass: 'Overpass',
@@ -27,6 +29,12 @@ export interface MapStatRow {
   kd: string | null
 }
 
+export interface MapStatGroup {
+  /** FACEIT game mode as reported (e.g. "5v5", "Wingman"), or null if unsent. */
+  mode: string | null
+  rows: MapStatRow[]
+}
+
 type Segment = Record<string, unknown> & { label: string; stats: Record<string, unknown> }
 
 function isMapSegment(segment: Record<string, unknown> | null | undefined): segment is Segment {
@@ -39,28 +47,32 @@ function isMapSegment(segment: Record<string, unknown> | null | undefined): segm
   )
 }
 
-function toNumber(value: unknown): number | null {
-  const parsed = typeof value === 'string' && value.trim() ? Number(value) : value
-  return typeof parsed === 'number' && Number.isFinite(parsed) ? parsed : null
-}
+const played = (rows: MapStatRow[]) => rows.reduce((sum, row) => sum + (row.matches ?? 0), 0)
 
 /**
- * Table rows for FACEIT lifetime map segments, most played first. Only values
- * present in the payload are returned; nothing is derived or invented.
+ * Table rows for FACEIT lifetime map segments: the 5v5 group when FACEIT reports
+ * it, otherwise one group per game mode (most played first), so modes are never
+ * mixed. Only values present in the payload are returned; repeated segments are
+ * not summed.
  */
-export function mapStatRows(segments?: Array<Record<string, unknown>> | null): MapStatRow[] {
-  const maps = (Array.isArray(segments) ? segments : []).filter(isMapSegment)
-  // FACEIT reports each mode separately (5v5, Wingman…); prefer 5v5 when present.
-  const competitive = maps.filter((segment) => segment.mode === '5v5')
-  return (competitive.length ? competitive : maps)
-    .map((segment) => {
-      const kd = segment.stats['Average K/D Ratio']
-      return {
-        name: mapName(segment.label),
-        matches: toNumber(segment.stats['Matches']),
-        winRate: toNumber(segment.stats['Win Rate %']),
-        kd: typeof kd === 'string' ? kd : null,
-      }
+export function mapStatGroups(segments?: Array<Record<string, unknown>> | null): MapStatGroup[] {
+  const byMode = new Map<string | null, MapStatRow[]>()
+  for (const segment of (Array.isArray(segments) ? segments : []).filter(isMapSegment)) {
+    const mode = statText(segment.mode)
+    if (!byMode.has(mode)) byMode.set(mode, [])
+    byMode.get(mode)!.push({
+      name: mapName(segment.label),
+      matches: statNumber(segment.stats['Matches']),
+      winRate: statNumber(segment.stats['Win Rate %']),
+      kd: statText(segment.stats['Average K/D Ratio']),
     })
-    .sort((a, b) => (b.matches ?? -1) - (a.matches ?? -1))
+  }
+  const groups = [...byMode]
+    .map(([mode, rows]) => ({
+      mode,
+      rows: rows.sort((a, b) => (b.matches ?? -1) - (a.matches ?? -1)),
+    }))
+    .sort((a, b) => played(b.rows) - played(a.rows))
+  const competitive = groups.filter((group) => group.mode === '5v5')
+  return competitive.length ? competitive : groups
 }

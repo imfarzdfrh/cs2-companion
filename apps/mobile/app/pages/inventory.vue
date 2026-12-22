@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { Search, Heart, Box, ChevronRight, X } from 'lucide-vue-next'
 import type { CatalogItem } from '../../../../packages/types'
+import { inertOutside, trapTab } from '../utils/modal'
 const store = useCompanion(),
   items = ref<CatalogItem[]>([]),
   selected = ref<CatalogItem | null>(null),
@@ -30,11 +31,34 @@ const filtered = computed(() =>
       (i.name + ' ' + i.weapon).toLowerCase().includes(query.value.toLowerCase())
   )
 )
-function onPreviewKeydown(event: KeyboardEvent) {
-  if (event.key === 'Escape') preview.value = false
+// Preview dialog: focus moves in, stays in, and returns to the button that
+// opened it; the rest of the app is inert while it is open.
+const backdrop = ref<HTMLElement>()
+const dialog = ref<HTMLElement>()
+const closeButton = ref<HTMLButtonElement>()
+let returnFocus: HTMLElement | null = null
+let releaseBackground: (() => void) | undefined
+function openPreview(event: MouseEvent) {
+  // Not document.activeElement: Safari does not focus a clicked button.
+  returnFocus = event.currentTarget as HTMLElement
+  preview.value = true
 }
-watch(preview, (open) => {
+function onPreviewKeydown(event: KeyboardEvent) {
+  if (!preview.value) return
+  if (event.key === 'Escape') preview.value = false
+  else trapTab(event, dialog.value)
+}
+watch(preview, async (open) => {
   document.body.style.overflow = open ? 'hidden' : ''
+  if (open) {
+    await nextTick()
+    if (!preview.value || !backdrop.value) return
+    releaseBackground = inertOutside(backdrop.value)
+    closeButton.value?.focus()
+  } else {
+    releaseBackground?.()
+    returnFocus?.focus()
+  }
 })
 onMounted(() => {
   void load()
@@ -42,6 +66,7 @@ onMounted(() => {
 })
 onUnmounted(() => {
   window.removeEventListener('keydown', onPreviewKeydown)
+  releaseBackground?.()
   document.body.style.overflow = ''
 })
 </script>
@@ -105,7 +130,7 @@ onUnmounted(() => {
             <img :src="item.image" :alt="item.name" />
           </button>
         </div>
-        <button class="button secondary" @click="preview = true">
+        <button class="button secondary" @click="openPreview">
           <Box :size="18" /> View skin render <ChevronRight :size="16" />
         </button>
         <div class="panel price-panel">
@@ -137,9 +162,25 @@ onUnmounted(() => {
         No items here yet. Add a favorite or change the filter.
       </p></AsyncState
     >
-    <div v-if="preview && selected" class="modal-backdrop" @click.self="preview = false">
-      <section role="dialog" aria-modal="true" aria-labelledby="preview-title" class="modal">
-        <button class="icon-button" aria-label="Close preview" @click="preview = false">
+    <div
+      v-if="preview && selected"
+      ref="backdrop"
+      class="modal-backdrop"
+      @click.self="preview = false"
+    >
+      <section
+        ref="dialog"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="preview-title"
+        class="modal"
+      >
+        <button
+          ref="closeButton"
+          class="icon-button"
+          aria-label="Close preview"
+          @click="preview = false"
+        >
           <X :size="20" aria-hidden="true" />
         </button>
         <h2 id="preview-title">{{ selected.name }}</h2>

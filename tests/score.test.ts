@@ -1,27 +1,41 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { orderedScore } from '../apps/mobile/app/utils/score.ts'
+import { scoreDisplay } from '../apps/mobile/app/utils/score.ts'
 
-test('a faction2 win shows the winning side first', () => {
-  assert.equal(orderedScore({ faction1: 7, faction2: 13 }, 'Victory'), '13 : 7')
+const text = (...args: Parameters<typeof scoreDisplay>) => scoreDisplay(...args).text
+
+test('the side from the API is shown first, for either faction', () => {
+  const score = { faction1: 13, faction2: 7 }
+  assert.deepEqual(scoreDisplay(score, 'faction1'), { text: '13 : 7', order: 'player' })
+  assert.deepEqual(scoreDisplay(score, 'faction2'), { text: '7 : 13', order: 'player' })
 })
 
-test('a defeat shows the losing side first', () => {
-  assert.equal(orderedScore({ faction1: 13, faction2: 11 }, 'Defeat'), '11 : 13')
+test('ownership never depends on which number looks like a winner', () => {
+  // Overtime, a series map count, and forfeits won with fewer rounds.
+  assert.equal(text({ faction1: 16, faction2: 19 }, 'faction1'), '16 : 19')
+  assert.equal(text({ faction1: 2, faction2: 1 }, 'faction2'), '1 : 2')
+  assert.equal(text({ faction1: 8, faction2: 5 }, 'faction2'), '5 : 8')
+  assert.equal(text({ faction1: 0, faction2: 1 }, 'faction1'), '0 : 1')
 })
 
-test('overtime scores and map counts are ordered too', () => {
-  assert.equal(orderedScore({ faction1: 16, faction2: 19 }, 'Victory'), '19 : 16')
-  assert.equal(orderedScore({ faction1: 1, faction2: 0 }, 'Defeat'), '0 : 1')
-})
-
-test('ambiguous scores and unknown results keep the provider order', () => {
-  assert.equal(orderedScore({ faction1: 5, faction2: 8 }, 'Victory'), '5 : 8')
-  assert.equal(orderedScore({ faction1: 7, faction2: 13 }, null), '7 : 13')
+test('without a side the provider order is kept and marked unknown', () => {
+  for (const side of [null, undefined, 'team-a' as never]) {
+    assert.deepEqual(scoreDisplay({ faction1: 7, faction2: 13 }, side), {
+      text: '7 : 13',
+      order: 'unknown',
+    })
+  }
+  // Provider order means faction1 first, whatever order the keys arrived in.
+  assert.equal(text({ faction2: 13, faction1: 7 }, null), '7 : 13')
+  assert.equal(scoreDisplay('13 : 7', 'faction2').order, 'unknown')
+  assert.equal(text('13 : 7', 'faction2'), '13 : 7')
 })
 
 test('missing scores never become numbers', () => {
-  assert.equal(orderedScore(null, 'Victory'), '—')
-  assert.equal(orderedScore({}, 'Victory'), '—')
-  assert.equal(orderedScore('13 : 7', 'Victory'), '13 : 7')
+  for (const score of [null, undefined, {}, '', '  ']) {
+    assert.deepEqual(scoreDisplay(score, 'faction1'), { text: '—', order: 'none' })
+  }
+  assert.equal(scoreDisplay({ faction1: '' as never, faction2: null as never }, null).text, '—')
+  assert.equal(text({ faction1: 13 }, 'faction1'), '13 : —')
+  assert.equal(text({ faction1: 13 }, 'faction2'), '— : 13')
 })

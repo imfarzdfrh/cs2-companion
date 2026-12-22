@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ChevronRight } from 'lucide-vue-next'
 import { mapBanner, mapName } from '../utils/maps'
-import { orderedScore } from '../utils/score'
+import { scoreDisplay } from '../utils/score'
 import type { Match } from '../../../../packages/types'
 
 const props = defineProps<{ match: Match }>()
@@ -14,6 +14,7 @@ const playedOn = computed(() => {
 const outcome = computed(() =>
   props.match.result === 'Victory' ? 'win' : props.match.result === 'Defeat' ? 'loss' : undefined
 )
+const score = computed(() => scoreDisplay(props.match.score, props.match.playerSide))
 </script>
 <template>
   <NuxtLink :to="'/matches/' + match.id" class="match-row match-card" :data-result="outcome">
@@ -24,15 +25,19 @@ const outcome = computed(() =>
       <img v-if="mapBanner(match.map)" :src="mapBanner(match.map)!" alt="" loading="lazy" />
       <template v-else>{{ mapName(match.map).slice(0, 1) }}</template>
     </span>
-    <span class="match-name">
-      <strong>{{ mapName(match.map) }}</strong>
-      <small>{{ playedOn || 'Date unavailable' }}</small>
-    </span>
-    <span class="match-result">
-      <b>{{ orderedScore(match.score, match.result) }}</b>
-      <small :class="{ win: outcome === 'win', loss: outcome === 'loss' }">{{
-        match.result || match.status || 'FACEIT match'
-      }}</small>
+    <span class="match-main">
+      <span class="match-name">
+        <strong>{{ mapName(match.map) }}</strong>
+        <small>{{ playedOn || 'Date unavailable' }}</small>
+      </span>
+      <span class="match-result">
+        <b>{{ score.text }}</b>
+        <small :class="{ win: outcome === 'win', loss: outcome === 'loss' }">{{
+          match.result || match.status || 'FACEIT match'
+        }}</small>
+        <!-- Without this, the left number would read as the player's own. -->
+        <small v-if="score.order === 'unknown'" class="side-unknown">Side unknown</small>
+      </span>
     </span>
     <ChevronRight :size="16" class="match-chevron" aria-hidden="true" />
   </NuxtLink>

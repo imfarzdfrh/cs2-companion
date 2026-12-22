@@ -42,7 +42,8 @@ const baseData = {
   stats: fx.stats,
   matches: fx.matches,
   snapshots: fx.snapshots,
-  matchDetails: { '1-fx-mirage': { players: fx.detailPlayers } as never },
+  matchDetails: { '1-fx-mirage': { players: fx.detailPlayers, playerSide: 'faction1' } as never },
+  faceitAccount: fx.faceitAccount,
 }
 
 const api = (path: string) => (url: URL) => url.pathname === path

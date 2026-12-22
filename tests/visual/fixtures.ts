@@ -6,8 +6,9 @@
  * request interception, exactly like tests/e2e/support/mocks.ts.
  *
  * Shapes mirror the backend (backend/app/main.py): history/detail `score` is a
- * `{ faction1, faction2 }` object in provider order, stats carry a FACEIT
- * `nickname` and provider `maps` segments, detail players carry FACEIT ids.
+ * `{ faction1, faction2 }` object in provider order with `playerSide` naming the
+ * signed-in player's entry, stats carry a FACEIT `nickname` and provider `maps`
+ * segments, detail players carry FACEIT ids and a map number.
  */
 import type { Match, Profile, Stats } from '../../packages/types'
 
@@ -57,6 +58,8 @@ export const stats: Stats & { nickname: string } = {
   ],
 }
 
+export const faceitAccount = { faceitId: FACEIT_ID, nickname: stats.nickname! }
+
 export const bigStats = { ...stats, elo: 12845, level: 10, matches: '18452', kd: '12.75' }
 
 export const emptyStats: Stats & { nickname: string } = {
@@ -82,7 +85,18 @@ function row(
   faction2: number,
   date: string
 ): Match {
-  return { id, map, result, score: { faction1, faction2 }, date: at(date), status: 'FINISHED' }
+  const winner = faction1 > faction2 ? 'faction1' : 'faction2'
+  const loser = winner === 'faction1' ? 'faction2' : 'faction1'
+  const playerSide = result === 'Victory' ? winner : result === 'Defeat' ? loser : null
+  return {
+    id,
+    map,
+    result,
+    score: { faction1, faction2 },
+    playerSide,
+    date: at(date),
+    status: 'FINISHED',
+  }
 }
 
 /** The signed-in player is on faction2 in half of these, as in real history. */
@@ -128,6 +142,7 @@ const player = (
   id,
   nickname,
   map: 'de_mirage',
+  mapNumber: 1,
   kills: String(k),
   deaths: String(d),
   assists: String(a),

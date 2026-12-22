@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { ChevronDown, Minus, TrendingDown, TrendingUp } from 'lucide-vue-next'
 import type { Stats } from '../../../../packages/types'
-import { mapStatRows } from '../utils/maps'
+import { mapStatGroups } from '../utils/maps'
+import { statNumber, statPercent, statText } from '../utils/stats'
 import { isFaceitUnlinkedError } from '../utils/session'
 
 type Snapshot = { elo: number; date: string }
@@ -68,17 +69,15 @@ async function loadHistory() {
   }
 }
 
-const count = (value?: string | null) =>
-  value != null && Number.isFinite(Number(value)) ? Number(value).toLocaleString('en-US') : value
-const percent = (value?: string | null) => (value != null ? value + '%' : null)
+const count = (value?: string | null) => statNumber(value)?.toLocaleString('en-US')
 const lifetime = computed(() => [
-  { label: 'K/D ratio', value: data.value?.kd },
-  { label: 'Win rate', value: percent(data.value?.winRate) },
-  { label: 'Headshots', value: percent(data.value?.hs) },
+  { label: 'K/D ratio', value: statText(data.value?.kd) },
+  { label: 'Win rate', value: statPercent(data.value?.winRate) },
+  { label: 'Headshots', value: statPercent(data.value?.hs) },
   { label: 'Matches', value: count(data.value?.matches) },
-  { label: 'Win streak', value: data.value?.streak },
+  { label: 'Win streak', value: statText(data.value?.streak) },
 ])
-const maps = computed(() => mapStatRows(data.value?.maps))
+const mapGroups = computed(() => mapStatGroups(data.value?.maps))
 
 const range = computed(() => {
   const values = points.value.map((p) => p.elo)
@@ -277,14 +276,22 @@ watch(days, loadHistory)
         </div>
       </div>
 
-      <div v-if="maps.length" class="panel table-panel map-table-panel">
+      <!-- One table per FACEIT game mode, so modes are never read as one record. -->
+      <div
+        v-for="group in mapGroups"
+        :key="group.mode ?? ''"
+        class="panel table-panel map-table-panel"
+      >
         <div class="panel-heading">
           <h2>Maps</h2>
-          <small>Lifetime</small>
+          <small>{{ group.mode ?? 'Mode not reported' }} · Lifetime</small>
         </div>
         <table class="data-table">
           <caption class="sr-only">
-            Lifetime FACEIT statistics by map, most played first
+            Lifetime FACEIT statistics by map,
+            {{
+              group.mode ? group.mode + ' mode' : 'mode not reported'
+            }}, most played first
           </caption>
           <thead>
             <tr>
@@ -295,7 +302,7 @@ watch(days, loadHistory)
             </tr>
           </thead>
           <tbody>
-            <tr v-for="(row, index) in maps" :key="row.name + index">
+            <tr v-for="(row, index) in group.rows" :key="row.name + index">
               <th scope="row">{{ row.name }}</th>
               <td>{{ row.matches?.toLocaleString('en-US') ?? '—' }}</td>
               <td>

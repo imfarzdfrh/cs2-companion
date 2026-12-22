@@ -164,6 +164,7 @@ summary:focus-visible {
 }
 
 .section-title {
+  flex-wrap: wrap; /* large text: a pill or link moves down, never off-screen */
   margin: 20px 0 8px;
 }
 .section-title h2,
@@ -190,6 +191,7 @@ summary:focus-visible {
 }
 
 .segmented {
+  flex-wrap: wrap;
   gap: 4px;
   margin: 12px 0;
   padding: 4px;
@@ -198,6 +200,7 @@ summary:focus-visible {
   border-radius: var(--r-lg);
 }
 .segmented button {
+  min-width: max-content; /* large text wraps the row instead of overlapping */
   min-height: 44px;
   border: 0;
   border-radius: var(--r-md);
@@ -209,6 +212,11 @@ summary:focus-visible {
   background: var(--gold-fill);
   color: var(--on-gold);
   box-shadow: none; /* main.css adds an amber glow */
+}
+
+.price-panel {
+  flex-wrap: wrap;
+  gap: 8px;
 }
 
 .search {
@@ -440,6 +448,22 @@ summary:focus-visible {
 .bottom-nav a.selected::before {
   content: none;
 }
+/* Labels stay up to about 1.4x text. Past that they would overlap, so only the
+   icons are shown; the label remains each link's accessible name. `em` in a
+   container query follows the text size. */
+.bottom-nav {
+  container-type: inline-size;
+}
+@container (max-width: 13em) {
+  .bottom-nav a .nav-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}
 .nav-icon {
   display: grid;
   place-items: center;
@@ -596,15 +620,19 @@ summary:focus-visible {
 }
 
 /* ---------- Stat board (tabular metrics without card-in-card noise) ---------- */
+/* Three per row; fewer when large text needs wider cells. The 1px gap over a
+   line-colored background draws the separators however the cells wrap. */
 .stat-board {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  background: var(--surface);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1px;
+  background: var(--line);
   border: 1px solid var(--line);
   border-radius: var(--r-lg);
   overflow: hidden;
 }
 .stat-board .stat-card {
+  flex: 1 1 max(30%, calc(3em + 24px));
   display: flex;
   flex-direction: column-reverse;
   justify-content: flex-end;
@@ -613,15 +641,12 @@ summary:focus-visible {
   padding: 12px;
   border: 0;
   border-radius: 0;
-  background: none;
+  background: var(--board-bg, var(--surface));
   box-shadow: none;
   transform: none;
 }
 .stat-board .stat-card::before {
   display: none;
-}
-.stat-board .stat-card + .stat-card {
-  border-left: 1px solid var(--line);
 }
 .stat-board .stat-card small {
   min-height: 0;
@@ -631,19 +656,6 @@ summary:focus-visible {
 .stat-board .stat-card strong {
   color: var(--text);
   line-height: 1.05;
-}
-.stat-board.lifetime {
-  grid-template-columns: repeat(6, minmax(0, 1fr));
-}
-.stat-board.lifetime .stat-card {
-  grid-column: span 2;
-}
-.stat-board.lifetime .stat-card:nth-child(n + 4) {
-  grid-column: span 3;
-  border-top: 1px solid var(--line);
-}
-.stat-board.lifetime .stat-card:nth-child(4) {
-  border-left: 0;
 }
 
 /* ---------- Home ---------- */
@@ -708,8 +720,8 @@ summary:focus-visible {
 .form-strip i {
   display: grid;
   place-items: center;
-  width: 18px;
-  height: 18px;
+  width: 1.5em; /* 18px, growing with the text */
+  height: 1.5em;
   border-radius: 3px;
   font-style: normal;
 }
@@ -718,6 +730,10 @@ summary:focus-visible {
 }
 .form-strip i.loss {
   background: color-mix(in srgb, var(--loss) 16%, transparent);
+}
+.form-strip i.unknown {
+  border: 1px solid var(--line-strong);
+  color: var(--muted);
 }
 .link-list {
   display: grid;
@@ -762,7 +778,7 @@ summary:focus-visible {
 }
 .match-row.match-card {
   display: grid;
-  grid-template-columns: 24px 64px minmax(0, 1fr) auto 16px;
+  grid-template-columns: 24px 64px minmax(0, 1fr) 16px;
   align-items: center;
   gap: 10px;
   min-height: 64px;
@@ -814,12 +830,23 @@ summary:focus-visible {
   color: var(--text-2);
   font-family: inherit;
 }
+/* The score sits beside the map name, and moves below it when large text
+   leaves no room for both. */
+.match-main {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px 10px;
+  min-width: 0;
+}
 .match-name {
+  flex: 1 1 min-content;
   min-width: 0;
   gap: 2px;
 }
 .match-name strong {
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
 }
 .match-result {
   display: grid;
@@ -834,7 +861,7 @@ summary:focus-visible {
 }
 @media (max-width: 360px) {
   .match-row.match-card {
-    grid-template-columns: 22px 52px minmax(0, 1fr) auto 14px;
+    grid-template-columns: 22px 52px minmax(0, 1fr) 14px;
     gap: 8px;
   }
   .match-card .map-icon {
@@ -924,6 +951,9 @@ summary:focus-visible {
 .match-hero .hero-date {
   color: #dbe2ec;
 }
+.match-hero .score-note {
+  color: #dbe2ec;
+}
 .panel-heading {
   display: flex;
   align-items: baseline;
@@ -936,8 +966,8 @@ summary:focus-visible {
   overflow-wrap: anywhere;
 }
 .my-performance .stat-board {
+  --board-bg: var(--surface-2);
   margin-top: 12px;
-  background: var(--surface-2);
 }
 .my-performance p {
   margin-top: 8px;
@@ -1260,6 +1290,11 @@ summary:focus-visible {
   border: 1px solid var(--loss);
   background: color-mix(in srgb, var(--loss) 14%, transparent);
   color: var(--text);
+}
+/* Same look as `button:disabled`, for a button that has to keep focus. */
+.button[aria-disabled='true'] {
+  opacity: 0.5;
+  cursor: wait;
 }
 .profile-page .segmented {
   margin-top: 0;

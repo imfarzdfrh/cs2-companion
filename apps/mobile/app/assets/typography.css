@@ -247,7 +247,6 @@ select {
   font-weight: var(--cs2-weight-score);
   line-height: 1;
   letter-spacing: 0.02em;
-  white-space: nowrap;
 }
 .hero-eyebrow,
 .result-pill {
@@ -255,7 +254,8 @@ select {
   font-weight: var(--cs2-weight-navigation);
   letter-spacing: var(--cs2-tracking-tactical);
 }
-.hero-date {
+.hero-date,
+.score-note {
   font-size: 13px;
 }
 .player-table {

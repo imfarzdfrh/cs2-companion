@@ -1,13 +1,15 @@
 <script setup lang="ts">
 import { ExternalLink } from 'lucide-vue-next'
 import { mapBanner, mapName } from '../../utils/maps'
-import { orderedScore } from '../../utils/score'
+import { scoreDisplay } from '../../utils/score'
+import { statNumber, statPercent, statText } from '../../utils/stats'
 import type { Match } from '../../../../../packages/types'
 import { isFaceitUnlinkedError } from '../../utils/session'
 interface PlayerLine {
   id: string
   nickname: string
   map?: string
+  mapNumber?: number
   kills: string | null
   deaths: string | null
   assists: string | null
@@ -50,7 +52,7 @@ async function load() {
     if (isCurrent()) loading.value = false
   }
 }
-const score = computed(() => orderedScore(match.value?.score, match.value?.result))
+const score = computed(() => scoreDisplay(match.value?.score, match.value?.playerSide))
 const playedAt = computed(() => {
   const date = match.value?.date ? new Date(match.value.date * 1000) : null
   return date && Number.isFinite(date.getTime())
@@ -66,31 +68,35 @@ const heroStyle = computed(() => {
 })
 const faceitId = computed(() => store.profile?.faceitId)
 const isMe = (player: PlayerLine) => !!faceitId.value && player.id === faceitId.value
-const toNumber = (value: string | null) => (value && Number.isFinite(Number(value)) ? +value : -1)
-const percent = (value: string | null | undefined) =>
-  value == null || value === '' ? null : value + '%'
 // A series reports one row per player per map; within a map, most kills first.
+// The map number keeps a map that was played twice apart.
 const groups = computed(() => {
   const byMap = new Map<string, PlayerLine[]>()
   for (const player of match.value?.players ?? []) {
-    const key = player.map || ''
+    const key = String(player.mapNumber ?? player.map ?? '')
     if (!byMap.has(key)) byMap.set(key, [])
     byMap.get(key)!.push(player)
   }
-  return [...byMap].map(([map, rows]) => ({
-    map,
-    rows: [...rows].sort((a, b) => toNumber(b.kills) - toNumber(a.kills)),
-  }))
+  return [...byMap].map(([key, rows]) => {
+    const { map, mapNumber } = rows[0]!
+    const title = [mapNumber && 'Map ' + mapNumber, map && mapName(map)].filter(Boolean)
+    return {
+      key,
+      title: title.join(' · ') || mapName(map),
+      rows: [...rows].sort((a, b) => (statNumber(b.kills) ?? -1) - (statNumber(a.kills) ?? -1)),
+    }
+  })
 })
 const mine = computed(() => {
-  const me = groups.value.length === 1 ? groups.value[0]!.rows.find(isMe) : undefined
+  const own = groups.value.length === 1 ? groups.value[0]!.rows.filter(isMe) : []
+  const me = own.length === 1 ? own[0] : undefined
   return me
     ? [
-        { label: 'Kills', value: me.kills },
-        { label: 'Deaths', value: me.deaths },
-        { label: 'Assists', value: me.assists },
-        { label: 'K/D ratio', value: me.kd },
-        { label: 'Headshots', value: percent(me.hs) },
+        { label: 'Kills', value: statText(me.kills) },
+        { label: 'Deaths', value: statText(me.deaths) },
+        { label: 'Assists', value: statText(me.assists) },
+        { label: 'K/D ratio', value: statText(me.kd) },
+        { label: 'Headshots', value: statPercent(me.hs) },
       ]
     : []
 })
@@ -127,7 +133,11 @@ onMounted(load)
           :class="{ loss: match?.result === 'Defeat', win: match?.result === 'Victory' }"
           >{{ match?.result || match?.status || 'Official record' }}</strong
         >
-        <div class="scoreboard">{{ score }}</div>
+        <div class="scoreboard">{{ score.text }}</div>
+        <span v-if="score.order === 'player'" class="score-note">Your team first</span>
+        <span v-else-if="score.order === 'unknown'" class="score-note">
+          Your side is unknown · FACEIT team order
+        </span>
         <span v-if="playedAt" class="hero-date">{{ playedAt }}</span>
       </div>
 
@@ -141,15 +151,15 @@ onMounted(load)
         </div>
       </div>
 
-      <div v-for="group in groups" :key="group.map" class="panel table-panel">
+      <div v-for="group in groups" :key="group.key" class="panel table-panel">
         <div class="panel-heading">
           <h2>Scoreboard</h2>
-          <small v-if="groups.length > 1">{{ mapName(group.map) }}</small>
+          <small v-if="groups.length > 1">{{ group.title }}</small>
         </div>
         <table class="player-table">
           <caption class="sr-only">
             Player statistics{{
-              groups.length > 1 ? ' on ' + mapName(group.map) : ''
+              groups.length > 1 ? ', ' + group.title : ''
             }}, most kills first
           </caption>
           <thead>
@@ -172,11 +182,11 @@ onMounted(load)
                 <span>{{ player.nickname }}</span>
                 <span v-if="isMe(player)" class="you-tag">You</span>
               </th>
-              <td>{{ player.kills ?? '—' }}</td>
-              <td>{{ player.deaths ?? '—' }}</td>
-              <td>{{ player.assists ?? '—' }}</td>
-              <td>{{ player.kd ?? '—' }}</td>
-              <td>{{ percent(player.hs) ?? '—' }}</td>
+              <td>{{ statText(player.kills) ?? '—' }}</td>
+              <td>{{ statText(player.deaths) ?? '—' }}</td>
+              <td>{{ statText(player.assists) ?? '—' }}</td>
+              <td>{{ statText(player.kd) ?? '—' }}</td>
+              <td>{{ statPercent(player.hs) ?? '—' }}</td>
             </tr>
           </tbody>
         </table>

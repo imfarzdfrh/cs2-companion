@@ -1,5 +1,12 @@
 import { expect, type Page, type Route } from '@playwright/test'
-import type { CatalogItem, Match, Notice, Profile, Stats } from '../../../packages/types'
+import type {
+  CatalogItem,
+  FaceitAccount,
+  Match,
+  Notice,
+  Profile,
+  Stats,
+} from '../../../packages/types'
 
 export const aliceProfile: Profile = {
   id: 1,
@@ -104,6 +111,7 @@ export async function mockAppData(page: Page, options: {
   catalog?: CatalogItem[]
   notifications?: Notice[]
   settingsStatus?: number
+  faceitAccount?: FaceitAccount
 } = {}) {
   const state = {
     favorites: [...(options.favorites ?? [])],
@@ -138,6 +146,18 @@ export async function mockAppData(page: Page, options: {
     }
   )
 
+  // Only the read; link and unlink requests are left to each test.
+  await page.route(
+    (url) => url.pathname === '/v1/accounts/faceit',
+    (route) =>
+      route.request().method() === 'GET'
+        ? fulfillJson(
+            route,
+            200,
+            options.faceitAccount ?? { faceitId: aliceProfile.faceitId, nickname: null }
+          )
+        : route.fallback()
+  )
   await page.route(
     (url) => url.pathname === '/v1/stats',
     (route) => fulfillJson(route, 200, state.stats)
