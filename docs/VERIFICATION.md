@@ -138,7 +138,8 @@ An archived debug APK from [run 39235327425](https://github.com/imfarzdfrh/cs2-c
 | Steam | Web OpenID verification, browser-bound state, session/CSRF, profile lookup | Real login test, native PKCE handoff/secure storage, account deletion/export |
 | FACEIT | Public SteamID association, player/stats/history/detail adapters, caching/retries, snapshots | OAuth2/PKCE user-authorized flow, broader typed match contracts, live provider validation |
 | Statistics | Lifetime cards, observed ELO chart, snapshot period filtering, normalized match player performance | Map-performance UI, richer milestones, average kills/KR where available, per-match ELO only with valid source |
-| Catalog | Three original concepts, categories, search, local/server favorites, honest 2D preview | Authorized actual skin metadata/assets, collections/rarity/wear facets, legitimate price adapter and actual inventory ownership |
+| Catalog | Three original concepts, categories, search, local/server favorites, honest 2D preview | Authorized actual skin metadata/assets, collections/rarity/wear facets, legitimate price adapter |
+| Steam inventory | Paged public inventory, categories, search/filters, details, private/limited/stale states ([INVENTORY.md](INVENTORY.md)) | Acceptance test with a real account, behaviour under Steam's rate limit, review of Valve's terms |
 | Notifications | Authenticated allowlisted webhooks, participant lookup, deduplication, persisted read state, sync alerts | Push token/device registrations, transactional delivery/outbox logs, FCM dispatch, delivery tests, foreground sound/vibration |
 | Match acceptance | Explicit unsupported state and feasibility report | Only revisit with documented authorization and real end-to-end proof |
 | Native | Android source, vector icon/splash, safe-area CSS, back handling, navigation deep link | Device test, secure native login, push, distribution signing |

@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { Search, Heart, Box, ChevronRight } from 'lucide-vue-next'
-import type { CatalogItem } from '../../../../packages/types'
+import { ArrowLeft, Search, Heart, Box, ChevronRight } from 'lucide-vue-next'
+import type { CatalogItem } from '../../../../../packages/types'
 const store = useCompanion(),
   items = ref<CatalogItem[]>([]),
   selected = ref<CatalogItem | null>(null),
@@ -47,8 +47,9 @@ onUnmounted(() => {
 </script>
 <template>
   <section class="page inventory">
+    <NuxtLink to="/inventory" class="inventory-link"><ArrowLeft :size="16" /> My inventory</NuxtLink>
     <div class="section-title">
-      <h1>Inventory <Box class="gold" :size="23" /></h1>
+      <h1>Skin catalog <Box class="gold" :size="23" /></h1>
       <span class="pill">CATALOG</span>
     </div>
     <div class="segmented">
@@ -66,7 +67,7 @@ onUnmounted(() => {
     <div v-if="tab === 'Loadouts'" class="panel empty">
       <Box :size="36" />
       <h2>Your loadout, coming later</h2>
-      <p>Steam inventory ownership and loadout synchronization are not connected.</p>
+      <p>Loadout synchronization is not connected.</p>
     </div>
     <AsyncState v-else :loading="loading" :error="error" @retry="load"
       ><template v-if="selected"
@@ -148,3 +149,4 @@ onUnmounted(() => {
     </div>
   </section>
 </template>
+<style src="~/assets/inventory.css"></style>

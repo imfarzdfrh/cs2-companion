@@ -102,7 +102,7 @@ onMounted(() => {
       </div>
     </AsyncState>
 
-    <NuxtLink to="/inventory" class="catalog-promo">
+    <NuxtLink to="/inventory/catalog" class="catalog-promo">
       <div><span>SKIN CATALOG</span><h2>Explore the collection</h2><p>Browse CS2 weapon skins <ArrowUpRight :size="14" /></p></div>
       <img src="/skins/ak47-redline.png" alt="" loading="lazy" />
     </NuxtLink>

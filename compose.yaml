@@ -21,6 +21,9 @@ services:
       APP_BASE_URL: ${APP_BASE_URL:-http://localhost:8000}
       MOBILE_URL: ${MOBILE_URL:-http://localhost:3000}
       SECURE_COOKIES: ${SECURE_COOKIES:-false}
+      STEAM_INVENTORY_CACHE_TTL: ${STEAM_INVENTORY_CACHE_TTL:-900}
+      STEAM_INVENTORY_REFRESH_COOLDOWN: ${STEAM_INVENTORY_REFRESH_COOLDOWN:-60}
+      STEAM_INVENTORY_PAGE_SIZE: ${STEAM_INVENTORY_PAGE_SIZE:-2000}
     ports: ["127.0.0.1:8000:8000"]
     depends_on:
       db: {condition: service_healthy}

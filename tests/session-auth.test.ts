@@ -21,6 +21,7 @@ test('protected route matcher covers all app screens and never trusts lookalike 
     '/matches/abc-123/',
     '/matches/',
     '/inventory',
+    '/inventory/catalog',
     '/profile',
     '/notifications',
     '/companion',

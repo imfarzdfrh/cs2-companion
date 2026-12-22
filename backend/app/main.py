@@ -1,4 +1,5 @@
 import asyncio
+import gzip
 import json
 import logging
 import secrets
@@ -8,7 +9,7 @@ from datetime import datetime, timedelta, timezone
 from urllib.parse import urlencode
 from fastapi import FastAPI, Depends, HTTPException, Request, Query
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import RedirectResponse, JSONResponse
+from fastapi.responses import RedirectResponse, JSONResponse, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import select, text, delete
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
@@ -25,7 +26,9 @@ from app.models.database import (
     db_session,
 )
 from app.api.security import current_user, digest, utc
-from app.services.steam import auth, profiles
+from app.services.steam import auth, inventory, profiles
+from app.services.steam.inventory_client import InventoryError
+from app.services.steam.schemas import InventoryErrorResponse, InventoryResponse
 from app.services.faceit import players, statistics, matches, matchmaking
 from app.services.faceit.webhooks import verify_header, SUPPORTED_EVENTS
 from app.services.elo import record_snapshot
@@ -84,6 +87,16 @@ async def database_error_handler(request, exc):
     return JSONResponse(status_code=500, content={"detail": "Database error"})
 
 
+@app.exception_handler(InventoryError)
+async def inventory_error_handler(request, exc):
+    """Expected inventory failures: a stable code plus a readable message."""
+    return JSONResponse(
+        status_code=exc.status_code,
+        content={"detail": exc.message, "code": exc.code, "retryAfter": exc.retry_after},
+        headers={"Retry-After": str(exc.retry_after)} if exc.retry_after else None,
+    )
+
+
 # CORS for the local mobile origin (Vite dev server on Nuxt).
 # NOTE: "https://localhost" is intentional and required — not a leftover dev
 # allowance. The Capacitor Android build packages the app into the WebView and
@@ -134,7 +147,7 @@ def capabilities():
     return {
         "steam": True,
         "faceit": bool(settings.faceit_api_key),
-        "inventory": "catalog-only",
+        "inventory": "steam-community",
         "push": False,
         "matchCompanion": matchmaking.capability(),
     }
@@ -404,6 +417,74 @@ async def refresh_steam_profile(
     db.add(row)
     db.commit()
     return _profile_payload(row, csrf)
+
+
+INVENTORY_ERRORS = {
+    code: {"model": InventoryErrorResponse, "description": text}
+    for code, text in {
+        409: "The inventory is not public",
+        429: "Refreshed too recently",
+        502: "Steam sent an unusable response",
+        503: "Steam is limiting requests or unavailable",
+    }.items()
+}
+
+
+async def _inventory_response(request, db, user, read):
+    """Run ``read`` for the session's own account and serialize the result."""
+    steam_id = user.steam_id
+    token_hash = request.state.session.token_hash
+    # Same pattern as the profile refresh: no DB connection is held while
+    # Steam answers, and a session revoked meanwhile receives nothing.
+    db.rollback()
+    result = await read(steam_id)
+    db.expire_all()
+    if db.get(Session, token_hash) is None:
+        raise HTTPException(401, "Sign in with Steam")
+    # Thousands of items repeat the same descriptions, so compression matters
+    # on a phone. The body holds no secret and echoes no request input.
+    zipped = "gzip" in request.headers.get("accept-encoding", "")
+
+    def encode():
+        body = result.model_dump_json().encode()
+        return gzip.compress(body, 5) if zipped else body
+
+    headers = {"Vary": "Accept-Encoding"}
+    if zipped:
+        headers["Content-Encoding"] = "gzip"
+    return Response(
+        await asyncio.to_thread(encode), media_type="application/json", headers=headers
+    )
+
+
+@app.get(
+    "/v1/me/inventory", response_model=InventoryResponse, responses=INVENTORY_ERRORS
+)
+async def steam_inventory(
+    request: Request,
+    user: User = Depends(current_user),
+    db: DBSession = Depends(db_session),
+):
+    """The signed-in account's public CS2 inventory, cached when possible."""
+    return await _inventory_response(request, db, user, inventory.service.get)
+
+
+@app.post(
+    "/v1/me/inventory/refresh",
+    response_model=InventoryResponse,
+    responses=INVENTORY_ERRORS,
+)
+async def refresh_steam_inventory(
+    request: Request,
+    user: User = Depends(current_user),
+    db: DBSession = Depends(db_session),
+):
+    """Read the inventory from Steam again.
+
+    When Steam fails and older data exists, that data is returned with
+    ``lastError`` set instead of an error status.
+    """
+    return await _inventory_response(request, db, user, inventory.service.refresh)
 
 
 @app.post("/v1/auth/logout")

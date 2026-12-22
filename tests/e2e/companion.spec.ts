@@ -19,6 +19,8 @@ test('authenticated navigation, theme persistence and server-backed favorites', 
   await expect(headerLogo).toHaveJSProperty('naturalWidth', 660)
   await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('link', { name: 'Inventory' }).click()
   await expect(page).toHaveURL(/\/inventory$/)
+  await page.getByRole('link', { name: 'Skin catalog and favorites' }).click()
+  await expect(page).toHaveURL(/\/inventory\/catalog$/)
   await expect(page.getByText('Curated CS2 skins · not your Steam inventory')).toBeVisible()
 
   await page.getByRole('button', { name: 'Add favorite', exact: true }).click()
@@ -77,7 +79,7 @@ test('major authenticated screens fit a phone in both themes', async ({ page }) 
     await page.goto('/profile')
     await expect(page.getByRole('heading', { name: 'Your profile' })).toBeVisible()
     await page.getByRole('button', { name: theme, exact: true }).click()
-    for (const route of ['', 'stats', 'inventory', 'profile', 'matches']) {
+    for (const route of ['', 'stats', 'inventory', 'inventory/catalog', 'profile', 'matches']) {
       await page.goto('/' + route)
       await expect(page.locator('main h1').first()).toBeVisible()
       await expect(page.locator('html')).toHaveAttribute('data-theme', theme)
@@ -85,7 +87,7 @@ test('major authenticated screens fit a phone in both themes', async ({ page }) 
         await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)
       ).toBe(true)
       await page.screenshot({
-        path: `artifacts/mobile-${route || 'home'}-${theme}.png`,
+        path: `artifacts/mobile-${route.replace('/', '-') || 'home'}-${theme}.png`,
         fullPage: false,
         animations: 'disabled',
       })
@@ -139,7 +141,7 @@ test('welcome content remains reachable on short phone screens with Steam login 
 test('inventory preview modal remains fixed to the viewport while the page animates', async ({ page }) => {
   await mockSessionUser(page, aliceProfile)
   await mockAppData(page)
-  await page.goto('/inventory')
+  await page.goto('/inventory/catalog')
   await page.getByRole('button', { name: 'View skin render' }).click()
   const bounds = await page.locator('.modal-backdrop').evaluate((element) => {
     const rect = element.getBoundingClientRect()

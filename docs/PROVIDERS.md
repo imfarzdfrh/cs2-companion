@@ -34,4 +34,4 @@ Steam OpenID uses the provider endpoint and server-side `check_authentication` v
 
 Set `APP_BASE_URL` to your backend origin and `MOBILE_URL` to the mobile web origin. A Web API key is needed for profile summaries, but not to make up a Steam password flow. Missing profile data does not invalidate a successfully verified identity.
 
-No publisher-only inventory/ownership API access is assumed. No unsupported CS2 inventory endpoint is called.
+No publisher-only inventory/ownership API access is assumed. The CS2 inventory comes from the public JSON interface of steamcommunity.com, which is not a documented Steam Web API; see [INVENTORY.md](INVENTORY.md) for its limits and what was verified.
