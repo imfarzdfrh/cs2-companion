@@ -8,6 +8,8 @@ Covers:
 - the callback stores the real name, keeps the last valid name on failure,
   and a brand-new account with a failing lookup reports profileAvailable=false
   instead of a placeholder;
+- migration 0003 clears fabricated placeholders (empty avatar) without
+  touching a real Steam persona name that equals a placeholder string;
 - POST /v1/me/profile/refresh reflects a Steam name change, keeps the last
   valid name on a Steam failure (502), enforces authentication and CSRF;
 - logout revokes the session so the previous account's identity is no longer
@@ -492,18 +494,25 @@ def test_migration_0003_clears_placeholders_and_keeps_real_names(tmp_path):
     _alembic(url, "upgrade", "0002")
     conn = sqlite3.connect(db_path)
     long_name = "L" * 120
+    # (id, steam_id, nickname, avatar). A fabricated placeholder was always
+    # stored with an EMPTY avatar; a real Steam name equal to a placeholder
+    # string was stored together with the avatarfull URL by the same lookup.
     rows = [
-        (1, "76561198000000000", "Player"),
-        (2, "76561198000000001", "Steam player"),
-        (3, "76561198000000002", "Private player"),
-        (4, "76561198000000003", "Real 玩家 🎯"),
-        (5, "76561198000000004", long_name),
+        (1, "76561198000000000", "Player", ""),
+        (2, "76561198000000001", "Steam player", ""),
+        (3, "76561198000000002", "Private player", ""),
+        (4, "76561198000000003", "Real 玩家 🎯", "https://avatars.test/4.jpg"),
+        (5, "76561198000000004", long_name, ""),
+        # Real Steam users whose actual persona name equals a placeholder:
+        (6, "76561198000000005", "Player", "https://avatars.test/6.jpg"),
+        (7, "76561198000000006", "Steam player", "https://avatars.test/7.jpg"),
+        (8, "76561198000000007", "Private player", "https://avatars.test/8.jpg"),
     ]
-    for user_id, steam_id, nickname in rows:
+    for user_id, steam_id, nickname, avatar in rows:
         conn.execute(
             "INSERT INTO users(id, steam_id, nickname, avatar, faceit_id, settings, created_at)"
-            " VALUES (?, ?, ?, '', NULL, '{}', '2026-01-01 00:00:00')",
-            (user_id, steam_id, nickname),
+            " VALUES (?, ?, ?, ?, NULL, '{}', '2026-01-01 00:00:00')",
+            (user_id, steam_id, nickname, avatar),
         )
     conn.commit()
     conn.close()
@@ -511,10 +520,15 @@ def test_migration_0003_clears_placeholders_and_keeps_real_names(tmp_path):
     _alembic(url, "upgrade", "head")
     conn = sqlite3.connect(db_path)
     stored = dict(conn.execute("SELECT id, nickname FROM users").fetchall())
-    # Fabricated placeholders are cleared; real names (Unicode, 120 chars) survive.
+    # Fabricated placeholders (empty avatar) are cleared.
     assert stored[1] == "" and stored[2] == "" and stored[3] == ""
+    # Real names survive, including 120 chars/Unicode.
     assert stored[4] == "Real 玩家 🎯"
     assert stored[5] == long_name
+    # A REAL Steam name that equals a placeholder string is NOT deleted.
+    assert stored[6] == "Player"
+    assert stored[7] == "Steam player"
+    assert stored[8] == "Private player"
     assert "profile_synced_at" in [r[1] for r in conn.execute("PRAGMA table_info(users)")]
     # The widened column accepts a long persona name.
     conn.execute("UPDATE users SET nickname = ? WHERE id = 5", ("M" * 255,))
@@ -581,25 +595,33 @@ def test_migration_0003_postgres_clears_placeholders_and_keeps_real_names():
         _alembic(url, "upgrade", "0002")
         assert_current_db()
 
+        # (id, steam_id, nickname, avatar). Fabricated placeholders carry an
+        # EMPTY avatar; a real Steam persona name was stored with avatarfull.
         legacy_rows = [
-            (1, "76561198000000000", "Player"),
-            (2, "76561198000000001", "Steam player"),
-            (3, "76561198000000002", "Private player"),
-            (4, "76561198000000003", "Real 玩家 🎯"),
-            (5, "76561198000000004", "L" * 120),
+            (1, "76561198000000000", "Player", ""),
+            (2, "76561198000000001", "Steam player", ""),
+            (3, "76561198000000002", "Private player", ""),
+            (4, "76561198000000003", "Real 玩家 🎯", "https://avatars.test/4.jpg"),
+            (5, "76561198000000004", "L" * 120, ""),
             # A real account whose persona name merely contains a placeholder
             # substring must be preserved verbatim.
-            (6, "76561198000000005", "Player One [IRL]"),
+            (6, "76561198000000005", "Player One [IRL]", ""),
+            # Real Steam users whose actual persona name equals a placeholder
+            # string: their successful lookup stored an avatar, so the name
+            # must survive the migration untouched.
+            (7, "76561198000000006", "Player", "https://avatars.test/7.jpg"),
+            (8, "76561198000000007", "Steam player", "https://avatars.test/8.jpg"),
+            (9, "76561198000000008", "Private player", "https://avatars.test/9.jpg"),
         ]
         with engine.begin() as conn:
-            for user_id, steam_id, nickname in legacy_rows:
+            for user_id, steam_id, nickname, avatar in legacy_rows:
                 conn.execute(
                     text(
                         "INSERT INTO users(id, steam_id, nickname, avatar, faceit_id,"
-                        " settings, created_at) VALUES (:id, :sid, :nick, '', NULL,"
+                        " settings, created_at) VALUES (:id, :sid, :nick, :avatar, NULL,"
                         " '{}', '2026-01-01 00:00:00')"
                     ),
-                    {"id": user_id, "sid": steam_id, "nick": nickname},
+                    {"id": user_id, "sid": steam_id, "nick": nickname, "avatar": avatar},
                 )
 
         assert_current_db()
@@ -617,13 +639,17 @@ def test_migration_0003_postgres_clears_placeholders_and_keeps_real_names():
                     )
                 )
             }
-        # Only the exact legacy placeholder strings are cleared.
+        # Only fabricated placeholders (empty avatar) are cleared.
         assert stored[1] == "" and stored[2] == "" and stored[3] == ""
         # Real names survive untouched, including Unicode/emoji and a name
         # that merely contains a placeholder word.
         assert stored[4] == "Real 玩家 🎯"
         assert stored[5] == "L" * 120
         assert stored[6] == "Player One [IRL]"
+        # Real Steam users whose persona name equals a placeholder keep it.
+        assert stored[7] == "Player"
+        assert stored[8] == "Steam player"
+        assert stored[9] == "Private player"
         assert "profile_synced_at" in cols
 
         # The widened column accepts a 255-character persona name on PostgreSQL.
