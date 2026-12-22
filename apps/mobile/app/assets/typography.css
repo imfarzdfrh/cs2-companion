@@ -38,16 +38,6 @@ button {
   font-weight: var(--cs2-weight-navigation);
   letter-spacing: var(--cs2-tracking-tactical);
 }
-.demo-strip,
-.connection-strip {
-  font-size: 11px;
-  letter-spacing: 0.035em;
-}
-.demo-strip a,
-.connection-strip a {
-  font-size: 11px;
-  font-weight: var(--cs2-weight-navigation);
-}
 .header-brand-copy b,
 .wordmark {
   font-weight: var(--cs2-weight-brand);
@@ -177,7 +167,6 @@ select {
 .match-name small,
 .chart-dates,
 .login-secure,
-.login-divider,
 .login-disclaimer {
   font-size: 12px;
   line-height: 1.45;
@@ -193,7 +182,6 @@ select {
   font-size: 11px;
 }
 .login-secure,
-.login-divider,
 .login-disclaimer {
   font-size: 12px;
 }
@@ -213,15 +201,13 @@ select {
 .button,
 .primary,
 .secondary,
-.steam-button,
-.demo-button {
+.steam-button {
   font-weight: var(--cs2-weight-button);
 }
 .button {
   font-size: var(--cs2-size-button);
 }
-.steam-button,
-.demo-button {
+.steam-button {
   font-size: 14px;
 }
 .player-identity h1 {

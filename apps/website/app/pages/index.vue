@@ -58,7 +58,7 @@ const faqs = [
   },
   {
     q: 'Where does my data come from?',
-    a: 'Steam OpenID verifies your identity. Public FACEIT Data API endpoints provide FACEIT statistics when configured. Demo data is visibly labeled and is never presented as live account data.',
+    a: 'Steam OpenID verifies your identity. Public FACEIT Data API endpoints provide FACEIT statistics when configured. If FACEIT is not linked or is temporarily unavailable, the app tells you clearly and never substitutes invented numbers.',
   },
   {
     q: 'Can I trade or buy skins?',
@@ -66,7 +66,7 @@ const faqs = [
   },
   {
     q: 'Can I install it on Android?',
-    a: 'Capacitor source and Android project preparation are included. A signed, verified public APK is not yet available. Use the browser demo while native delivery is being validated.',
+    a: 'Capacitor source and Android project preparation are included. A signed, verified public APK is not yet available. Use the web app in your browser with Steam sign-in while native delivery is being validated.',
   },
 ]
 </script>
@@ -88,27 +88,27 @@ const faqs = [
           ><a href="#features" class="button ghost">Explore features <ArrowRight :size="17" /></a>
         </div>
         <div class="hero-footnote">
-          <ShieldCheck :size="14" /> FREE TO EXPLORE <span>•</span> STEAM SIGN-IN
-          <span>•</span> EXPLICIT DEMO MODE
+          <ShieldCheck :size="14" /> STEAM SIGN-IN <span>•</span> PUBLIC FACEIT STATS
+          <span>•</span> REAL ACCOUNT DATA
         </div>
       </div>
       <div class="hero-preview">
         <div class="preview-label">
-          <span>PLAYER OVERVIEW</span><span class="demo-tag">SAMPLE DATA</span>
+          <span>PLAYER OVERVIEW</span><span class="preview-tag">STEAM + FACEIT</span>
         </div>
         <div class="player-line">
-          <span class="avatar">P</span>
-          <div><strong>Sample Player</strong><small>READY FOR THE NEXT ROUND</small></div>
-          <span class="rank">8</span>
+          <span class="avatar"><ShieldCheck :size="17" aria-hidden="true" /></span>
+          <div><strong>Your verified profile</strong><small>LOADED AFTER STEAM SIGN-IN</small></div>
+          <span class="rank-verified">VERIFIED</span>
         </div>
         <div class="preview-stats">
-          <div><small>K/D RATIO</small><b>1.24</b></div>
+          <div><small>K/D RATIO</small><b>—</b></div>
           <div>
-            <small>WIN RATE</small><b>56<span>%</span></b>
+            <small>WIN RATE</small><b>—</b>
           </div>
-          <div><small>FACEIT ELO</small><b>1,842</b></div>
+          <div><small>FACEIT ELO</small><b>—</b></div>
         </div>
-        <svg viewBox="0 0 360 90" aria-label="Sample performance chart">
+        <svg viewBox="0 0 360 90" aria-hidden="true">
           <path d="M0 70H360M0 30H360" stroke="#ffffff10" />
           <path
             d="M0 72 30 59 60 65 90 38 120 48 150 30 180 40 210 18 240 25 270 10 300 16 330 3 360 9"
@@ -118,7 +118,7 @@ const faqs = [
           />
         </svg>
         <div class="preview-bottom">
-          <span><i /> SAMPLE PERFORMANCE</span><span>YOUR NEXT LEVEL ↗</span>
+          <span><i /> YOUR REAL STATS AFTER SIGN-IN</span><span>YOUR NEXT LEVEL ↗</span>
         </div>
       </div>
       <div class="hero-bottom">
@@ -181,41 +181,41 @@ const faqs = [
           <button :class="{ active: !light }" @click="light = false">Dark mode</button
           ><button :class="{ active: light }" @click="light = true">Light mode</button>
         </div>
-        <p class="fine">Illustrative app preview · sample data</p>
+        <p class="fine">Theme illustration · dark and light appearance</p>
       </div>
       <div class="phone-mock" :class="{ light }">
         <div class="phone-camera" />
         <div class="mock-top">9:41 <span>▰ ▰ ▰</span></div>
         <div class="mock-greeting">
-          <small>Good to see you,</small>
-          <h3>Player <em>✦</em></h3>
+          <small>CS2 COMPANION</small>
+          <h3>Your game <em>✦</em></h3>
         </div>
         <div class="mock-banner">
-          <small>THE CONCEPT COLLECTION</small><b>Find your<br />signature.</b
-          ><img src="/art/sniper.svg" alt="Original sniper concept" />
+          <small>SKIN CATALOG</small><b>Explore<br />the collection.</b
+          ><img src="/art/sniper.svg" alt="CS2 weapon artwork" />
         </div>
         <div class="mock-modes">
-          <span>◇<small>Competitive</small></span
-          ><span>♢<small>Premier</small></span
-          ><span>✧<small>Wingman</small></span
-          ><span>◎<small>Casual</small></span>
+          <span>◇<small>Stats</small></span
+          ><span>♢<small>ELO history</small></span
+          ><span>✧<small>Matches</small></span
+          ><span>◎<small>Catalog</small></span>
         </div>
-        <h4>Your stats</h4>
+        <h4>Real account stats</h4>
         <div class="mock-stats">
-          <span><small>K/D ratio</small><b>1.24</b></span
-          ><span><small>Win rate</small><b>56%</b></span
-          ><span><small>Headshots</small><b>48%</b></span>
+          <span><small>K/D ratio</small><b>—</b></span
+          ><span><small>Win rate</small><b>—</b></span
+          ><span><small>Headshots</small><b>—</b></span>
         </div>
-        <h4>Recent matches</h4>
+        <h4>Insights</h4>
         <div class="mock-match">
           <span>◈</span>
-          <div>Victory<small>Dust II</small></div>
-          <b>13 : 9</b><em>W</em>
+          <div>Match history<small>Your FACEIT rounds</small></div>
+          <b>›</b>
         </div>
         <div class="mock-match">
           <span>◈</span>
-          <div>Defeat<small>Mirage</small></div>
-          <b>8 : 13</b><em class="red">L</em>
+          <div>ELO progress<small>Saved snapshots</small></div>
+          <b>›</b>
         </div>
         <div class="mock-nav">
           <span>⌂<small>Home</small></span

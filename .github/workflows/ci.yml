@@ -32,6 +32,11 @@ jobs:
         with: {python-version: '3.12'}
       - run: pip install -r requirements.lock.txt
         working-directory: backend
+      - name: Backend syntax check and OpenAPI contract check
+        working-directory: backend
+        run: |
+          python -m compileall -q app alembic tests
+          pytest -q tests/test_openapi_contract.py
       - name: Run backend tests (surface failures as annotations)
         working-directory: backend
         run: |

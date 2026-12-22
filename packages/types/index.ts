@@ -22,7 +22,7 @@ export interface Profile {
   profileSyncedAt?: string | null
 }
 export interface Stats {
-  source: 'demo' | 'faceit'
+  source: 'faceit'
   kd: string | null
   winRate: string | null
   hs: string | null

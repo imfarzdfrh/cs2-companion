@@ -46,40 +46,28 @@ async function disconnect() {
 }
 async function save() {
   try {
-    if (!store.demo)
-      await store.api('/v1/settings', 'PUT', {
-        sound: sound.value,
-        vibration: vibration.value,
-        sync_alerts: true,
-        theme: store.theme,
-      })
-    else
-      localStorage.setItem(
-        'cs2-preferences',
-        JSON.stringify({ sound: sound.value, vibration: vibration.value })
-      )
+    await store.api('/v1/settings', 'PUT', {
+      sound: sound.value,
+      vibration: vibration.value,
+      sync_alerts: true,
+      theme: store.theme,
+    })
     store.message('Preferences saved')
   } catch (e) {
     store.message((e as Error).message)
   }
 }
-onMounted(() => {
-  let prefs: { sound?: boolean; vibration?: boolean } = {}
-  if (store.demo) {
-    try {
-      const saved: unknown = JSON.parse(localStorage.getItem('cs2-preferences') || '{}')
-      if (saved && typeof saved === 'object' && !Array.isArray(saved)) {
-        prefs = saved as { sound?: boolean; vibration?: boolean }
-      }
-    } catch {
-      // Ignore corrupt local preferences and keep safe defaults.
-    }
-  } else {
-    prefs = (store.profile?.settings || {}) as { sound?: boolean; vibration?: boolean }
-  }
+function syncPreferences() {
+  const raw: unknown = store.profile?.settings
+  const prefs: { sound?: unknown; vibration?: unknown } =
+    raw && typeof raw === 'object' && !Array.isArray(raw)
+      ? (raw as { sound?: unknown; vibration?: unknown })
+      : {}
   sound.value = prefs.sound !== false
   vibration.value = prefs.vibration !== false
-})
+}
+onMounted(syncPreferences)
+watch(() => store.profile?.settings, syncPreferences)
 </script>
 <template>
   <section class="page">
@@ -92,7 +80,7 @@ onMounted(() => {
       <h2 class="profile-identity"><PlayerName tag="span" /></h2>
       <ProfileRetry />
       <p>{{ store.profile?.steamId || 'No account connected' }}</p>
-      <span class="pill">{{ store.demo ? 'EXPLORER' : 'STEAM VERIFIED' }}</span>
+      <span class="pill">STEAM VERIFIED</span>
       <button
         v-if="store.profile"
         type="button"
@@ -115,7 +103,6 @@ onMounted(() => {
           <strong>Steam</strong
           ><small>{{ store.profile ? 'Connected securely' : 'Not connected' }}</small>
         </div>
-        <NuxtLink v-if="!store.profile" to="/welcome">Connect ↗</NuxtLink>
       </div>
       <div class="settings-row">
         <span class="faceit-logo">❯</span>
@@ -127,8 +114,7 @@ onMounted(() => {
         </div>
         <button v-if="store.profile && !store.profile.faceitId" :disabled="busy" @click="connect">
           {{ busy ? '…' : 'Connect' }}</button
-        ><button v-else-if="store.profile?.faceitId" @click="disconnect">Unlink</button
-        ><span v-else class="pill">DEMO</span>
+        ><button v-else-if="store.profile?.faceitId" @click="disconnect">Unlink</button>
       </div>
     </div>
     <p class="account-hint">FACEIT data is matched using your verified Steam ID. This is a public data lookup, not a FACEIT sign-in.</p>
@@ -169,7 +155,7 @@ onMounted(() => {
       :disabled="store.loggingOut"
       @click="store.logout()"
     >
-      <LogOut :size="18" /> {{ store.demo ? 'Exit demo' : 'Sign out' }}
+      <LogOut :size="18" /> Sign out
     </button>
     <p class="fine-print centered">CS2 COMPANION · FOUNDATION 0.1.0</p>
   </section>

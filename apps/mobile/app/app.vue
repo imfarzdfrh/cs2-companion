@@ -1,10 +1,9 @@
 <script setup lang="ts">
 import { House, ChartNoAxesCombined, Crosshair, Box, UserRound, Bell, ArrowLeft } from 'lucide-vue-next'
+import { isProtectedRoutePath, isWelcomePath, normalizeRoutePath } from './utils/session'
 
 const store = useCompanion()
-const route = useRoute()
-const shellReady = ref(false)
-const splashDone = ref(false)
+const router = useRouter()
 
 const tabs = [
   { to: '/', label: 'Home', icon: House },
@@ -14,43 +13,53 @@ const tabs = [
   { to: '/profile', label: 'Profile', icon: UserRound },
 ]
 
-const normalizedPath = computed(() => route.path.replace(/\/+$/, '') || '/')
-const activeTab = computed(() => tabs.findIndex((tab) => normalizedPath.value === tab.to || (tab.to !== '/' && normalizedPath.value.startsWith(tab.to + '/'))))
-const isWelcome = computed(() => normalizedPath.value === '/welcome')
-const isMatchDetail = computed(() => /^\/matches\/[^/]+$/.test(normalizedPath.value))
-
-onMounted(async () => {
-  // Keep the brand visible briefly while the session is restored.
-  const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches
-  const splash = new Promise<void>((resolve) => setTimeout(resolve, reducedMotion ? 0 : 1700))
-  try {
-    await store.init(isWelcome.value)
-    if (!store.profile && !store.demo && !isWelcome.value) {
-      await navigateTo('/welcome', { replace: true })
-    }
-  } finally {
-    await splash
-    splashDone.value = true
-    shellReady.value = true
+// Gate the shell on vue-router's committed currentRoute rather than Nuxt's
+// delayed `useRoute()` shallowRef. Nuxt's _route only syncs once <NuxtPage>
+// renders the new page; if the shell hides <NuxtPage> based on stale _route,
+// splash and route sync would wait on each other forever.
+const currentPath = computed(() => {
+  const committed = router.currentRoute.value
+  if (!store.sessionChecked && committed.matched.length === 0 && typeof window !== 'undefined') {
+    return normalizeRoutePath(window.location.pathname)
   }
+  return normalizeRoutePath(committed.path)
 })
 
-watch(
-  () => normalizedPath.value,
-  async (path) => {
-    if (!shellReady.value || path === '/welcome') return
-    if (!store.profile && !store.demo) {
-      await navigateTo('/welcome', { replace: true })
-    }
-  }
+const isProtectedView = computed(() => isProtectedRoutePath(currentPath.value))
+const isWelcome = computed(() => isWelcomePath(currentPath.value))
+const isMatchDetail = computed(() => /^\/matches\/[^/]+$/.test(currentPath.value))
+
+const activeTab = computed(() => {
+  const path = normalizeRoutePath(router.currentRoute.value.path)
+  return tabs.findIndex((tab) =>
+    tab.to === '/' ? path === '/' : path === tab.to || path.startsWith(tab.to + '/')
+  )
+})
+
+const showAuthenticatedShell = computed(
+  () => isProtectedView.value && store.authStatus === 'authenticated' && !!store.profile
 )
+const showWelcomePage = computed(
+  () =>
+    isWelcome.value &&
+    !isProtectedView.value &&
+    store.authStatus === 'anonymous' &&
+    !store.profile
+)
+const showUngatedPage = computed(() => !isProtectedView.value && !isWelcome.value)
+const showSessionError = computed(
+  () => store.authStatus === 'error' && (isProtectedView.value || isWelcome.value)
+)
+// Everything else (checking session on gated pages, anonymous still on a
+// protected path before redirect commits, authenticated before redirect away
+// from /welcome commits) shows the neutral brand splash, never user data or login.
 </script>
 
 <template>
   <div class="app-frame">
     <div class="phone-content">
-      <template v-if="splashDone && shellReady && store.ready">
-        <header v-if="!isWelcome" class="app-header">
+      <template v-if="showAuthenticatedShell">
+        <header class="app-header">
           <NuxtLink
             v-if="isMatchDetail"
             to="/matches"
@@ -79,36 +88,18 @@ watch(
           </div>
         </header>
 
-        <aside v-if="store.demo && !isWelcome" class="demo-strip" aria-label="Demo mode notice">
-          <span class="status-dot" />
-          <span>DEMO MODE · SAMPLE DATA</span>
-          <NuxtLink to="/welcome">Connect account ↗</NuxtLink>
-        </aside>
-
-        <aside v-else-if="store.connectionIssue && !isWelcome" class="connection-strip" role="status" aria-label="Server connection status">
-          <span class="status-dot muted" />
-          <span>Server unavailable · showing connection options</span>
-          <NuxtLink to="/welcome">Details</NuxtLink>
-        </aside>
-
         <main id="main-content">
           <NuxtPage />
         </main>
 
-        <nav v-if="!isWelcome" class="bottom-nav" aria-label="Main navigation">
+        <nav class="bottom-nav" aria-label="Main navigation">
           <span v-if="activeTab >= 0" class="nav-indicator" :style="{ '--tab': activeTab }" aria-hidden="true" />
           <NuxtLink
             v-for="(tab, index) in tabs"
             :key="tab.to"
             :to="tab.to"
-            :class="{
-              selected: activeTab === index,
-            }"
-            :aria-current="
-              activeTab === index
-                ? 'page'
-                : undefined
-            "
+            :class="{ selected: activeTab === index }"
+            :aria-current="activeTab === index ? 'page' : undefined"
           >
             <span class="nav-icon"><component :is="tab.icon" :size="22" /></span>
             <span>{{ tab.label }}</span>
@@ -116,8 +107,37 @@ watch(
         </nav>
       </template>
 
-      <div v-else class="brand-splash" role="status" aria-label="Loading CS2 Companion">
-        <BrandMark class="splash-mark" />
+      <main v-else-if="showWelcomePage || showUngatedPage" id="main-content">
+        <NuxtPage />
+      </main>
+
+      <div v-else-if="showSessionError" class="session-error-wrap">
+        <section class="session-error panel" role="alert" aria-labelledby="session-error-title">
+          <span class="eyebrow">CONNECTION CHECK</span>
+          <h1 id="session-error-title">Couldn’t verify your session</h1>
+          <p>
+            We couldn’t reach the CS2 Companion server to confirm your Steam session.
+            Your account data stays protected. Check your connection and try again.
+          </p>
+          <button class="button primary" type="button" @click="store.retrySession()">
+            Try again
+          </button>
+          <p class="fine-print session-error-detail">{{ store.authError }}</p>
+        </section>
+      </div>
+
+      <div
+        v-else
+        class="brand-splash"
+        role="status"
+        aria-label="Loading CS2 Companion"
+      >
+        <div class="splash-inner">
+          <BrandMark class="splash-mark" />
+          <span class="splash-label">CS2 COMPANION</span>
+          <div class="splash-progress" aria-hidden="true"><span /></div>
+          <small class="splash-note">Verifying Steam session…</small>
+        </div>
       </div>
     </div>
 

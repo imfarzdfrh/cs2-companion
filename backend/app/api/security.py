@@ -17,12 +17,16 @@ def utc(dt):
 def current_user(request: Request, db: DBSession = Depends(db_session)):
     token = request.cookies.get("cs2_session", "")
     session = db.get(Session, digest(token)) if token else None
-    if not session or utc(session.expires) < datetime.now(timezone.utc):
+    if not session or utc(session.expires) <= datetime.now(timezone.utc):
         raise HTTPException(401, "Sign in with Steam")
     if request.method not in {"GET", "HEAD", "OPTIONS"}:
+        provided = request.headers.get("x-csrf-token", "")
         if not secrets.compare_digest(
-            session.csrf, request.headers.get("x-csrf-token", "")
+            session.csrf.encode("utf-8"), provided.encode("utf-8")
         ):
             raise HTTPException(403, "Invalid CSRF token")
+    user = db.get(User, session.user_id)
+    if not user:
+        raise HTTPException(401, "Sign in with Steam")
     request.state.session = session
-    return db.get(User, session.user_id)
+    return user
