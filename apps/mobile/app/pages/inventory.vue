@@ -33,8 +33,38 @@ const filtered = computed(() =>
 function onPreviewKeydown(event: KeyboardEvent) {
   if (event.key === 'Escape') preview.value = false
 }
-watch(preview, (open) => {
+// Focus management for the render modal (initial focus, Tab trap, and
+// returning focus to the trigger when the modal closes).
+const modalEl = ref<HTMLElement | null>(null)
+let returnFocus: HTMLElement | null = null
+function trapTab(event: KeyboardEvent) {
+  if (event.key !== 'Tab' || !modalEl.value) return
+  const focusables = [
+    ...modalEl.value.querySelectorAll<HTMLElement>('button, [href], input, select, textarea'),
+  ].filter((el) => !el.hasAttribute('disabled'))
+  if (!focusables.length) return
+  const first = focusables[0]!
+  const last = focusables[focusables.length - 1]!
+  const active = document.activeElement
+  const inside = active instanceof Node && modalEl.value.contains(active)
+  if (event.shiftKey && (!inside || active === first)) {
+    event.preventDefault()
+    last.focus()
+  } else if (!event.shiftKey && (!inside || active === last)) {
+    event.preventDefault()
+    first.focus()
+  }
+}
+watch(preview, async (open) => {
   document.body.style.overflow = open ? 'hidden' : ''
+  if (open) {
+    returnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    await nextTick()
+    modalEl.value?.querySelector<HTMLElement>('.icon-button')?.focus()
+  } else if (returnFocus) {
+    returnFocus.focus()
+    returnFocus = null
+  }
 })
 onMounted(() => {
   void load()
@@ -138,7 +168,14 @@ onUnmounted(() => {
       </p></AsyncState
     >
     <div v-if="preview && selected" class="modal-backdrop" @click.self="preview = false">
-      <section role="dialog" aria-modal="true" aria-labelledby="preview-title" class="modal">
+      <section
+        ref="modalEl"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="preview-title"
+        class="modal"
+        @keydown="trapTab"
+      >
         <button class="icon-button" aria-label="Close preview" @click="preview = false">✕</button>
         <h2 id="preview-title">{{ selected.name }}</h2>
         <img :src="selected.image" :alt="selected.name" />
