@@ -24,6 +24,7 @@ from app.models.database import (
     Notification,
     db_session,
 )
+from app.api.devices import router as devices_router
 from app.api.security import current_user, digest, utc
 from app.services.steam import auth, profiles
 from app.services.faceit import players, statistics, matches, matchmaking
@@ -123,6 +124,9 @@ async def guards(request, call_next):
     return response
 
 
+app.include_router(devices_router)
+
+
 @app.get("/health")
 def health(db: DBSession = Depends(db_session)):
     db.execute(text("SELECT 1"))
@@ -136,6 +140,7 @@ def capabilities():
         "faceit": bool(settings.faceit_api_key),
         "inventory": "catalog-only",
         "push": False,
+        "detectorDevices": settings.detector_devices_enabled,
         "matchCompanion": matchmaking.capability(),
     }
 

@@ -1,0 +1,193 @@
+"""Phase 02-B M1: device token issuance, rotation, and authentication.
+
+Hash-only storage: only SHA-256 digests of tokens are persisted (same
+convention as ``sessions``). Plaintext tokens exist only in the single
+response that issues them and must never be logged.
+
+Refresh tokens rotate within a ``family_id``. Re-presenting a token that
+was already rotated (``revoked_at`` set and ``replaced_by_hash`` present)
+is treated as theft: the entire family is revoked. Access tokens live
+15 minutes. A refresh token is usable for at most 30 idle days and the
+family dies at most 90 days after its first issuance.
+"""
+
+import secrets
+import uuid
+from datetime import datetime, timedelta, timezone
+
+from fastapi import Depends, HTTPException, Request
+from sqlalchemy import delete, update
+from sqlalchemy.orm import Session as DBSession
+
+from app.api.security import digest, utc
+from app.core.config import settings
+from app.models.database import Device, DeviceToken, db_session
+
+ACCESS_TOKEN_TTL_SECONDS = 15 * 60
+REFRESH_IDLE_TTL_SECONDS = 30 * 24 * 60 * 60
+REFRESH_ABSOLUTE_TTL_SECONDS = 90 * 24 * 60 * 60
+
+
+def _new_token() -> str:
+    return secrets.token_urlsafe(40)
+
+
+def _store_token(db: DBSession, *, device_id: str, kind: str, family_id: str,
+                 absolute_expires_at: datetime, expires_at: datetime) -> tuple[str, DeviceToken]:
+    plaintext = _new_token()
+    row = DeviceToken(
+        token_hash=digest(plaintext),
+        device_id=device_id,
+        kind=kind,
+        family_id=family_id,
+        absolute_expires_at=absolute_expires_at,
+        expires_at=expires_at,
+    )
+    db.add(row)
+    return plaintext, row
+
+
+def issue_refresh_family(db: DBSession, device: Device, *, now: datetime | None = None) -> str:
+    """Issue the initial refresh token for a newly confirmed device."""
+    now = now or datetime.now(timezone.utc)
+    family_id = uuid.uuid4().hex
+    absolute = now + timedelta(seconds=REFRESH_ABSOLUTE_TTL_SECONDS)
+    plaintext, _row = _store_token(
+        db,
+        device_id=device.id,
+        kind="refresh",
+        family_id=family_id,
+        absolute_expires_at=absolute,
+        expires_at=now + timedelta(seconds=REFRESH_IDLE_TTL_SECONDS),
+    )
+    db.commit()
+    return plaintext
+
+
+def _revoke_family(db: DBSession, family_id: str, now: datetime) -> None:
+    db.execute(
+        update(DeviceToken)
+        .where(DeviceToken.family_id == family_id, DeviceToken.revoked_at.is_(None))
+        .values(revoked_at=now)
+    )
+    db.commit()
+
+
+def rotate_refresh(db: DBSession, presented: str) -> tuple[str, str]:
+    """Rotate a refresh token. Returns ``(access_token, refresh_token)``.
+
+    The conditional UPDATE makes concurrent presentations safe: exactly
+    one caller can win; the loser observes the token as rotated and the
+    whole family is revoked (reuse detection).
+    """
+    if not presented or len(presented) > 256:
+        raise HTTPException(401, "Invalid refresh token")
+    now = datetime.now(timezone.utc)
+    row = db.get(DeviceToken, digest(presented))
+    if row is None or row.kind != "refresh":
+        raise HTTPException(401, "Invalid refresh token")
+    if row.revoked_at is not None:
+        # Re-presenting an already-rotated token: treat as theft.
+        _revoke_family(db, row.family_id, now)
+        raise HTTPException(401, "Refresh token reuse detected")
+    if utc(row.expires_at) <= now or utc(row.absolute_expires_at) <= now:
+        raise HTTPException(401, "Refresh token expired")
+    device = db.get(Device, row.device_id)
+    if device is None or device.status != "active":
+        # Revoked (or never confirmed) devices cannot obtain access tokens.
+        # Revocation deletes token rows, so this is a defensive second gate.
+        raise HTTPException(401, "Device is not active")
+    absolute = utc(row.absolute_expires_at)
+    # Expiry checked in Python above; the conditional UPDATE guards the
+    # revoked flag only (SQLite returns naive datetimes).
+    result = db.execute(
+        update(DeviceToken)
+        .where(
+            DeviceToken.token_hash == row.token_hash,
+            DeviceToken.revoked_at.is_(None),
+        )
+        .values(revoked_at=now)
+    )
+    if result.rowcount != 1:
+        db.rollback()
+        # Lost a race with another rotation: reuse detection applies.
+        _revoke_family(db, row.family_id, now)
+        raise HTTPException(401, "Refresh token reuse detected")
+    access_plain, access_row = _store_token(
+        db,
+        device_id=device.id,
+        kind="access",
+        family_id=row.family_id,
+        absolute_expires_at=absolute,
+        expires_at=now + timedelta(seconds=ACCESS_TOKEN_TTL_SECONDS),
+    )
+    refresh_plain, refresh_row = _store_token(
+        db,
+        device_id=device.id,
+        kind="refresh",
+        family_id=row.family_id,
+        absolute_expires_at=absolute,
+        expires_at=min(
+            now + timedelta(seconds=REFRESH_IDLE_TTL_SECONDS), absolute
+        ),
+    )
+    # Record the replacement on the consumed token (hash only).
+    db.execute(
+        update(DeviceToken)
+        .where(DeviceToken.token_hash == row.token_hash)
+        .values(replaced_by_hash=refresh_row.token_hash)
+    )
+    db.commit()
+    return access_plain, refresh_plain
+
+
+def current_device(
+    request: Request, db: DBSession = Depends(db_session)
+) -> tuple[Device, DeviceToken]:
+    """Authenticate a device access token (M1/M2 device endpoints).
+
+    Identity is resolved solely from the token hash -> device row; no
+    body-supplied identity is ever trusted. Revocation deletes token rows,
+    so a previously issued access token is invalidated immediately.
+    """
+    if not settings.detector_devices_enabled:
+        raise HTTPException(404, "Not found")
+    scheme, _, token = request.headers.get("authorization", "").partition(" ")
+    if scheme.lower() != "bearer" or not token or len(token) > 256:
+        raise HTTPException(401, "Device authentication required")
+    row = db.get(DeviceToken, digest(token))
+    now = datetime.now(timezone.utc)
+    if (
+        row is None
+        or row.kind != "access"
+        or row.revoked_at is not None
+        or utc(row.expires_at) <= now
+    ):
+        raise HTTPException(401, "Invalid device token")
+    device = db.get(Device, row.device_id)
+    if device is None or device.status != "active":
+        raise HTTPException(401, "Device is not active")
+    row.last_used_at = now
+    device.last_seen_at = now
+    db.commit()
+    return device, row
+
+
+def derived_device_status(device: Device, *, now: datetime | None = None) -> str:
+    """Read-time liveness status; never stored, so it cannot drift."""
+    if device.status != "active":
+        return device.status  # pending | revoked
+    now = now or datetime.now(timezone.utc)
+    if device.last_heartbeat_at is None:
+        return "offline"
+    age = (now - utc(device.last_heartbeat_at)).total_seconds()
+    if age < 90:
+        return "online"
+    if age < 300:
+        return "degraded"
+    return "offline"
+
+
+def revoke_device_tokens(db: DBSession, device_id: str) -> None:
+    """Delete every token row for a device (immediate invalidation)."""
+    db.execute(delete(DeviceToken).where(DeviceToken.device_id == device_id))

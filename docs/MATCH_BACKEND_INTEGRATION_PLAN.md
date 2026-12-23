@@ -1,9 +1,10 @@
 # Match Detector → Backend Integration — Phase 02-B Architecture Plan
 
-- **Status:** Architecture and planning only. **No production functionality is
-  implemented by this document.** Production implementation is **not
-  authorised** until the owner approves this second-pass revision and the
-  blocking decisions in §10 are resolved.
+- **Status:** M0 (backend-independent foundations) and M1 (device pairing
+  and authentication) are implemented on the session branch per owner
+  authorization; Option A for D-1–D-10 was approved for this scope.
+  Later milestones remain provisional. Detector-specific M0 work requiring
+  PR #16 or Windows is explicitly pending (see §12, M0/M1).
 - **Base commit (recorded):** `08256a35f06c90ff5e82dacae5846d40de5ea9e1`
   (`feat(branding): replace legacy marks with new CS2 logo`). Verified again
   for this revision: `main` is still at this commit, Alembic head is `0003`.

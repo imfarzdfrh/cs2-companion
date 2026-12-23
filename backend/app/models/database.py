@@ -93,6 +93,103 @@ class Snapshot(Base):
     )
 
 
+class Device(Base):
+    """A paired desktop detector. Owner-scoped via user_id.
+
+    Status lifecycle: pending -> active (owner confirmation) -> revoked.
+    A pending device holds no credential and cannot authenticate.
+    """
+
+    __tablename__ = "devices"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    user_id: Mapped[int] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    name: Mapped[str] = mapped_column(String(100))
+    platform: Mapped[str] = mapped_column(String(20))
+    detector_version: Mapped[str] = mapped_column(String(32))
+    capture_backend: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    status: Mapped[str] = mapped_column(String(12), default="pending")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    confirmed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    revoked_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    last_seen_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    last_heartbeat_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    # Hashed single-use enrollment token (M1 pairing completion only).
+    # Cleared once the initial refresh token has been issued.
+    enrollment_token_hash: Mapped[str | None] = mapped_column(
+        String(64), nullable=True, index=True
+    )
+    enrollment_expires_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    enrollment_issued_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+
+
+class DeviceToken(Base):
+    """Hash-only device access/refresh token (mirrors ``sessions``).
+
+    Only SHA-256 hashes are stored; plaintext tokens exist only in the
+    single response that issues them. Refresh tokens rotate within a
+    ``family_id``; re-presenting a rotated token revokes the whole family.
+    """
+
+    __tablename__ = "device_tokens"
+    token_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    device_id: Mapped[str] = mapped_column(
+        ForeignKey("devices.id", ondelete="CASCADE"), index=True
+    )
+    kind: Mapped[str] = mapped_column(String(8))  # access | refresh
+    family_id: Mapped[str] = mapped_column(String(36), index=True)
+    # Absolute family deadline (initial refresh issuance + 90 days).
+    absolute_expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    revoked_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    replaced_by_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    last_used_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+
+
+class DevicePairingChallenge(Base):
+    """Short-lived, single-use pairing challenge (mirrors ``login_states``).
+
+    Both the QR secret and the typed-code fallback are stored only as
+    SHA-256 hashes. Atomic consumption via a conditional UPDATE.
+    """
+
+    __tablename__ = "device_pairing_challenges"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    user_id: Mapped[int] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    secret_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    code_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    device_name: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    consumed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    claimed_device_id: Mapped[str | None] = mapped_column(
+        ForeignKey("devices.id", ondelete="SET NULL"), nullable=True
+    )
+    failed_attempts: Mapped[int] = mapped_column(Integer, default=0)
+
+
 class Notification(Base):
     __tablename__ = "notifications"
     __table_args__ = (UniqueConstraint("user_id", "event_id"),)
