@@ -130,10 +130,15 @@ def test_parse_region_validates_shape_and_bounds():
         parse_region("a,b,c,d")
 
 
-def test_unsupported_backends_raise_and_stub_works():
-    with pytest.raises(NotImplementedError):
-        create_capture("x11")
-    with pytest.raises(NotImplementedError):
+def test_factory_backend_routing(monkeypatch):
+    # wayland is now implemented (portal/PipeWire); without the library it
+    # must fail loudly, never fall back to synthetic frames. x11 routes to
+    # the MSS backend (covered with a fake in test_wayland_capture.py).
+    def _missing():
+        raise ImportError("No module named 'pipewire_capture'")
+
+    monkeypatch.setattr("detector.wayland._load_pipewire_capture", _missing)
+    with pytest.raises(RuntimeError):
         create_capture("wayland")
     with pytest.raises(ValueError):
         create_capture("no-such-backend")

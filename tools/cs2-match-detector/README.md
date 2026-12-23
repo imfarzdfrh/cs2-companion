@@ -35,13 +35,13 @@ backend or mobile app.
 
 ### Prerequisites
 
-- Python 3.10+
-- A desktop display (Windows, Linux X11, or macOS). Wayland is supported only
-  indirectly through `mss` where the compositor exposes a capturable surface —
-  see [docs/compatibility.md](docs/compatibility.md).
-- On Linux, `mss` requires an X11 display (`$DISPLAY`) or a Wayland compositor
-  that supports screen-capture portals; otherwise use the `stub` backend for
-  testing only.
+- Python 3.10+ (Wayland backend verified for 3.14 via `pipewire-capture`
+  cp39-abi3 wheels)
+- A desktop display: Windows, Linux X11, macOS, or Linux Wayland (native
+  portal capture — see below). On Wayland, `mss` returns black frames and
+  must not be used; the `wayland` backend is required.
+- On Linux X11, `mss` requires an X11 display (`$DISPLAY`). The `stub`
+  backend is for offline testing only.
 
 ### Set up (on the gaming PC)
 
@@ -80,10 +80,45 @@ source .venv/bin/activate
 python -m detector --fps 5 --backend mss --template path/to/match_found_template.png
 ```
 
-Use `--backend stub` only for offline testing with synthetic frames; the
-`auto` backend falls back to `stub` (with a stderr warning) when `mss`
-cannot open a display, so prefer explicit `--backend mss` on a gaming PC.
-Flags left out fall back to the `CS2_DETECT_*` environment variables.
+Use `--backend stub` only for offline testing with synthetic frames. The
+`auto` backend is session-aware: it selects `wayland` on Wayland sessions,
+`mss` on X11 sessions, and only falls back to `stub` (with a stderr
+warning) when no desktop session is detected. It never substitutes
+synthetic frames for a live display. Prefer explicit `--backend wayland`
+on a Wayland gaming PC and `--backend mss` on X11/Windows. Flags left
+out fall back to the `CS2_DETECT_*` environment variables.
+
+### Wayland (GNOME/KDE) — native portal capture
+
+On pure Wayland, `mss` enumerates monitors but every frame is black.
+Use the `wayland` backend instead; it captures through the XDG Desktop
+Portal ScreenCast API + PipeWire and shows the system screen-sharing
+picker once at startup (approve it; a cancelled or denied request exits
+with an error instead of capturing synthetic frames).
+
+```bash
+# Ubuntu/Debian system packages (PipeWire runtime + portal)
+sudo apt install pipewire xdg-desktop-portal xdg-desktop-portal-gnome libpipewire-0.3-0
+# Python 3.14 on Ubuntu 26.04 is supported (cp39-abi3 wheels)
+python3.14 -m venv .venv
+source .venv/bin/activate
+pip install --upgrade pip
+pip install -r requirements.txt   # includes pipewire-capture>=0.3.0
+
+# Verify capture first (saves one PNG, prints frame stats)
+python capture_screen.py --backend wayland --fps 5 --output /tmp/cs2-wayland-test.png
+# Expected: exit 0 and "black=False". If the picker is cancelled or frames
+# are black, the tool exits 2 / 3 with an actionable message.
+
+# Then run detection
+python run_detector.py --backend wayland --fps 5 --template path/to/match_found_template.png
+```
+
+Notes: the picker selects a window (CS2 in borderless windowed mode is
+recommended; exclusive fullscreen may deliver black frames). Frames are
+held in memory only; no screenshots are written unless `capture_screen.py`
+is given `--output`. See [docs/manual_verification.md](docs/manual_verification.md)
+for the full Wayland verification procedure.
 
 ### Run for a fixed number of frames (testing)
 
@@ -146,7 +181,7 @@ pip install pytest
 pytest tests/ -v
 ```
 
-Tests cover (33 tests; synthetic frames only — not real-game evidence):
+Tests cover (60 tests; synthetic frames only — not real-game evidence):
 - Positive detection (banner present → event)
 - One event per pending prompt (dedup), including a prompt that stays
   visible past the max event age and flicker reappearances
@@ -156,8 +191,13 @@ Tests cover (33 tests; synthetic frames only — not real-game evidence):
 - 15-minute negative test simulation at 5 fps (4500 synthetic frames,
   zero false positives — a synthetic benchmark, not a real CS2 session)
 - Event processor: timestamps, dedup window, disappearance, max age
-- Capture-failure recovery, unsupported backends, config validation
+- Capture-failure recovery, backend routing, config validation
 - Resource monitor: valid RSS/CPU ranges
+- Wayland backend: portal lifecycle, permission denial/cancellation,
+  BGRA→RGB conversion, persistent black-frame detection, stream
+  disconnect, cleanup, and `capture_screen.py` diagnostics — all against
+  fake portal modules; real GNOME/Wayland validation is owner-only
+  (see `docs/manual_verification.md`)
 
 ## Compatibility
 
@@ -175,7 +215,11 @@ only — this sandbox cannot run CS2).
 - Templates are resolution-sensitive.
 - Fullscreen exclusive mode may block screen capture on some configurations.
 - Borderless windowed is the most capture-friendly display mode.
-- Wayland capture depends on the compositor and portal support.
+- Wayland capture depends on the compositor and portal support, and
+  requires the user to approve the screen-sharing picker at startup.
+  DMA-BUF-only streams and negative-stride buffers are not supported by
+  the underlying `pipewire-capture` library (CPU-mapped MemPtr/MemFd
+  buffers are required).
 - OCR requires tesseract installed separately; it is optional.
 - No VAC safety claim is made or implied.
 

@@ -55,15 +55,76 @@ python -m detector \
 Run the automated tests first, on the same PC:
 
 ```bash
-pytest tests/ -v   # expect 33 passed; synthetic frames only
+pytest tests/ -v   # expect 60 passed; synthetic frames only
 ```
 
 Omit `--region` for full-screen capture (recommended for the first run).
 If you do use `--region`, it must fully contain the template area — a
 template cropped from a full-frame screenshot will not match a region
-that cuts it off. Use `--backend mss` explicitly: `auto` falls back to
-synthetic `stub` frames (with a stderr warning) when no display can be
-opened, which would look like a healthy run that never detects anything.
+that cuts it off. Use an explicit backend: `auto` falls back to
+synthetic `stub` frames (with a stderr warning) only when no desktop
+session is detected, which would look like a healthy run that never
+detects anything.
+
+## Step 2w — Wayland capture verification (GNOME/KDE, owner-only)
+
+**This step is the real-world validation for the native Wayland backend.**
+The automated Wayland tests use fake portal modules and prove only the
+lifecycle/frame-conversion logic — they cannot prove that GNOME's portal
+delivers real frames. Do this on the Ubuntu 26.04 GNOME/Wayland gaming
+PC before any CS2 queue test:
+
+```bash
+cd tools/cs2-match-detector
+# 1. System packages (PipeWire runtime + portal; GNOME backend)
+sudo apt install pipewire xdg-desktop-portal xdg-desktop-portal-gnome libpipewire-0.3-0
+
+# 2. Python 3.14 virtual environment (cp39-abi3 wheels support 3.14)
+python3.14 -m venv .venv
+source .venv/bin/activate
+pip install --upgrade pip
+pip install -r requirements.txt
+pytest tests/ -v   # expect 60 passed (mocked portal tests only)
+
+# 3. Confirm the session is Wayland and the portal is reachable
+echo $XDG_SESSION_TYPE $WAYLAND_DISPLAY   # expect: wayland wayland-1 (or similar)
+
+# 4. Capture one real frame. This shows the system screen-sharing picker;
+#    select the CS2 window (or any window) and approve.
+python capture_screen.py --backend wayland --fps 5 --output /tmp/cs2-wayland-test.png
+```
+
+Expected result: exit code 0, a line like
+`[capture-screen] frame 3840x2160 monitor=0 mean=... black=False`, and a
+non-black `/tmp/cs2-wayland-test.png` showing the selected window.
+
+Failure modes and what to do:
+
+- **Exit 2, "cannot start capture"** — missing `pipewire-capture` or
+  `libpipewire-0.3.so.0`, or the picker was cancelled / request denied.
+  Install the packages above, re-run, and approve the dialog. Do not
+  fall back to `--backend mss`: on pure Wayland it returns black frames.
+- **Exit 3, `black=True`** — the portal granted capture but delivered
+  black frames. Try CS2 in borderless windowed mode and re-run, pick the
+  window again, and update `xdg-desktop-portal` / `pipewire-capture`.
+  (Legitimate dark scenes do not trigger this: the heuristic requires
+  essentially zero mean *and* almost no bright pixels.)
+- **Detector exits with "portal request failed"** — the compositor
+  rejected the stream. Check `journalctl --user -u xdg-desktop-portal-gnome`
+  and that PipeWire is running (`systemctl --user status pipewire`).
+
+Only after Step 2w passes should you continue to Step 3 with:
+
+```bash
+python run_detector.py --backend wayland --fps 5 \
+  --template match_found_template.png --log-dir ./detector_logs \
+  --resource-interval 60
+```
+
+The system picker appears once at startup. If the capture stream ends
+(window closed, session revoked), the detector reports the failure after
+10 consecutive capture failures and exits — re-run and select the window
+again; there is no silent restart or synthetic fallback.
 
 Watch stdout for `[EVENT] match_found ...` and `[EXPIRE] ...` lines.
 A run with no `[EVENT]` lines while a prompt is visibly on screen is a
@@ -176,6 +237,8 @@ Example record:
 ## Test evidence to collect
 
 After owner testing, record:
+- [ ] Wayland (Step 2w): `capture_screen.py` exit 0 with `black=False` and a
+      non-black PNG; backend used, compositor, resolution, Python version
 - [ ] 5 prompts detected, with event_ids and timestamps
 - [ ] Detection latency for each (≤ 1 s)
 - [ ] One event per prompt (no duplicates, including while a prompt stays visible)

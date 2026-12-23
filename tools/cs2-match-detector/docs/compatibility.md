@@ -13,18 +13,45 @@
 
 ## Capture backend selection
 
-- **`auto`** (default): uses `mss` if importable, otherwise `stub`.
-- **`mss`**: cross-platform; the recommended backend for real gaming PCs.
+- **`auto`** (default): session-aware. `XDG_SESSION_TYPE=wayland` (or
+  `WAYLAND_DISPLAY` set) selects `wayland`; `XDG_SESSION_TYPE=x11` (or
+  `DISPLAY` set) selects `mss`. With no desktop session detected it
+  falls back to `stub` with a loud stderr warning. When a real session is
+  present, backend errors propagate — `auto` never silently substitutes
+  synthetic frames for a live display.
+- **`mss`**: cross-platform; the recommended backend for Windows/X11.
+- **`wayland`**: native Wayland capture via the XDG Desktop Portal
+  ScreenCast API + PipeWire (`pipewire-capture`). Shows the system
+  window picker once at startup; cancelled/denied requests exit with an
+  error. Linux only; needs `libpipewire-0.3-0` and
+  `xdg-desktop-portal` (+ `xdg-desktop-portal-gnome` on GNOME).
+- **`x11`**: alias for `mss` on Linux X11 sessions.
 - **`stub`**: synthetic frames only; for automated tests and offline development.
-- **`x11` / `wayland`**: not implemented in this POC; raises `NotImplementedError`.
 
 ## Linux display requirements
 
-`mss` on Linux requires an X11 server (`$DISPLAY` set). Under Wayland:
+`mss` on Linux requires an X11 server (`$DISPLAY` set).
 
-- If the compositor runs XWayland and CS2 is on an X11 surface, capture may work via `$DISPLAY`.
-- Pure Wayland surfaces are generally not capturable by `mss` without a desktop portal (xdg-desktop-portal), which is not implemented here.
-- If capture returns black frames on Wayland, switch CS2 to **borderless windowed** under XWayland, or run the detector on an X11 session.
+**Wayland** uses the `wayland` backend (portal + PipeWire), not `mss`:
+
+```bash
+sudo apt install pipewire xdg-desktop-portal xdg-desktop-portal-gnome libpipewire-0.3-0
+pip install -r requirements.txt   # includes pipewire-capture>=0.3.0
+python capture_screen.py --backend wayland --output /tmp/cs2-wayland-test.png
+python run_detector.py --backend wayland --fps 5 --template path/to/match_found_template.png
+```
+
+The `wayland` backend shows the system window picker once at startup.
+Capture is window-based (the picker selects a window); CS2 in
+**borderless windowed** mode is recommended — exclusive fullscreen may
+deliver black frames. Persistently black streams are detected after 10
+consecutive black frames and reported with troubleshooting guidance
+instead of being matched against silently. Dark game scenes are not
+treated as failures (mean/bright-pixel heuristic).
+
+**X11**: run the detector on an X11 session (`--backend mss` or
+`--backend x11`) with `$DISPLAY` set. If capture returns black frames on
+an X11 session, switch CS2 to **borderless windowed**.
 
 ## Windows notes
 

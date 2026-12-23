@@ -3,10 +3,17 @@
 Supported backends:
 - ``mss`` (Windows, Linux X11, macOS) — cross-platform, no display server
   dependencies beyond a running X/Wayland session.
+- ``wayland`` (Linux Wayland only) — native capture through the XDG Desktop
+  Portal ScreenCast API and PipeWire (see ``detector/wayland.py``). This is
+  the only backend that returns real frames on a pure Wayland session;
+  ``mss`` returns black frames there.
+- ``x11`` — alias for ``mss`` on Linux X11 sessions.
 - ``stub`` — deterministic synthetic frames for automated testing (no real
   screen capture).
-- ``x11`` / ``wayland`` — documented but not implemented in this POC;
-  raising ``NotImplementedError`` with guidance. See docs/compatibility.md.
+- ``auto`` — session-aware selection: Wayland sessions use ``wayland``,
+  X11 sessions use ``mss``; with no display session it falls back to
+  ``stub`` with a loud stderr warning. It never silently substitutes
+  synthetic frames when a real session is present.
 
 All capture is local to the user's machine. No screenshots are uploaded,
 stored persistently, or transmitted. Frames are held in memory only for the
@@ -16,6 +23,8 @@ duration of one detection pass.
 from __future__ import annotations
 
 import abc
+import os
+import sys
 import time
 from dataclasses import dataclass
 from typing import Optional
@@ -201,44 +210,74 @@ class StubCapture(ScreenCapture):
         pass
 
 
+def detect_session_type(env: Optional[dict] = None) -> Optional[str]:
+    """Return ``"wayland"``, ``"x11"``, or ``None`` for the current session.
+
+    Prefers ``XDG_SESSION_TYPE``, then ``WAYLAND_DISPLAY`` / ``DISPLAY``.
+    ``None`` means no desktop session was detected (headless, CI, tests).
+    """
+    env = os.environ if env is None else env
+    session = (env.get("XDG_SESSION_TYPE") or "").strip().lower()
+    if session in ("wayland", "x11"):
+        return session
+    if env.get("WAYLAND_DISPLAY"):
+        return "wayland"
+    if env.get("DISPLAY"):
+        return "x11"
+    return None
+
+
 def create_capture(backend: str = "auto", **kwargs) -> ScreenCapture:
     """Factory for capture backends.
 
-    ``auto`` prefers mss when a real display is available, otherwise stub.
+    ``fps`` is accepted for every backend and only used by ``wayland``
+    (to size its PipeWire ``capture_interval``); other backends ignore it.
+
+    ``auto`` is session-aware: Wayland sessions use the portal backend,
+    X11 sessions use MSS, and headless environments fall back to ``stub``
+    with a loud stderr warning. When a real session is present the
+    selected backend's errors propagate — ``auto`` never silently
+    substitutes synthetic frames for a live display.
     """
     backend = backend.lower()
+    fps = kwargs.pop("fps", None)
     if backend == "stub":
         return StubCapture(**kwargs)
-    if backend == "mss":
+    if backend == "mss" or backend == "x11":
         return MSSCapture(**kwargs)
-    if backend in ("x11", "wayland"):
-        raise NotImplementedError(
-            f"The '{backend}' capture backend is not implemented in this POC. "
-            "Use mss (cross-platform) or stub (testing). "
-            "See docs/compatibility.md for X11/Wayland notes."
-        )
+    if backend == "wayland":
+        # Imported lazily so non-Wayland installs never pay for (or fail
+        # on) the pipewire-capture dependency.
+        from .wayland import WaylandCapture
+
+        return WaylandCapture(fps=fps if fps is not None else 5.0, **kwargs)
     if backend == "auto":
-        # Prefer mss if importable; fall back to stub, but warn loudly:
-        # a stub silently substituted for a real display would run forever
-        # on synthetic blank frames and report no detections.
-        if _mss is not None:
+        session = detect_session_type()
+        if session == "wayland":
+            from .wayland import WaylandCapture
+
+            return WaylandCapture(fps=fps if fps is not None else 5.0, **kwargs)
+        if session == "x11":
+            return MSSCapture(**kwargs)
+        # No desktop session: only the headless/CI case where a synthetic
+        # backend is honest. Warn loudly so nobody mistakes it for real
+        # capture. On non-Linux desktops (Windows/macOS, no XDG vars) MSS
+        # is still the real backend.
+        if sys.platform != "linux" and _mss is not None:
             try:
                 return MSSCapture(**kwargs)
             except Exception as exc:  # noqa: BLE001 - fallback is intentional
-                import sys
-
                 print(
                     f"[detector] WARNING: mss capture unavailable ({exc}); "
                     "falling back to stub backend (synthetic frames only).",
                     file=sys.stderr,
                 )
-                return StubCapture(**kwargs)
-        import sys
-
-        print(
-            "[detector] WARNING: mss is not installed; "
-            "falling back to stub backend (synthetic frames only).",
-            file=sys.stderr,
-        )
+        else:
+            print(
+                "[detector] WARNING: no desktop session detected "
+                "(XDG_SESSION_TYPE/WAYLAND_DISPLAY/DISPLAY unset); "
+                "falling back to stub backend (synthetic frames only).",
+                file=sys.stderr,
+            )
         return StubCapture(**kwargs)
     raise ValueError(f"Unknown capture backend: {backend}")

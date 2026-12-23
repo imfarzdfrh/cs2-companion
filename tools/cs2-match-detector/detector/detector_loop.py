@@ -38,6 +38,7 @@ class MatchDetector:
             backend=self.config.capture_backend,
             monitor=self.config.monitor,
             region=self.config.capture_region,
+            fps=self.config.fps,
         )
         self._matcher = TemplateMatcher(
             template_path=self.config.template_path,
