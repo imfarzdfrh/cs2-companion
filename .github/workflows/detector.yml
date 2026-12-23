@@ -50,25 +50,25 @@ jobs:
 
       # Per-file steps so a failure identifies the test module from the
       # job's step list alone (CI logs are not always retrievable).
-      - name: Tests: event processor
+      - name: "Tests: event processor"
         working-directory: tools/cs2-match-detector
         run: python -m pytest tests/test_event_processor.py -q
-      - name: Tests: positive detection
+      - name: "Tests: positive detection"
         working-directory: tools/cs2-match-detector
         run: python -m pytest tests/test_positive_detection.py -q
-      - name: Tests: negative detection
+      - name: "Tests: negative detection"
         working-directory: tools/cs2-match-detector
         run: python -m pytest tests/test_negative_detection.py -q
-      - name: Tests: resource monitor
+      - name: "Tests: resource monitor"
         working-directory: tools/cs2-match-detector
         run: python -m pytest tests/test_resource_monitor.py -q
-      - name: Tests: lifecycle regression
+      - name: "Tests: lifecycle regression"
         working-directory: tools/cs2-match-detector
         run: python -m pytest tests/test_lifecycle_regression.py -q
-      - name: Tests: wayland capture
+      - name: "Tests: wayland capture"
         working-directory: tools/cs2-match-detector
         run: python -m pytest tests/test_wayland_capture.py -q
-      - name: Tests: capture screen diagnostic
+      - name: "Tests: capture screen diagnostic"
         working-directory: tools/cs2-match-detector
         run: python -m pytest tests/test_capture_screen.py -q
 
