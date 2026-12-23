@@ -309,3 +309,63 @@ test('FACEIT level badge shows only a centered level number with dynamic tier co
     await expect(emblem).toHaveClass(/rank-unavailable/)
   }
 })
+
+test('top header contains only the brand and notification bell across viewports', async ({ page }) => {
+  await mockSessionUser(page, aliceProfile)
+  await mockAppData(page, {
+    notifications: [
+      { id: 'n1', title: 'FACEIT sync complete', date: '2026-12-22T10:00:00Z', read: false },
+      { id: 'n2', title: 'Match recorded', date: '2026-12-21T10:00:00Z', read: true },
+    ],
+  })
+
+  for (const width of [320, 375, 390, 430, 1280]) {
+    await page.setViewportSize({ width, height: 844 })
+    await page.goto('/')
+    const header = page.locator('.app-header')
+    const bell = header.getByRole('link', { name: 'Notifications' })
+    await expect(header.locator('.header-identity, .header-avatar, .header-name, .header-actions')).toHaveCount(0)
+    await expect(header.locator('a')).toHaveCount(2)
+    await expect(bell).toBeVisible()
+    // Profile identity remains on the dashboard, outside the header.
+    await expect(page.locator('.player-intro .avatar')).toBeVisible()
+    await expect(page.locator('.player-identity h1')).toHaveText('Alice Steam')
+    const geometry = await page.evaluate(() => {
+      const h = document.querySelector('.app-header')!.getBoundingClientRect()
+      const b = document.querySelector('.app-header a[aria-label="Notifications"]')!.getBoundingClientRect()
+      const transition = getComputedStyle(
+        document.querySelector('.app-header a[aria-label="Notifications"]')!
+      ).transition
+      return {
+        rightGap: +(h.right - b.right).toFixed(1),
+        size: [+b.width.toFixed(1), +b.height.toFixed(1)],
+        transition,
+        overflow: document.documentElement.scrollWidth > document.documentElement.clientWidth,
+      }
+    })
+    expect(geometry.rightGap).toBeGreaterThan(0)
+    expect(geometry.rightGap).toBeLessThanOrEqual(22)
+    expect(geometry.size).toEqual([44, 44])
+    expect(geometry.transition).toContain('background-color')
+    expect(geometry.overflow).toBe(false)
+  }
+
+  await page.route('**/v1/notifications/*/read', (route) => fulfillJson(route, 200, { ok: true }))
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.locator('.app-header').getByRole('link', { name: 'Notifications' }).click()
+  await expect(page.getByRole('heading', { name: 'Notifications' })).toBeVisible()
+  await expect(page.locator('.notice.unread')).toHaveCount(1)
+  await page.locator('.notice.unread').first().click()
+  await expect(page.locator('.notice.unread')).toHaveCount(0)
+
+  await page.getByRole('navigation').getByRole('link', { name: 'Profile' }).click()
+  await expect(page.getByRole('heading', { name: 'Your profile' })).toBeVisible()
+  await expect(page.locator('.profile-card h2')).toHaveText('Alice Steam')
+  await expect(page.locator('.profile-card .avatar')).toBeVisible()
+
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await expect(page.locator('.app-header').getByRole('link', { name: 'Notifications' })).toHaveCSS(
+    'transition-property',
+    'none'
+  )
+})
