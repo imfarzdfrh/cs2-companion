@@ -364,9 +364,49 @@ def test_create_capture_auto_x11_session_uses_mss(monkeypatch):
     capture.close()
 
 
-def test_create_capture_auto_headless_uses_stub(monkeypatch):
+def _clear_session_env(monkeypatch):
+    """Simulate no desktop session: no XDG type and no display variables."""
     monkeypatch.delenv("XDG_SESSION_TYPE", raising=False)
     monkeypatch.delenv("WAYLAND_DISPLAY", raising=False)
     monkeypatch.delenv("DISPLAY", raising=False)
+
+
+def test_create_capture_auto_headless_linux_uses_stub(monkeypatch):
+    """Linux with no display session falls back to stub — even with mss present.
+
+    The platform is pinned explicitly: clearing display variables alone
+    does not make Windows headless (Windows desktops have no XDG/DISPLAY
+    variables by design), so this test must not depend on the host OS.
+    """
+    _clear_session_env(monkeypatch)
+    monkeypatch.setattr("sys.platform", "linux")
+    monkeypatch.setattr("detector.capture._mss", lambda: _FakeMss())
+    capture = create_capture("auto")
+    assert isinstance(capture, StubCapture)
+
+
+def test_create_capture_auto_windows_uses_mss(monkeypatch):
+    """On Windows there are no XDG/DISPLAY variables; auto must use mss.
+
+    This is the correct production routing: a Windows desktop is a real
+    display, so auto must not substitute synthetic stub frames for it.
+    """
+    _clear_session_env(monkeypatch)
+    monkeypatch.setattr("sys.platform", "win32")
+    monkeypatch.setattr("detector.capture._mss", lambda: _FakeMss())
+    capture = create_capture("auto")
+    assert isinstance(capture, MSSCapture)
+    capture.close()
+
+
+def test_create_capture_auto_windows_mss_failure_falls_back_to_stub(monkeypatch):
+    """Windows with a broken mss still falls back to stub, with a warning."""
+    _clear_session_env(monkeypatch)
+    monkeypatch.setattr("sys.platform", "win32")
+
+    def _broken():
+        raise RuntimeError("no display")
+
+    monkeypatch.setattr("detector.capture._mss", _broken)
     capture = create_capture("auto")
     assert isinstance(capture, StubCapture)

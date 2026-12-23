@@ -151,13 +151,14 @@ def test_prompt_disappearance_invalidates_event():
     assert detector._processor.get_active() is None, "Prompt disappearance should invalidate event"
 
 
-def test_confidence_scoring_range():
+def test_confidence_scoring_range(tmp_path):
     """Confidence must always be within [0, 1]."""
     present_frame = make_banner_frame(present=True)
     absent_frame = make_banner_frame(present=False)
     template_gray = make_template_from_frame(present_frame, BANNER_RECT)
-    template_path = "/tmp/poc_test_template4.png"
-    cv2.imwrite(template_path, template_gray)
+    template_path = tmp_path / "template.png"
+    assert cv2.imwrite(str(template_path), template_gray)
+    assert template_path.exists()
 
     capture = StubCapture(size=(1920, 1080))
     capture.push_frame(present_frame)
