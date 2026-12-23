@@ -131,3 +131,47 @@ def test_confidence_update_on_redetection():
         now=now + 0.2,
     )
     assert proc.get_active().confidence >= first_conf
+
+
+def _feed(proc, detections, step=0.2, start=0.0):
+    for i, detected in enumerate(detections):
+        proc.process(
+            detected=detected,
+            confidence=0.9 if detected else 0.0,
+            template_confidence=0.9 if detected else 0.0,
+            ocr_confidence=None,
+            location=(100, 100) if detected else None,
+            frame_size=(1920, 1080),
+            now=start + i * step,
+        )
+
+
+def test_suppressed_detections_counter_counts_cooldown_suppression():
+    """A re-detection inside the dedup cooldown must be counted, not silent."""
+    proc = EventProcessor(
+        dedup_window_seconds=30.0, disappearance_frames=3, max_event_age_seconds=300.0
+    )
+    _feed(proc, [True, False, False, False, True])
+    assert len(proc.get_history()) == 1
+    assert proc.get_active() is None  # expired by disappearance
+    assert proc.status_summary()["suppressed_detections"] == 1
+
+
+def test_suppressed_detections_counter_counts_max_age_suppression():
+    proc = EventProcessor(
+        dedup_window_seconds=30.0, disappearance_frames=3, max_event_age_seconds=1.0
+    )
+    _feed(proc, [True, True, True, True], step=0.6)  # ages past 1.0s while visible
+    assert len(proc.get_history()) == 1
+    assert proc.status_summary()["suppressed_detections"] >= 1
+
+
+def test_genuinely_new_prompt_after_cooldown_emits_new_event():
+    proc = EventProcessor(
+        dedup_window_seconds=3.0, disappearance_frames=2, max_event_age_seconds=300.0
+    )
+    _feed(proc, [True, False, False], step=1.0)  # expiry at t=2.0, cooldown until 5.0
+    assert proc.get_active() is None
+    _feed(proc, [True], step=1.0, start=6.0)  # after cooldown: a genuinely new prompt
+    assert proc.get_active() is not None
+    assert len(proc.get_history()) == 2

@@ -9,9 +9,13 @@ It does **not** prove live-game behaviour: capture timing, display mode,
 and resolution scaling are not exercised here.
 
 Frames are processed in deterministic chronological order (file name by
-default, or file modification time with ``--order mtime``) at an explicit
-replay rate (``--fps``). Synthetic timestamps are ``index / fps``, so
-replay results are reproducible for a given directory and rate.
+default, or file modification time with ``--order mtime``). With the
+default ``--timing fixed-fps``, synthetic timestamps are ``index / fps``,
+so replay results are reproducible for a given directory and rate.
+``--timing filename`` instead uses the capture timestamps encoded in
+``YYYYMMDD_HHMMSS_mmm`` file names as elapsed seconds from the first
+frame, preserving real capture intervals (a 7-frame gap at 5 fps becomes
+1.4 s synthetic vs. the true interval, e.g. 11.111 s).
 
 Exit codes: 0 = replay completed, 2 = setup error (missing directory,
 no readable images, missing template).
@@ -22,7 +26,9 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import sys
+from datetime import datetime
 
 import cv2
 
@@ -30,6 +36,24 @@ from detector.events import EventProcessor
 from detector.matching import OCRMatcher, TemplateMatcher, combine_confidence
 
 IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".bmp", ".webp"}
+
+# Capture timestamps encoded in file names, e.g. ``20261223_161020_926.png``
+# (YYYYMMDD_HHMMSS_mmm). An optional suffix after the milliseconds is allowed.
+_FILENAME_TIMESTAMP = re.compile(
+    r"^(\d{4})(\d{2})(\d{2})_(\d{2})(\d{2})(\d{2})_(\d{3})(?:[_-].*)?$"
+)
+
+
+def parse_filename_timestamp(name: str) -> datetime | None:
+    """Parse a ``YYYYMMDD_HHMMSS_mmm`` timestamp from a file name, or None."""
+    match = _FILENAME_TIMESTAMP.match(os.path.splitext(name)[0])
+    if not match:
+        return None
+    year, month, day, hour, minute, second, millis = (int(g) for g in match.groups())
+    try:
+        return datetime(year, month, day, hour, minute, second, millis * 1000)
+    except ValueError:
+        return None
 
 
 def collect_frames(directory: str, order: str = "name") -> list[str]:
@@ -66,16 +90,45 @@ def run_replay(
     ocr_lang: str = "eng",
     order: str = "name",
     labels: dict[str, bool] | None = None,
+    timing: str = "fixed-fps",
 ) -> dict:
     """Run the production matching/event pipeline over captured images.
 
     Returns a dict with per-frame results and a summary. Frames whose
     label is unknown (not in ``labels``) are excluded from the confusion
     counts; a ``labelled`` flag records this per frame.
+
+    ``timing="fixed-fps"`` assigns synthetic timestamps ``index / fps``
+    (the historical behaviour). ``timing="filename"`` uses the capture
+    timestamps encoded in file names (``YYYYMMDD_HHMMSS_mmm``) as elapsed
+    seconds from the first frame, preserving real capture intervals
+    instead of compressing them. Fixed-FPS replay stays available for
+    controlled comparisons; filename timing is the faithful mode for
+    real captures.
     """
     if fps <= 0:
         raise ValueError("fps must be positive")
+    if timing not in ("fixed-fps", "filename"):
+        raise ValueError(f"unknown timing mode: {timing!r}")
     names = collect_frames(directory, order=order)
+    timestamps: list[float] = []
+    first_dt: datetime | None = None
+    last_dt: datetime | None = None
+    if timing == "filename":
+        parsed: list[tuple[datetime, str]] = []
+        for name in names:
+            stamp = parse_filename_timestamp(name)
+            if stamp is None:
+                raise ValueError(
+                    f"timing='filename' requires YYYYMMDD_HHMMSS_mmm file "
+                    f"names; cannot parse timestamp from {name!r}"
+                )
+            parsed.append((stamp, name))
+        parsed.sort(key=lambda item: (item[0], item[1]))
+        names = [name for _, name in parsed]
+        first_dt = parsed[0][0]
+        last_dt = parsed[-1][0]
+        timestamps = [(stamp - first_dt).total_seconds() for stamp, _ in parsed]
     matcher = TemplateMatcher(template_path, threshold=threshold, scale=scale)
     ocr = OCRMatcher(keyword=ocr_keyword, lang=ocr_lang)
     processor = EventProcessor(
@@ -103,7 +156,7 @@ def run_replay(
         confidence = combine_confidence(template_conf, ocr_conf)
         positive = bool(detected and confidence >= confidence_min)
 
-        now = index / fps
+        now = timestamps[index] if timing == "filename" else index / fps
         event = processor.process(
             detected=positive,
             confidence=confidence,
@@ -143,12 +196,16 @@ def run_replay(
     # Flush the lifecycle the same way live shutdown does: a prompt still
     # visible at the end of the replay expires rather than leaking state.
     if frames:
-        processor.invalidate_all(frames[-1]["timestamp"] + 1.0 / fps)
+        flush_offset = 1.0 / fps if timing == "fixed-fps" else 1.0
+        processor.invalidate_all(frames[-1]["timestamp"] + flush_offset)
     history = processor.get_history()
     status = processor.status_summary()
     summary = {
         "frames": len(frames),
         "fps": fps,
+        "timing": timing,
+        "start_timestamp": first_dt.isoformat() if first_dt is not None else None,
+        "end_timestamp": last_dt.isoformat() if last_dt is not None else None,
         "template_matches": template_matches,
         "events_emitted": len(history),
         "events_expired": sum(1 for e in history if e.status == "expired"),
@@ -181,6 +238,13 @@ def build_arg_parser() -> argparse.ArgumentParser:
     p.add_argument("--disappear-frames", type=int, default=3, help="Consecutive absent frames to invalidate")
     p.add_argument("--max-age", type=float, default=300.0, help="Maximum event age in seconds before expiry")
     p.add_argument("--order", choices=("name", "mtime"), default="name", help="Chronological ordering")
+    p.add_argument(
+        "--timing",
+        choices=("fixed-fps", "filename"),
+        default="fixed-fps",
+        help="fixed-fps: synthetic timestamps index/fps; filename: use "
+        "YYYYMMDD_HHMMSS_mmm capture timestamps encoded in file names",
+    )
     p.add_argument("--labels", default=None, help="JSON file mapping file name -> true/false ground truth")
     p.add_argument("--ocr-keyword", default="Match Found", help="OCR keyword to confirm")
     p.add_argument("--ocr-lang", default="eng", help="OCR language")
@@ -221,6 +285,7 @@ def main(argv=None) -> int:
             ocr_lang=args.ocr_lang,
             order=args.order,
             labels=labels,
+            timing=args.timing,
         )
     except (FileNotFoundError, ValueError) as exc:
         print(f"[replay] cannot start: {exc}", file=sys.stderr)

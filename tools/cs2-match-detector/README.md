@@ -118,7 +118,11 @@ python replay.py --dir ./captured-frames --template match_found_template.png \
 ```
 
 Replay uses the production matching + event pipeline in deterministic
-file-name order with synthetic timestamps (`index / fps`). It is not
+file-name order with synthetic timestamps (`index / fps`). With
+`--timing filename`, timestamps are taken from `YYYYMMDD_HHMMSS_mmm`
+file names instead, preserving real capture intervals (a 7-frame gap
+at 5 fps is 1.4 s synthetic vs. the true 11.111 s for the owner's two
+validated positives) — the faithful mode for real captures. It is not
 live-game validation. Captured images and templates are local only —
 do not commit them.
 

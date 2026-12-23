@@ -226,5 +226,6 @@ class EventProcessor:
             "active_confidence": active.confidence if active else 0.0,
             "absent_frames": self._absent_frames,
             "suppressed": self._suppressed_event is not None,
+            "suppressed_detections": self._suppressed_detections,
             "cooldown_until": self._cooldown_until,
         }
