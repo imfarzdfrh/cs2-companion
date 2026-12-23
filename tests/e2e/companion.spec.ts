@@ -6,6 +6,7 @@ import {
   fulfillJson,
   mockAppData,
   mockSessionUser,
+  sampleStats,
 } from './support/mocks'
 
 test('authenticated navigation, theme persistence and server-backed favorites', async ({ page }) => {
@@ -229,4 +230,82 @@ test('welcome with a trailing slash remains outside the dashboard shell', async 
   await expect(page.getByRole('navigation', { name: 'Main navigation' })).toHaveCount(0)
   await expect(page.getByRole('link', { name: 'Continue with Steam' })).toBeVisible()
   await expectNoDemoText(page)
+})
+
+test('FACEIT level badge shows only a centered level number with dynamic tier colors', async ({ page }) => {
+  test.setTimeout(120_000)
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await mockSessionUser(page, aliceProfile)
+  await mockAppData(page)
+  let currentLevel: unknown = 1
+  await page.route('**/v1/stats', (route) => fulfillJson(route, 200, { ...sampleStats, level: currentLevel }))
+
+  const expectedColors: Record<number, string> = {
+    1: '#E5E7EB',
+    2: '#35C76B',
+    3: '#35C76B',
+    4: '#EAC34C',
+    5: '#EAC34C',
+    6: '#EAC34C',
+    7: '#EAC34C',
+    8: '#EF4444',
+    9: '#EF4444',
+    10: '#EF4444',
+  }
+  const toRgb = (hex: string) => {
+    const n = parseInt(hex.slice(1), 16)
+    return `rgb(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255})`
+  }
+  const badge = page.locator('.rank-display')
+  const emblem = page.locator('.rank-emblem')
+  const number = page.locator('.rank-level strong')
+
+  const assertBadge = async (label: string, expectedText: string, hex: string) => {
+    await expect(number).toHaveText(expectedText)
+    await expect(page.locator('.rank-level small')).toHaveCount(0)
+    await expect(page.locator('.rank-level > span')).toHaveCount(0)
+    await expect(number).toHaveCSS('color', toRgb(hex))
+    await expect(badge).toHaveCSS('--rank-level-color', hex)
+    await expect(page.locator('.rank-ring')).toHaveCSS('animation-name', 'none')
+    const geometry = await page.evaluate(() => {
+      const rect = (selector: string) => document.querySelector(selector)!.getBoundingClientRect()
+      const e = rect('.rank-emblem')
+      const n = rect('.rank-level strong')
+      return {
+        dx: Math.abs(n.x + n.width / 2 - (e.x + e.width / 2)),
+        dy: Math.abs(n.y + n.height / 2 - (e.y + e.height / 2)),
+        fits: n.width <= e.width - 8 && n.height <= e.height - 8,
+        overflow: document.documentElement.scrollWidth > document.documentElement.clientWidth,
+      }
+    })
+    expect(geometry.dx, `${label} horizontal centering`).toBeLessThan(1)
+    expect(geometry.dy, `${label} vertical centering`).toBeLessThan(1)
+    expect(geometry.fits, `${label} number fits inside emblem`).toBe(true)
+    expect(geometry.overflow, `${label} no horizontal overflow`).toBe(false)
+  }
+
+  for (let level = 1; level <= 10; level++) {
+    currentLevel = level
+    await page.goto('/')
+    await assertBadge(`level ${level}`, String(level), expectedColors[level]!)
+    await expect(page.locator('.rank-scale-labels b')).toHaveText(`LEVEL ${level} / 10`)
+    await expect(page.locator('.rank-segments .filled')).toHaveCount(level)
+  }
+
+  currentLevel = 10
+  for (const width of [320, 375, 430]) {
+    await page.setViewportSize({ width, height: 844 })
+    await page.goto('/')
+    await assertBadge(`level 10 at ${width}px`, '10', expectedColors[10]!)
+  }
+
+  for (const invalid of [null, 0, 11, -1, 2.5, '8']) {
+    currentLevel = invalid
+    await page.setViewportSize({ width: 390, height: 844 })
+    await page.goto('/')
+    await assertBadge(`invalid level ${String(invalid)}`, '—', '#94A3B8')
+    await expect(page.locator('.rank-scale-labels b')).toHaveText('LEVEL UNAVAILABLE')
+    await expect(emblem).toHaveClass(/rank-unavailable/)
+  }
 })

@@ -48,19 +48,11 @@ button {
 .rank-top {
   font-size: 12px;
 }
-.rank-level small {
-  font-size: 11px;
-  font-weight: var(--cs2-weight-navigation);
-  letter-spacing: 0.12em;
-}
 .rank-level strong {
   font-size: clamp(44px, 14vw, 58px);
   font-weight: var(--cs2-weight-faceit);
   letter-spacing: -0.035em;
   font-variant-numeric: lining-nums tabular-nums;
-}
-.rank-level > span {
-  font-weight: var(--cs2-weight-faceit);
 }
 .rank-value > span {
   font-size: 14px;
