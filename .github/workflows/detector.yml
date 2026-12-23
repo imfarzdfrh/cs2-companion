@@ -53,9 +53,21 @@ jobs:
       - name: "Tests: event processor"
         working-directory: tools/cs2-match-detector
         run: python -m pytest tests/test_event_processor.py -q
-      - name: "Tests: positive detection"
+      - name: "Tests: positive detection (banner)"
         working-directory: tools/cs2-match-detector
-        run: python -m pytest tests/test_positive_detection.py -q
+        run: python -m pytest tests/test_positive_detection.py::test_detects_present_banner -q
+      - name: "Tests: positive detection (stub event)"
+        working-directory: tools/cs2-match-detector
+        run: python -m pytest tests/test_positive_detection.py::test_stub_capture_emits_event_on_match_present -q
+      - name: "Tests: positive detection (one event)"
+        working-directory: tools/cs2-match-detector
+        run: python -m pytest tests/test_positive_detection.py::test_one_event_per_pending_prompt -q
+      - name: "Tests: positive detection (disappearance)"
+        working-directory: tools/cs2-match-detector
+        run: python -m pytest tests/test_positive_detection.py::test_prompt_disappearance_invalidates_event -q
+      - name: "Tests: positive detection (confidence range)"
+        working-directory: tools/cs2-match-detector
+        run: python -m pytest tests/test_positive_detection.py::test_confidence_scoring_range -q
       - name: "Tests: negative detection"
         working-directory: tools/cs2-match-detector
         run: python -m pytest tests/test_negative_detection.py -q
