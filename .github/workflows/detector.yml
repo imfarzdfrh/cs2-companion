@@ -58,7 +58,20 @@ jobs:
         run: python -m pytest tests/test_positive_detection.py::test_detects_present_banner -q
       - name: "Tests: positive detection (stub event)"
         working-directory: tools/cs2-match-detector
-        run: python -m pytest tests/test_positive_detection.py::test_stub_capture_emits_event_on_match_present -q
+        shell: bash
+        run: |
+          # Surface pytest failures as annotations (retrievable via the Checks
+          # API even when raw job logs are not) and exit with pytest's status.
+          set +e
+          python -m pytest tests/test_positive_detection.py::test_stub_capture_emits_event_on_match_present -q 2>&1 | tee pytest-output.txt
+          status=${PIPESTATUS[0]}
+          grep -E "^(FAILED|ERROR)" pytest-output.txt | while IFS= read -r line; do
+            echo "::error::$line"
+          done
+          grep -E "^E " pytest-output.txt | tail -20 | while IFS= read -r line; do
+            echo "::error::${line#E }"
+          done
+          exit $status
       - name: "Tests: positive detection (one event)"
         working-directory: tools/cs2-match-detector
         run: python -m pytest tests/test_positive_detection.py::test_one_event_per_pending_prompt -q
