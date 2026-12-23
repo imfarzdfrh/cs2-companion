@@ -55,7 +55,7 @@ python -m detector \
 Run the automated tests first, on the same PC:
 
 ```bash
-pytest tests/ -v   # expect 60 passed; synthetic frames only
+pytest tests/ -v   # expect 84 passed; synthetic frames only
 ```
 
 Omit `--region` for full-screen capture (recommended for the first run).
@@ -84,7 +84,7 @@ python3.14 -m venv .venv
 source .venv/bin/activate
 pip install --upgrade pip
 pip install -r requirements.txt
-pytest tests/ -v   # expect 60 passed (mocked portal tests only)
+pytest tests/ -v   # expect 84 passed (mocked portal tests only)
 
 # 3. Confirm the session is Wayland and the portal is reachable
 echo $XDG_SESSION_TYPE $WAYLAND_DISPLAY   # expect: wayland wayland-1 (or similar)

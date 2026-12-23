@@ -88,6 +88,11 @@ class TemplateMatcher:
     def has_template(self) -> bool:
         return self._template is not None
 
+    @property
+    def template_size(self) -> Optional[tuple[int, int]]:
+        """(width, height) of the loaded template after scaling, or None."""
+        return self._template_size
+
     def match(self, gray_frame: np.ndarray) -> tuple[float, Optional[tuple[int, int]]]:
         """Return (best_score, top_left_location) or (0.0, None)."""
         if self._template is None:

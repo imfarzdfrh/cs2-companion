@@ -96,6 +96,9 @@ class EventProcessor:
         self._cooldown_until: float = 0.0
         self._absent_frames = 0
         self._counter = 0
+        # Detections that were suppressed (max-age suppression or dedup
+        # cooldown) instead of emitting a new event. Counted per frame.
+        self._suppressed_detections = 0
 
     def _log(self, event: MatchEvent) -> None:
         if not self.event_log_dir:
@@ -155,10 +158,12 @@ class EventProcessor:
             if self._suppressed_event is not None:
                 # Same prompt still visible after a max-age expiry: never
                 # re-emit it as a new event.
+                self._suppressed_detections += 1
                 return None
             if now < self._cooldown_until:
                 # Re-detection inside the dedup cooldown after an expiry:
                 # suppress until the cooldown deadline passes.
+                self._suppressed_detections += 1
                 return None
             if self._active_event is not None:
                 self._active_event.update_seen(now, confidence)

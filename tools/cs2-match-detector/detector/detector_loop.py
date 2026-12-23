@@ -3,16 +3,25 @@
 Runs a bounded number of frames or indefinitely. Designed to be run as a
 standalone script on the user's gaming PC. Detection only — no synthetic
 input, no memory access.
+
+Every run produces a session summary (printed on graceful shutdown and,
+when a log directory is configured, persisted as JSON) even when zero
+events were detected. See ``MatchDetector._build_summary``.
 """
 
 from __future__ import annotations
 
 import argparse
+import json
+import os
 import signal
+from collections import deque
 from dataclasses import asdict
+from datetime import datetime, timezone
 import sys
 import threading
 import time
+import uuid
 from typing import Callable, Optional
 
 
@@ -20,13 +29,17 @@ from .capture import CaptureFrame, create_capture
 from .config import DetectorConfig
 from .events import EventProcessor, MatchEvent
 from .matching import OCRMatcher, TemplateMatcher, combine_confidence
-from .monitor import ResourceMonitor, format_sample
+from .monitor import ResourceMonitor, ResourceSample, format_sample
 
 # Consecutive capture failures tolerated before run_forever gives up.
 # A single transient failure (display lock, compositor hiccup) must not
 # kill the loop; a persistently broken capture backend must not spin
 # forever either.
 MAX_CONSECUTIVE_CAPTURE_FAILURES = 10
+
+# Rotate session.log when it grows past this size so append-only logging
+# across runs stays bounded.
+SESSION_LOG_MAX_BYTES = 5 * 1024 * 1024
 
 
 class MatchDetector:
@@ -67,6 +80,23 @@ class MatchDetector:
         self._last_active_event: Optional[MatchEvent] = None
         self._closed = False
 
+        # --- session observability ---
+        self._session_id = uuid.uuid4().hex
+        self._session_started_at = time.monotonic()
+        self._session_started_wall = datetime.now(timezone.utc).isoformat()
+        self._session_active = False  # set on the first capture attempt
+        self._summary_emitted = False
+        self._shutdown_reason = "closed"
+        self._frames_captured = 0
+        self._template_matches = 0
+        self._capture_errors = 0
+        self._processing_errors = 0
+        self._resource_samples: deque[ResourceSample] = deque(maxlen=1000)
+        self._log_available = False
+        self._log_warning_reported = False
+        if self.config.event_log_dir:
+            self._prepare_log_dir()
+
     # ------------------------------------------------------------------ setup
     def set_event_callback(self, cb: Callable[[MatchEvent], None]) -> None:
         self._on_event = cb
@@ -78,7 +108,11 @@ class MatchDetector:
         return self._capture.list_monitors()
 
     def close(self) -> None:
-        """Release capture resources and invalidate any active event. Idempotent."""
+        """Release capture resources and invalidate any active event. Idempotent.
+
+        Emits the session summary exactly once, when the session actually
+        ran (``--list-monitors`` and other no-capture uses stay quiet).
+        """
         if self._closed:
             return
         self._closed = True
@@ -96,15 +130,33 @@ class MatchDetector:
             self._capture.close()
         except Exception:
             pass
+        if self._session_active and not self._summary_emitted:
+            self._summary_emitted = True
+            try:
+                self._resource_samples.append(self._resource_monitor.sample())
+            except Exception:  # pragma: no cover - summary must not crash shutdown
+                pass
+            self._emit_summary()
 
     def stop(self) -> None:
         """Ask a running run_forever loop to exit after its current frame."""
         self._running = False
+        if self._shutdown_reason == "closed":
+            self._shutdown_reason = "stopped"
 
     # ------------------------------------------------------------------ core
+    def _capture_once(self) -> CaptureFrame:
+        """Capture one frame; counts successes and marks the session active."""
+        self._session_active = True
+        frame = self._capture.capture(region=self.config.capture_region)
+        self._frames_captured += 1
+        return frame
+
     def _process_frame(self, frame: CaptureFrame) -> Optional[MatchEvent]:
         gray = frame.grayscale()
         detected, template_conf, location = self._matcher.detect(gray)
+        if detected:
+            self._template_matches += 1
         # OCR is a confirmation signal only: running tesseract over every
         # frame (including frames with no template hit) dominates CPU.
         # Only spend it when the template actually fired.
@@ -131,13 +183,19 @@ class MatchDetector:
         if event is not None and event.status == "active":
             if previous is not None and previous.event_id != event.event_id and self._on_expire:
                 self._on_expire(previous)
+                self._append_session_log(f"EXPIRE {previous.event_id}")
             if self._on_event and self._last_active_id != event.event_id:
                 self._on_event(event)
+                self._append_session_log(
+                    f"EVENT {event.event_id} conf={event.confidence:.2f} "
+                    f"tmpl={event.template_confidence:.2f} ocr={event.ocr_confidence}"
+                )
             self._last_active_id = event.event_id
             self._last_active_event = event
         elif previous is not None:
             if self._on_expire:
                 self._on_expire(previous)
+                self._append_session_log(f"EXPIRE {previous.event_id}")
             self._last_active_id = None
             self._last_active_event = None
 
@@ -145,21 +203,21 @@ class MatchDetector:
         interval = self.config.resource_report_interval_frames
         if interval and interval > 0 and self._frame_count % interval == 0:
             self._last_resource_sample = self._resource_monitor.sample()
+            self._resource_samples.append(self._last_resource_sample)
         return event
 
     def run_once(self) -> Optional[MatchEvent]:
         """Capture and process a single frame. Returns active event or None."""
-        frame = self._capture.capture(region=self.config.capture_region)
-        return self._process_frame(frame)
+        return self._process_frame(self._capture_once())
 
     def run_forever(
         self, fps: Optional[float] = None, max_frames: Optional[int] = None
     ) -> int:
         """Run the detection loop until interrupted (Ctrl+C) or stopped.
 
-        Transient capture failures are logged to stderr and retried; the
-        loop gives up after ``MAX_CONSECUTIVE_CAPTURE_FAILURES`` failures
-        in a row. Returns the number of successfully processed frames.
+        Transient capture/processing failures are logged to stderr and
+        retried; the loop gives up after ``MAX_CONSECUTIVE_CAPTURE_FAILURES``
+        failures in a row. Returns the number of successfully processed frames.
         """
         fps = fps or self.config.fps
         period = 1.0 / fps
@@ -171,6 +229,8 @@ class MatchDetector:
 
         def _handle_signal(signum, frame):
             self._running = False
+            if self._shutdown_reason == "closed":
+                self._shutdown_reason = "signal"
 
         if threading.current_thread() is threading.main_thread():
             for sig in (signal.SIGINT, signal.SIGTERM):
@@ -183,32 +243,60 @@ class MatchDetector:
             while self._running and (max_frames is None or processed < max_frames):
                 loop_start = time.monotonic()
                 try:
-                    self.run_once()
+                    frame = self._capture_once()
                 except Exception as exc:  # noqa: BLE001 - capture backends raise broadly
+                    self._capture_errors += 1
                     consecutive_failures += 1
                     print(
                         f"[detector] capture failure "
                         f"{consecutive_failures}/{MAX_CONSECUTIVE_CAPTURE_FAILURES}: {exc!r}",
                         file=sys.stderr,
                     )
+                    self._append_session_log(
+                        f"WARNING capture failure {consecutive_failures}/"
+                        f"{MAX_CONSECUTIVE_CAPTURE_FAILURES}: {exc!r}"
+                    )
                     if consecutive_failures >= MAX_CONSECUTIVE_CAPTURE_FAILURES:
                         print(
                             "[detector] giving up after consecutive capture failures",
                             file=sys.stderr,
                         )
+                        self._shutdown_reason = "capture_failures"
                         break
                 else:
-                    consecutive_failures = 0
-                    processed += 1
-                    if (
-                        self.config.resource_report_interval_frames
-                        and self._last_resource_sample is not None
-                        and self._frame_count % self.config.resource_report_interval_frames == 0
-                    ):
+                    try:
+                        self._process_frame(frame)
+                    except Exception as exc:  # noqa: BLE001 - processing may raise broadly
+                        self._processing_errors += 1
+                        consecutive_failures += 1
                         print(
-                            f"[detector] resource {format_sample(self._last_resource_sample)}",
+                            f"[detector] processing failure "
+                            f"{consecutive_failures}/{MAX_CONSECUTIVE_CAPTURE_FAILURES}: {exc!r}",
                             file=sys.stderr,
                         )
+                        self._append_session_log(
+                            f"ERROR processing failure {consecutive_failures}/"
+                            f"{MAX_CONSECUTIVE_CAPTURE_FAILURES}: {exc!r}"
+                        )
+                        if consecutive_failures >= MAX_CONSECUTIVE_CAPTURE_FAILURES:
+                            print(
+                                "[detector] giving up after consecutive processing failures",
+                                file=sys.stderr,
+                            )
+                            self._shutdown_reason = "processing_failures"
+                            break
+                    else:
+                        consecutive_failures = 0
+                        processed += 1
+                        if (
+                            self.config.resource_report_interval_frames
+                            and self._last_resource_sample is not None
+                            and self._frame_count % self.config.resource_report_interval_frames == 0
+                        ):
+                            print(
+                                f"[detector] resource {format_sample(self._last_resource_sample)}",
+                                file=sys.stderr,
+                            )
                 elapsed = time.monotonic() - loop_start
                 sleep_for = max(0.0, period - elapsed)
                 if sleep_for > 0:
@@ -220,6 +308,11 @@ class MatchDetector:
                     signal.signal(sig, handler)  # type: ignore[arg-type]
                 except (ValueError, OSError):
                     pass
+            if self._shutdown_reason == "closed":
+                if max_frames is not None and processed >= max_frames:
+                    self._shutdown_reason = "completed"
+                else:
+                    self._shutdown_reason = "stopped"
             self.close()
         return processed
 
@@ -231,15 +324,20 @@ class MatchDetector:
         for _ in range(num_frames):
             results.append(self.run_once())
             time.sleep(period)
+        if self._shutdown_reason == "closed":
+            self._shutdown_reason = "completed"
         return results
 
     def status(self) -> dict:
         proc = self._processor.status_summary()
         return {
+            "session_id": self._session_id,
+            "shutdown_reason": self._shutdown_reason,
             "running": self._running,
             "frames_processed": self._frame_count,
             "uptime_seconds": time.monotonic() - self._started_at if self._started_at else 0.0,
             "template_loaded": self._matcher.has_template(),
+            "template_size": self._matcher.template_size,
             "ocr_available": self._ocr.is_available(),
             "resource": (
                 asdict(self._last_resource_sample)
@@ -248,6 +346,191 @@ class MatchDetector:
             ),
             **proc,
         }
+
+    # ------------------------------------------------------------ session log
+    def _prepare_log_dir(self) -> None:
+        """Create the log directory eagerly and record session start.
+
+        Previously the directory was only created lazily on the first event
+        write, so a session with zero events left no files at all.
+        """
+        log_dir = self.config.event_log_dir
+        if not log_dir:
+            return
+        try:
+            os.makedirs(log_dir, exist_ok=True)
+            session_log = os.path.join(log_dir, "session.log")
+            try:
+                if (
+                    os.path.exists(session_log)
+                    and os.path.getsize(session_log) > SESSION_LOG_MAX_BYTES
+                ):
+                    rotated = os.path.join(
+                        log_dir, f"session.{int(time.time())}.log"
+                    )
+                    os.replace(session_log, rotated)
+            except OSError:
+                pass  # Rotation is best-effort; logging continues regardless.
+            self._log_available = True
+            self._append_session_log(
+                f"SESSION START backend={self.config.capture_backend} "
+                f"fps={self.config.fps} template={self.config.template_path} "
+                f"template_size={self._matcher.template_size}"
+            )
+        except Exception as exc:  # noqa: BLE001 - logging must not break detection
+            self._log_available = False
+            print(
+                f"[detector] WARNING: cannot create log directory "
+                f"{log_dir!r} ({exc}); continuing without persistent logs.",
+                file=sys.stderr,
+            )
+
+    def _append_session_log(self, message: str) -> None:
+        """Append one timestamped line to session.log (open/write/close).
+
+        Failures are reported once to stderr and never raise: logging
+        must not break detection.
+        """
+        if not self._log_available or not self.config.event_log_dir:
+            return
+        try:
+            stamp = datetime.now(timezone.utc).isoformat()
+            path = os.path.join(self.config.event_log_dir, "session.log")
+            with open(path, "a", encoding="utf-8") as fh:
+                fh.write(
+                    f"[{stamp}] [session {self._session_id[:8]}] {message}\n"
+                )
+                fh.flush()
+        except Exception as exc:  # noqa: BLE001 - see docstring
+            if not self._log_warning_reported:
+                self._log_warning_reported = True
+                print(
+                    f"[detector] WARNING: session log write failed ({exc}); "
+                    "continuing without persistent session log.",
+                    file=sys.stderr,
+                )
+            self._log_available = False
+
+    # --------------------------------------------------------- session summary
+    def _config_summary(self) -> dict:
+        # str() conversions keep the JSON summary serializable even when
+        # callers pass pathlib.Path values for template_path / event_log_dir.
+        return {
+            "fps": self.config.fps,
+            "capture_backend": self.config.capture_backend,
+            "capture_region": self.config.capture_region,
+            "monitor": self.config.monitor,
+            "template_path": str(self.config.template_path)
+            if self.config.template_path is not None
+            else None,
+            "match_threshold": self.config.match_threshold,
+            "match_scale": self.config.match_scale,
+            "ocr_lang": self.config.ocr_lang,
+            "ocr_keyword": self.config.ocr_keyword,
+            "confidence_min": self.config.confidence_min,
+            "dedup_window_seconds": self.config.dedup_window_seconds,
+            "disappearance_frames": self.config.disappearance_frames,
+            "max_event_age_seconds": self.config.max_event_age_seconds,
+            "resource_report_interval_frames": self.config.resource_report_interval_frames,
+            "event_log_dir": str(self.config.event_log_dir)
+            if self.config.event_log_dir is not None
+            else None,
+        }
+
+    def _build_summary(self) -> dict:
+        ended = time.monotonic()
+        elapsed = max(0.0, ended - self._session_started_at)
+        history = self._processor.get_history()
+        cpu_vals = [
+            s.cpu_percent for s in self._resource_samples if s.cpu_percent is not None
+        ]
+        rss_vals = [s.rss_mb for s in self._resource_samples if s.rss_mb is not None]
+        return {
+            "session_id": self._session_id,
+            "started_at": self._session_started_wall,
+            "ended_at": datetime.now(timezone.utc).isoformat(),
+            "elapsed_seconds": round(elapsed, 3),
+            "shutdown_reason": self._shutdown_reason,
+            "capture_backend": self.config.capture_backend,
+            "capture_class": type(self._capture).__name__,
+            "configured_fps": self.config.fps,
+            "effective_fps": round(self._frame_count / elapsed, 3) if elapsed > 0 else 0.0,
+            "frames_captured": self._frames_captured,
+            "frames_processed": self._frame_count,
+            "template_matches": self._template_matches,
+            "events_emitted": len(history),
+            "events_expired": sum(1 for e in history if e.status == "expired"),
+            "suppressed_duplicates": self._processor.status_summary().get(
+                "suppressed_detections", 0
+            ),
+            "capture_errors": self._capture_errors,
+            "processing_errors": self._processing_errors,
+            "resource": {
+                "backend": self._resource_samples[0].backend
+                if self._resource_samples
+                else None,
+                "samples": len(self._resource_samples),
+                "avg_cpu_percent": round(sum(cpu_vals) / len(cpu_vals), 2)
+                if cpu_vals
+                else None,
+                "peak_cpu_percent": round(max(cpu_vals), 2) if cpu_vals else None,
+                "avg_rss_mb": round(sum(rss_vals) / len(rss_vals), 2)
+                if rss_vals
+                else None,
+                "peak_rss_mb": round(max(rss_vals), 2) if rss_vals else None,
+            },
+            "config": self._config_summary(),
+            "template_size": self._matcher.template_size,
+        }
+
+    def _emit_summary(self) -> None:
+        """Print the session summary and persist it as JSON when configured."""
+        summary = self._build_summary()
+        resource = summary["resource"]
+
+        def _num(value: Optional[float]) -> str:
+            return f"{value:.2f}" if value is not None else "n/a"
+
+        print(
+            f"[SUMMARY] session={summary['session_id']} "
+            f"backend={summary['capture_class']} "
+            f"elapsed={summary['elapsed_seconds']:.3f}s "
+            f"fps={summary['effective_fps']:.2f} "
+            f"captured={summary['frames_captured']} "
+            f"processed={summary['frames_processed']} "
+            f"template_matches={summary['template_matches']} "
+            f"events={summary['events_emitted']} "
+            f"expired={summary['events_expired']} "
+            f"suppressed={summary['suppressed_duplicates']} "
+            f"capture_errors={summary['capture_errors']} "
+            f"processing_errors={summary['processing_errors']} "
+            f"avg_cpu={_num(resource['avg_cpu_percent'])} "
+            f"peak_cpu={_num(resource['peak_cpu_percent'])} "
+            f"avg_rss={_num(resource['avg_rss_mb'])}MB "
+            f"peak_rss={_num(resource['peak_rss_mb'])}MB "
+            f"shutdown={summary['shutdown_reason']}"
+        )
+        if self.config.event_log_dir and self._log_available:
+            try:
+                path = os.path.join(
+                    self.config.event_log_dir, f"session-{self._session_id}.json"
+                )
+                with open(path, "w", encoding="utf-8") as fh:
+                    json.dump(summary, fh, indent=2)
+                    fh.write("\n")
+                    fh.flush()
+            except Exception as exc:  # noqa: BLE001 - must not crash shutdown
+                print(
+                    f"[detector] WARNING: session summary write failed "
+                    f"({exc}); summary was printed to the terminal only.",
+                    file=sys.stderr,
+                )
+        self._append_session_log(
+            f"SESSION END elapsed={summary['elapsed_seconds']:.3f}s "
+            f"processed={summary['frames_processed']} "
+            f"events={summary['events_emitted']} "
+            f"shutdown={summary['shutdown_reason']}"
+        )
 
 
 def build_arg_parser() -> argparse.ArgumentParser:

@@ -88,6 +88,40 @@ synthetic frames for a live display. Prefer explicit `--backend wayland`
 on a Wayland gaming PC and `--backend mss` on X11/Windows. Flags left
 out fall back to the `CS2_DETECT_*` environment variables.
 
+### Session summary and logging
+
+Every run prints a one-line `[SUMMARY]` on graceful shutdown (including
+Ctrl+C) with session id, elapsed time, effective FPS, frame counters,
+template matches, events, errors, CPU/RSS aggregates, and shutdown
+reason — even when zero events were detected. With `--log-dir`, the
+directory is created eagerly at startup and receives:
+
+- `session.log` — session start/end, event transitions, capture and
+  processing warnings/errors (rotated past 5 MiB).
+- `session-<id>.json` — the machine-readable summary.
+- `events.jsonl` — one record per event creation/expiry (existing format).
+
+No screenshots are written by the detector. Resource monitoring uses
+`psutil` (Windows + Linux); CPU percent is the fraction of one core
+since the previous sample. Unavailable metrics are reported as `n/a`,
+never as fake zeros.
+
+### Offline replay
+
+Validate a template against previously captured images without touching
+a display:
+
+```bash
+python replay.py --dir ./captured-frames --template match_found_template.png \
+  --fps 5 --threshold 0.85 --confidence-min 0.80 \
+  --labels labels.json --output replay-result.json
+```
+
+Replay uses the production matching + event pipeline in deterministic
+file-name order with synthetic timestamps (`index / fps`). It is not
+live-game validation. Captured images and templates are local only —
+do not commit them.
+
 ### Wayland (GNOME/KDE) — native portal capture
 
 On pure Wayland, `mss` enumerates monitors but every frame is black.
@@ -181,7 +215,7 @@ pip install pytest
 pytest tests/ -v
 ```
 
-Tests cover (60 tests; synthetic frames only — not real-game evidence):
+Tests cover (84 tests; synthetic frames only — not real-game evidence):
 - Positive detection (banner present → event)
 - One event per pending prompt (dedup), including a prompt that stays
   visible past the max event age and flicker reappearances
