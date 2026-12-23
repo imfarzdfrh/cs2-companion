@@ -79,7 +79,10 @@ def test_migration_0004_postgres_roundtrip():
     try:
         with admin.begin() as conn:
             conn.execute(text(f'CREATE DATABASE "{dbname}"'))
-        url = str(make_url(PG_URL).set(database=dbname))
+        # str(URL) masks the password as ***; render it explicitly so the
+        # alembic subprocess can authenticate (same as test_seeded_migration).
+        url = make_url(PG_URL).set(database=dbname).render_as_string(hide_password=False)
+        assert make_url(url).database == dbname
         _alembic(url, "upgrade", "head")
         engine = create_engine(url)
         with engine.connect() as conn:
