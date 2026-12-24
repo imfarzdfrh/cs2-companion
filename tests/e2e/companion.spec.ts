@@ -439,3 +439,100 @@ test('Pro Max bottom navigation design, active states and animations', async ({ 
   await expect(page.locator('.nav-indicator')).toHaveCSS('transition-property', 'none')
   await expect(page.locator('.nav-icon').first()).toHaveCSS('transition-property', 'none')
 })
+
+test('Home recent matches uses the Pro Max cards, form strip and honest score orientation', async ({
+  page,
+}) => {
+  await mockSessionUser(page, aliceProfile)
+  await mockAppData(page, {
+    matches: [
+      { id: 'm-mirage-1', map: 'de_mirage', result: 'Victory', score: { faction1: 13, faction2: 7 }, date: 1735689600 },
+      { id: 'm-inferno-2', map: 'de_inferno', result: 'Victory', score: { faction1: 13, faction2: 9 }, date: 1735693200 },
+      { id: 'm-nuke-3', map: 'de_nuke', result: 'Defeat', score: { faction1: 11, faction2: 13 }, date: 1735696800 },
+    ],
+  })
+  await page.goto('/')
+  const heading = page.locator('.recent-matches-heading')
+  await expect(heading.locator('h2')).toHaveText('Recent matches')
+  await expect(heading.locator('h2')).toHaveCSS('text-transform', 'uppercase')
+  await expect(heading.locator('h2')).toHaveCSS('font-size', '16px')
+  await expect(heading.locator('h2')).toHaveCSS('letter-spacing', '0.96px')
+  await expect(heading.locator('a')).toHaveText('View all')
+  await expect(heading.locator('a')).toHaveCSS('color', 'rgb(242, 179, 93)')
+  await expect(heading.locator('.form-strip i')).toHaveText(['W', 'W', 'L'])
+  await expect(heading.locator('.form-strip')).toHaveAttribute(
+    'aria-label',
+    'Last 3 matches, newest first: win, win, loss'
+  )
+  const slash = await heading.locator('h2').evaluate((el) => {
+    const cs = getComputedStyle(el, '::before')
+    return [cs.width, cs.height, cs.backgroundColor, cs.transform]
+  })
+  expect(slash).toEqual(['3px', '14px', 'rgb(242, 179, 93)', 'matrix(1, 0, -0.249328, 1, 0, 0)'])
+
+  const list = page.locator('.recent-matches-list')
+  await expect(list.locator('.match-card')).toHaveCount(3)
+  const first = list.locator('.match-card').first()
+  await expect(first).toHaveAttribute('data-result', 'win')
+  await expect(first.locator('.result-badge')).toHaveText('W')
+  await expect(first.locator('.result-badge')).toHaveCSS('color', 'rgb(82, 201, 158)')
+  await expect(first.locator('.map-icon img')).toHaveAttribute('src', '/banners/mirage.webp')
+  await expect(first.locator('.match-name strong')).toHaveText('Mirage')
+  await expect(first.locator('.match-result b')).toHaveText('13 : 7')
+  await expect(first.locator('.match-result small.win')).toHaveText('Victory')
+  await expect(first.locator('.match-result .side-unknown')).toHaveText('Side unknown')
+  await expect(first.locator('.match-chevron')).toBeVisible()
+  const third = list.locator('.match-card').nth(2)
+  await expect(third).toHaveAttribute('data-result', 'loss')
+  await expect(third.locator('.result-badge')).toHaveText('L')
+  await expect(third.locator('.result-badge')).toHaveCSS('color', 'rgb(244, 130, 122)')
+  await expect(third.locator('.match-result small.loss')).toHaveText('Defeat')
+  const cardStyle = await first.evaluate((el) => {
+    const cs = getComputedStyle(el)
+    return {
+      display: cs.display,
+      columns: cs.gridTemplateColumns,
+      borderRadius: cs.borderRadius,
+      border: cs.border,
+      background: cs.backgroundColor,
+      transition: cs.transition,
+      animation: cs.animationName,
+    }
+  })
+  expect(cardStyle.display).toBe('grid')
+  expect(cardStyle.borderRadius).toBe('10px')
+  expect(cardStyle.border).toBe('1px solid rgb(42, 53, 73)')
+  expect(cardStyle.background).toBe('rgb(22, 29, 41)')
+  expect(cardStyle.transition).toContain('0.18s cubic-bezier(0.2, 0.7, 0.2, 1)')
+  expect(cardStyle.animation).toBe('none')
+
+  await first.click()
+  await expect(page).toHaveURL(/\/matches\/m-mirage-1$/)
+
+  await page.goBack()
+  await heading.locator('a').click()
+  await expect(page).toHaveURL(/\/matches$/)
+  // The separate Matches page is not restyled by the Home transfer.
+  await expect(page.locator('.recent-matches-heading')).toHaveCount(0)
+  await expect(page.locator('.result-badge')).toHaveCount(0)
+})
+
+test('Home recent matches empty and error states stay intact', async ({ page }) => {
+  await mockSessionUser(page, aliceProfile)
+  await mockAppData(page, { matches: [] })
+  await page.goto('/')
+  await expect(page.getByText('No matches recorded yet.')).toBeVisible()
+  await expect(page.locator('.recent-matches-heading .form-strip')).toHaveCount(0)
+
+  let fail = true
+  await page.route('**/v1/matches**', (route) =>
+    fail
+      ? fulfillJson(route, 503, { detail: 'Provider temporarily unavailable' })
+      : fulfillJson(route, 200, { items: [] })
+  )
+  await page.reload()
+  await expect(page.getByText('Provider temporarily unavailable')).toBeVisible()
+  fail = false
+  await page.getByRole('button', { name: 'Try again' }).click()
+  await expect(page.getByText('No matches recorded yet.')).toBeVisible()
+})

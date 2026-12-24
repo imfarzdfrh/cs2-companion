@@ -55,6 +55,23 @@ const metrics = computed(() => [
   { label: 'Win rate', value: stats.value?.winRate != null ? stats.value.winRate + '%' : null, icon: Trophy },
   { label: 'Headshots', value: stats.value?.hs != null ? stats.value.hs + '%' : null, icon: Target },
 ])
+// The newest loaded matches, in order. A match without a known result keeps
+// its place as unknown: it is neither skipped nor counted as a loss.
+const recentForm = computed(() =>
+  matches.value
+    .slice(0, 5)
+    .map((match) =>
+      match.result === 'Victory' ? 'win' : match.result === 'Defeat' ? 'loss' : 'unknown'
+    )
+)
+const showForm = computed(() => recentForm.value.some((outcome) => outcome !== 'unknown'))
+const formMarks = { win: 'W', loss: 'L', unknown: '–' }
+const formLabel = computed(() => {
+  const count = recentForm.value.length
+  const scope = count === 1 ? 'Latest match' : `Last ${count} matches, newest first`
+  const outcomes = recentForm.value.map((o) => (o === 'unknown' ? 'unknown result' : o))
+  return `${scope}: ${outcomes.join(', ')}`
+})
 onMounted(() => {
   void loadStats()
   void loadMatches()
@@ -94,10 +111,22 @@ onMounted(() => {
     </AsyncState>
 
     <p v-if="matchesUnlinked" class="empty faceit-matches-note">Link FACEIT in Profile to load your match history.</p>
-    <AsyncState v-else :loading="matchesLoading" :error="matchesError" @retry="loadMatches">
-      <div class="section-title dashboard-section"><h2>Recent matches</h2><NuxtLink to="/matches">View all <ChevronRight :size="15" /></NuxtLink></div>
-      <div class="match-list dashboard-matches">
-        <MatchRow v-for="match in matches.slice(0, 3)" :key="match.id" :match="match" />
+    <AsyncState
+      v-else
+      :loading="matchesLoading"
+      :error="matchesError"
+      title="Couldn’t load recent matches"
+      @retry="loadMatches"
+    >
+      <div class="section-title dashboard-section recent-matches-heading">
+        <h2>Recent matches</h2>
+        <span v-if="showForm" class="form-strip" role="img" :aria-label="formLabel">
+          <i v-for="(outcome, index) in recentForm" :key="index" :class="outcome">{{ formMarks[outcome] }}</i>
+        </span>
+        <NuxtLink to="/matches">View all <ChevronRight :size="15" aria-hidden="true" /></NuxtLink>
+      </div>
+      <div class="match-list dashboard-matches recent-matches-list">
+        <RecentMatchRow v-for="match in matches.slice(0, 3)" :key="match.id" :match="match" />
         <p v-if="!matches.length" class="empty">No matches recorded yet.</p>
       </div>
     </AsyncState>

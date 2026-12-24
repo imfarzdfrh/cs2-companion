@@ -1,0 +1,252 @@
+/*
+ * Home Recent Matches — transferred faithfully from the Pro Max design
+ * (arena/4dfc82ec-cs2-companion, design-system.css + typography.css).
+ * Scoped to `.recent-matches-heading` / `.recent-matches-list` on the Home
+ * dashboard; the separate Matches page and global styles stay untouched.
+ */
+.dashboard .recent-matches-heading,
+.dashboard .recent-matches-list {
+  --recent-surface: #161d29;
+  --recent-surface-2: #1e2737;
+  --recent-surface-3: #273348;
+  --recent-line: #2a3549;
+  --recent-line-strong: #3d4a63;
+  --recent-text: #eef2f7;
+  --recent-text-2: #c2cbd9;
+  --recent-muted: #96a3b8;
+  --recent-gold: #f2b35d;
+  --recent-win: #52c99e;
+  --recent-loss: #f4827a;
+  --recent-radius-sm: 4px;
+  --recent-radius-lg: 10px;
+  --recent-dur-press: 100ms;
+  --recent-dur-ui: 180ms;
+  --recent-ease: cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+:root[data-theme='light'] .dashboard .recent-matches-heading,
+:root[data-theme='light'] .dashboard .recent-matches-list {
+  --recent-surface: #ffffff;
+  --recent-surface-2: #f4f6f9;
+  --recent-surface-3: #e6e9f0;
+  --recent-line: #d6dbe4;
+  --recent-line-strong: #b6bfce;
+  --recent-text: #131a27;
+  --recent-text-2: #333f55;
+  --recent-muted: #556178;
+  --recent-gold: #855000;
+  --recent-win: #0f6a4a;
+  --recent-loss: #a9332a;
+}
+
+/* ---------- Heading, signature amber slash and form strip ---------- */
+.dashboard .recent-matches-heading {
+  flex-wrap: wrap;
+  margin: 16px 0 8px;
+}
+.dashboard .recent-matches-heading h2 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--recent-text);
+  font-size: 16px;
+  font-weight: var(--cs2-weight-section);
+  letter-spacing: 0.06em;
+  line-height: 1.16;
+  text-transform: uppercase;
+}
+.dashboard .recent-matches-heading h2::before {
+  content: '';
+  flex: none;
+  width: 3px;
+  height: 14px;
+  background: var(--recent-gold);
+  transform: skewX(-14deg);
+}
+.dashboard .recent-matches-heading a {
+  min-height: 44px;
+  gap: 2px;
+  color: var(--recent-gold);
+  font-size: 12px;
+  font-weight: var(--cs2-weight-navigation);
+}
+.recent-matches-heading .form-strip {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  margin-right: auto;
+  margin-left: 4px;
+}
+.recent-matches-heading .form-strip i {
+  display: grid;
+  place-items: center;
+  width: 1.5em; /* 18px, growing with the text */
+  height: 1.5em;
+  border-radius: 3px;
+  font-size: 12px;
+  font-style: normal;
+  font-weight: var(--cs2-weight-navigation);
+}
+.recent-matches-heading .form-strip i.win {
+  color: var(--recent-win);
+  background: color-mix(in srgb, var(--recent-win) 16%, transparent);
+}
+.recent-matches-heading .form-strip i.loss {
+  color: var(--recent-loss);
+  background: color-mix(in srgb, var(--recent-loss) 16%, transparent);
+}
+.recent-matches-heading .form-strip i.unknown {
+  border: 1px solid var(--recent-line-strong);
+  color: var(--recent-muted);
+}
+/* 320px: heading and link keep one line each; recent form drops below them. */
+@media (max-width: 355px) {
+  .dashboard .recent-matches-heading {
+    flex-wrap: wrap;
+  }
+  .dashboard .recent-matches-heading h2,
+  .dashboard .recent-matches-heading a {
+    white-space: nowrap;
+  }
+  .dashboard .recent-matches-heading .form-strip {
+    order: 1;
+    flex-basis: 100%;
+    margin: 0;
+  }
+}
+
+/* ---------- Match cards ---------- */
+.recent-matches-list {
+  display: grid;
+  gap: 8px;
+}
+.dashboard .recent-matches-list .match-row:nth-child(n) {
+  animation: none;
+}
+.recent-matches-list .match-row.match-card {
+  display: grid;
+  grid-template-columns: 24px 64px minmax(0, 1fr) 16px;
+  align-items: center;
+  gap: 10px;
+  min-height: 64px;
+  margin: 0;
+  padding: 8px;
+  border: 1px solid var(--recent-line);
+  border-radius: var(--recent-radius-lg);
+  background: var(--recent-surface);
+  box-shadow: none;
+  transition:
+    background-color var(--recent-dur-ui) var(--recent-ease),
+    border-color var(--recent-dur-ui) var(--recent-ease),
+    transform var(--recent-dur-press) var(--recent-ease);
+}
+.recent-matches-list .match-row.match-card:active {
+  background: var(--recent-surface-2);
+  transform: scale(0.99);
+}
+@media (hover: hover) and (pointer: fine) {
+  .recent-matches-list .match-row.match-card:hover {
+    transform: none;
+    border-color: var(--recent-line-strong);
+    background: var(--recent-surface-2);
+  }
+}
+.recent-matches-list .match-row.match-card .result-badge {
+  display: grid;
+  place-items: center;
+  align-self: stretch;
+  border-radius: var(--recent-radius-sm);
+  background: var(--recent-surface-3);
+  color: var(--recent-muted);
+  font-size: 15px;
+  font-weight: var(--cs2-weight-score);
+}
+.recent-matches-list .match-row.match-card[data-result='win'] .result-badge {
+  background: color-mix(in srgb, var(--recent-win) 18%, transparent);
+  color: var(--recent-win);
+}
+.recent-matches-list .match-row.match-card[data-result='loss'] .result-badge {
+  background: color-mix(in srgb, var(--recent-loss) 18%, transparent);
+  color: var(--recent-loss);
+}
+.recent-matches-list .match-row.match-card .map-icon {
+  width: 64px;
+  height: 44px;
+  flex: none;
+  border: 0;
+  border-radius: var(--recent-radius-sm);
+  background: var(--recent-surface-3);
+  color: var(--recent-text-2);
+  font-family: inherit;
+}
+.recent-matches-list .match-row.match-card .map-icon img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+/* The score sits beside the map name, and moves below it when large text
+   leaves no room for both. */
+.recent-matches-list .match-row.match-card .match-main {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px 10px;
+  min-width: 0;
+}
+.recent-matches-list .match-row.match-card .match-name {
+  flex: 1 1 min-content;
+  min-width: 0;
+  gap: 2px;
+}
+.recent-matches-list .match-row.match-card .match-name strong {
+  font-size: 16px;
+  font-weight: 600;
+  overflow-wrap: break-word;
+}
+.recent-matches-list .match-row.match-card .match-name small,
+.recent-matches-list .match-row.match-card .match-result small {
+  font-size: 12px;
+  font-weight: var(--cs2-weight-secondary);
+  line-height: 1.45;
+}
+.recent-matches-list .match-row.match-card .match-result {
+  display: grid;
+  justify-items: end;
+  gap: 2px;
+  text-align: right;
+}
+.recent-matches-list .match-row.match-card .match-result b {
+  font-size: 19px;
+  font-weight: var(--cs2-weight-score);
+  letter-spacing: 0.015em;
+  white-space: nowrap;
+  font-variant-numeric: lining-nums tabular-nums;
+}
+.recent-matches-list .match-row.match-card .match-result .win {
+  color: var(--recent-win);
+}
+.recent-matches-list .match-row.match-card .match-result .loss {
+  color: var(--recent-loss);
+}
+.recent-matches-list .match-row.match-card .match-result .side-unknown {
+  color: var(--recent-muted);
+}
+.recent-matches-list .match-row.match-card .match-chevron {
+  color: var(--recent-muted);
+  flex: none;
+}
+@media (max-width: 360px) {
+  .recent-matches-list .match-row.match-card {
+    grid-template-columns: 22px 52px minmax(0, 1fr) 14px;
+    gap: 8px;
+  }
+  .recent-matches-list .match-row.match-card .map-icon {
+    width: 52px;
+    height: 40px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .recent-matches-list .match-row.match-card {
+    transition: none;
+  }
+}
