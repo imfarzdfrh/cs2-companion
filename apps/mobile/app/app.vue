@@ -91,7 +91,7 @@ const showSessionError = computed(
             :aria-current="activeTab === index ? 'page' : undefined"
           >
             <span class="nav-icon"><component :is="tab.icon" :size="22" /></span>
-            <span>{{ tab.label }}</span>
+            <span class="nav-label">{{ tab.label }}</span>
           </NuxtLink>
         </nav>
       </template>

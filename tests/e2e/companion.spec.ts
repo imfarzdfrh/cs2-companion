@@ -369,3 +369,73 @@ test('top header contains only the brand and notification bell across viewports'
     'none'
   )
 })
+
+test('Pro Max bottom navigation design, active states and animations', async ({ page }) => {
+  await mockSessionUser(page, aliceProfile)
+  await mockAppData(page)
+  const tabs = ['Home', 'Stats', 'Matches', 'Inventory', 'Profile']
+
+  for (const width of [320, 375, 390, 430]) {
+    await page.setViewportSize({ width, height: 844 })
+    await page.goto('/')
+    const nav = page.locator('.bottom-nav')
+    await expect(nav.locator('a')).toHaveCount(5)
+    await expect(nav.locator('a .nav-label')).toHaveText(tabs)
+    const styles = await page.evaluate(() => {
+      const el = document.querySelector('.bottom-nav')!
+      const cs = getComputedStyle(el)
+      const indicator = document.querySelector('.nav-indicator')!
+      const ics = getComputedStyle(indicator)
+      const after = getComputedStyle(indicator, '::after')
+      const active = document.querySelector('.bottom-nav a.selected')!
+      const inactive = document.querySelector('.bottom-nav a:not(.selected)')!
+      const icon = document.querySelector('.bottom-nav a .nav-icon')!
+      return {
+        bottom: cs.bottom,
+        padding: cs.padding,
+        borderRadius: cs.borderRadius,
+        border: cs.border,
+        containerType: cs.containerType,
+        indicatorRadius: ics.borderRadius,
+        indicatorTransition: ics.transition,
+        topBar: [after.width, after.height, after.backgroundColor, after.borderRadius],
+        activeColor: getComputedStyle(active).color,
+        inactiveColor: getComputedStyle(inactive).color,
+        fontFamily: getComputedStyle(active).fontFamily.split(',')[0],
+        fontSize: getComputedStyle(active).fontSize,
+        iconSize: [getComputedStyle(icon).width, getComputedStyle(icon).height],
+        iconTransition: getComputedStyle(icon).transition,
+        overflow: document.documentElement.scrollWidth > document.documentElement.clientWidth,
+      }
+    })
+    expect(styles.bottom).toBe('8px')
+    expect(styles.padding).toBe('4px')
+    expect(styles.borderRadius).toBe('14px')
+    expect(styles.border).toBe('1px solid rgb(61, 74, 99)')
+    expect(styles.containerType).toBe('inline-size')
+    expect(styles.indicatorRadius).toBe('10px')
+    expect(styles.indicatorTransition).toContain('0.18s cubic-bezier(0.2, 0.7, 0.2, 1)')
+    expect(styles.topBar).toEqual(['28px', '3px', 'rgb(242, 179, 93)', '0px 0px 3px 3px'])
+    expect(styles.activeColor).toBe('rgb(242, 179, 93)')
+    expect(styles.inactiveColor).toBe('rgb(150, 163, 184)')
+    expect(styles.fontFamily).toBe('"Barlow Condensed"')
+    expect(styles.fontSize).toBe('12px')
+    expect(styles.iconSize).toEqual(['28px', '24px'])
+    expect(styles.iconTransition).toContain('0.1s cubic-bezier(0.2, 0.7, 0.2, 1)')
+    expect(styles.overflow).toBe(false)
+  }
+
+  await page.setViewportSize({ width: 390, height: 844 })
+  for (const [index, label] of tabs.entries()) {
+    await page.locator('.bottom-nav').getByRole('link', { name: label }).click()
+    await expect(page.locator('.bottom-nav a.selected')).toHaveText(label)
+    await expect(page.locator('.bottom-nav a.selected')).toHaveAttribute('aria-current', 'page')
+    await expect.poll(() =>
+      page.locator('.nav-indicator').evaluate((el) => new DOMMatrix(getComputedStyle(el).transform).m41)
+    ).toBeCloseTo(72.8 * index, 0)
+  }
+
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await expect(page.locator('.nav-indicator')).toHaveCSS('transition-property', 'none')
+  await expect(page.locator('.nav-icon').first()).toHaveCSS('transition-property', 'none')
+})

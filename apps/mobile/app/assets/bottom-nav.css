@@ -1,0 +1,125 @@
+/*
+ * Mobile Bottom Navigation — transferred faithfully from the Pro Max design
+ * (arena/4dfc82ec-cs2-companion, design-system.css + main.css + typography.css).
+ * Scoped to `.bottom-nav` and its descendants; tokens are local so global
+ * design tokens and all other components stay untouched.
+ */
+.bottom-nav {
+  --nav-surface: #161d29;
+  --nav-line-strong: #3d4a63;
+  --nav-text: #eef2f7;
+  --nav-muted: #96a3b8;
+  --nav-gold: #f2b35d;
+  --nav-gold-fill: #f2b35d;
+  --nav-radius-lg: 10px;
+  --nav-radius-xl: 14px;
+  --nav-dur-press: 100ms;
+  --nav-dur-ui: 180ms;
+  --nav-ease: cubic-bezier(0.2, 0.7, 0.2, 1);
+
+  position: fixed;
+  z-index: 20;
+  left: 50%;
+  right: auto;
+  bottom: calc(8px + env(safe-area-inset-bottom, 0px));
+  width: min(calc(100% - 16px), 464px);
+  max-width: none;
+  min-height: 64px;
+  padding: 4px;
+  margin: 0;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  justify-content: space-around;
+  gap: 0;
+  border: 1px solid var(--nav-line-strong);
+  border-radius: var(--nav-radius-xl);
+  background: color-mix(in srgb, var(--nav-surface) 97%, transparent);
+  box-shadow: 0 8px 24px #0005;
+  overflow: hidden;
+  container-type: inline-size;
+}
+.bottom-nav .nav-indicator {
+  position: absolute;
+  top: 4px;
+  bottom: 4px;
+  left: 4px;
+  width: calc((100% - 8px) / 5);
+  transform: translateX(calc(var(--tab) * 100%));
+  border: 0;
+  border-radius: var(--nav-radius-lg);
+  background: color-mix(in srgb, var(--nav-gold-fill) 14%, transparent);
+  pointer-events: none;
+  transition: transform var(--nav-dur-ui) var(--nav-ease);
+}
+.bottom-nav .nav-indicator::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 50%;
+  width: 28px;
+  height: 3px;
+  border-radius: 0 0 3px 3px;
+  background: var(--nav-gold);
+  transform: translateX(-50%);
+}
+.bottom-nav a {
+  position: relative;
+  z-index: 1;
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 54px;
+  gap: 2px;
+  padding: 4px 1px 2px;
+  justify-content: center;
+  border-radius: var(--nav-radius-lg);
+  color: var(--nav-muted);
+  font-size: var(--cs2-size-nav);
+  font-weight: var(--cs2-weight-navigation);
+  line-height: 1.1;
+  white-space: nowrap;
+  transition: color 180ms ease, background-color 180ms ease, transform 180ms ease;
+}
+.bottom-nav a svg { flex: 0 0 auto; }
+.bottom-nav a.selected,
+.bottom-nav a:hover {
+  background: none;
+}
+.bottom-nav a:hover { color: var(--nav-text); }
+.bottom-nav a.selected { color: var(--nav-gold); }
+.bottom-nav a.selected::before { content: none; }
+/* Labels stay up to about 1.4x text. Past that only icons are shown; the
+   label remains each link's accessible name. `em` follows the container text size. */
+@container (max-width: 13em) {
+  .bottom-nav a .nav-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}
+.nav-icon {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 24px;
+  transition: transform var(--nav-dur-press) var(--nav-ease);
+}
+.bottom-nav a.selected .nav-icon { transform: none; }
+.bottom-nav a:active .nav-icon { transform: scale(0.88); }
+:root[data-theme='light'] .bottom-nav {
+  --nav-surface: #ffffff;
+  --nav-line-strong: #b6bfce;
+  --nav-text: #131a27;
+  --nav-muted: #556178;
+  --nav-gold: #855000;
+  --nav-gold-fill: #855000;
+}
+@media (prefers-reduced-motion: reduce) {
+  .bottom-nav .nav-indicator,
+  .nav-icon {
+    transition: none;
+  }
+}

@@ -185,9 +185,6 @@ select {
   .rank-value strong {
     font-size: clamp(40px, 13vw, 44px);
   }
-  .bottom-nav a {
-    font-size: 11px;
-  }
 }
 
 .button,
