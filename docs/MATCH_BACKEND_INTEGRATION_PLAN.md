@@ -1,10 +1,15 @@
 # Match Detector → Backend Integration — Phase 02-B Architecture Plan
 
 - **Status:** M0 (backend-independent foundations) and M1 (device pairing
-  and authentication) are implemented on the session branch per owner
-  authorization; Option A for D-1–D-10 was approved for this scope.
-  Later milestones remain provisional. Detector-specific M0 work requiring
-  PR #16 or Windows is explicitly pending (see §12, M0/M1).
+  and authentication) are **merged into `main`** via PR #18 (approved
+  HEAD `934428c73661846d9cd1b5b5f32ba807cb458706`, merge commit
+  `c2dd4506783dbdc9426ff78303b2a4d65dea212c`). `DETECTOR_DEVICES_ENABLED`
+  remains **disabled by default**; Alembic head is `0004`. Option A for
+  D-1–D-10 was approved for this scope. Later milestones remain
+  provisional. **Remaining detector-side M0 blockers:** PR #16 merge,
+  owner real-game validation, and Windows DPAPI / Linux Secret Service
+  evidence — persistent desktop credentials stay disabled until proven
+  (see §12, M0/M1 and `docs/DETECTOR_SECURE_STORAGE_EVALUATION.md`).
 - **Base commit (recorded):** `08256a35f06c90ff5e82dacae5846d40de5ea9e1`
   (`feat(branding): replace legacy marks with new CS2 logo`). Verified again
   for this revision: `main` is still at this commit, Alembic head is `0003`.
