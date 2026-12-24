@@ -37,15 +37,10 @@ def create_challenge(
     Plaintext values are returned once and never stored. Supersedes any
     previous unconsumed challenge for the user.
     """
+    from app.services.detector.cleanup import purge_expired_credentials
+
+    purge_expired_credentials(db)
     now = datetime.now(timezone.utc)
-    recent = db.scalar(
-        select(DevicePairingChallenge)
-        .where(
-            DevicePairingChallenge.user_id == user_id,
-            DevicePairingChallenge.created_at > now - timedelta(hours=1),
-        )
-        .order_by(DevicePairingChallenge.created_at.desc())
-    )
     # Count (not just latest) for the hourly cap.
     count = db.execute(
         select(DevicePairingChallenge.id)
@@ -58,7 +53,6 @@ def create_challenge(
         raise HTTPException(
             429, "Too many pairing challenges", headers={"Retry-After": "3600"}
         )
-    del recent
     # Supersede (do not delete, so the hourly cap still counts them):
     # a superseded challenge is indistinguishable from a consumed one.
     db.execute(

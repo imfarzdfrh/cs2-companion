@@ -27,9 +27,15 @@ from app.services.detector.contracts import CAPTURE_BACKENDS, PLATFORMS
 
 router = APIRouter(tags=["devices"])
 
-# Per-IP pairing claim bucket (stricter than the global 120/min guard).
+# Per-IP buckets for unauthenticated device transports (stricter than the
+# global 120/min guard). Keyed by client host only — never by
+# X-Forwarded-For, which is client-spoofable.
 pairing_buckets: dict[str, deque] = defaultdict(deque)
+refresh_buckets: dict[str, deque] = defaultdict(deque)
+enrollment_buckets: dict[str, deque] = defaultdict(deque)
 PAIRING_IP_LIMIT = 20
+REFRESH_IP_LIMIT = 30
+ENROLLMENT_IP_LIMIT = 30
 
 
 def require_devices_enabled():
@@ -37,12 +43,14 @@ def require_devices_enabled():
         raise HTTPException(404, "Not found")
 
 
-def _check_pairing_rate_limit(ip: str) -> None:
+def _check_rate_limit(buckets: dict[str, deque], ip: str, limit: int) -> None:
+    if len(buckets) > 10000:  # same unbounded-growth guard as app.main
+        buckets.clear()
     now = time.monotonic()
-    q = pairing_buckets[ip]
+    q = buckets[ip]
     while q and q[0] < now - 60:
         q.popleft()
-    if len(q) >= PAIRING_IP_LIMIT:
+    if len(q) >= limit:
         raise HTTPException(
             429, "Rate limit exceeded", headers={"Retry-After": "60"}
         )
@@ -125,7 +133,11 @@ def pair_device(
     _enabled=Depends(require_devices_enabled),
     db: DBSession = Depends(db_session),
 ):
-    _check_pairing_rate_limit(request.client.host if request.client else "unknown")
+    _check_rate_limit(
+        pairing_buckets,
+        request.client.host if request.client else "unknown",
+        PAIRING_IP_LIMIT,
+    )
     device, enrollment = pairing_service.claim_device(
         db,
         challenge_id=body.challenge_id,
@@ -151,6 +163,11 @@ def enrollment_status(
     _enabled=Depends(require_devices_enabled),
     db: DBSession = Depends(db_session),
 ):
+    _check_rate_limit(
+        enrollment_buckets,
+        request.client.host if request.client else "unknown",
+        ENROLLMENT_IP_LIMIT,
+    )
     scheme, _, presented = request.headers.get("authorization", "").partition(" ")
     if scheme.lower() != "bearer":
         raise HTTPException(401, "Invalid enrollment token")
@@ -159,14 +176,24 @@ def enrollment_status(
         raise HTTPException(404, "Device not found")
     if device.status == "pending":
         return {"device_id": device.id, "status": "pending"}
-    # Confirmed: issue the initial refresh token exactly once.
-    if device.enrollment_issued_at is not None:
+    # Confirmed. The enrollment token stays valid until its expiry so a
+    # lost response can be recovered safely: a re-issue is allowed only
+    # while the previously issued family is unused (no access token has
+    # been minted from it); once used, enrollment is closed.
+    if device.enrollment_issued_at is None:
+        device.enrollment_issued_at = datetime.now(timezone.utc)
+        db.commit()
+    elif token_service.has_access_token_since(
+        db, device.id, device.enrollment_issued_at
+    ):
         raise HTTPException(410, "Enrollment already completed")
+    else:
+        token_service.revoke_unused_refresh_tokens_since(
+            db, device.id, device.enrollment_issued_at
+        )
+        device.enrollment_issued_at = datetime.now(timezone.utc)
+        db.commit()
     refresh_token = token_service.issue_refresh_family(db, device)
-    device.enrollment_issued_at = datetime.now(timezone.utc)
-    device.enrollment_token_hash = None
-    device.enrollment_expires_at = None
-    db.commit()
     return {
         "device_id": device.id,
         "status": "confirmed",
@@ -233,9 +260,15 @@ def revoke_device(
 @router.post("/v1/devices/refresh")
 def refresh_device_tokens(
     body: RefreshBody,
+    request: Request,
     _enabled=Depends(require_devices_enabled),
     db: DBSession = Depends(db_session),
 ):
+    _check_rate_limit(
+        refresh_buckets,
+        request.client.host if request.client else "unknown",
+        REFRESH_IP_LIMIT,
+    )
     access, refresh = token_service.rotate_refresh(db, body.refresh_token)
     return {
         "access_token": access,

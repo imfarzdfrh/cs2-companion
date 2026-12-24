@@ -26,6 +26,63 @@ from app.models.database import Device, DeviceToken, db_session
 ACCESS_TOKEN_TTL_SECONDS = 15 * 60
 REFRESH_IDLE_TTL_SECONDS = 30 * 24 * 60 * 60
 REFRESH_ABSOLUTE_TTL_SECONDS = 90 * 24 * 60 * 60
+# A rotated token re-presented within this window is treated as a
+# concurrent duplicate, not theft: the legitimate client may have two
+# in-flight refresh requests. Presenting it after the window revokes the
+# whole family (reuse detection).
+REUSE_GRACE_SECONDS = 30
+
+
+def _is_recent_rotation(row: DeviceToken, now: datetime) -> bool:
+    return (
+        row.revoked_at is not None
+        and row.replaced_by_hash is not None
+        and (now - utc(row.revoked_at)).total_seconds() <= REUSE_GRACE_SECONDS
+    )
+
+
+def has_access_token_since(db: DBSession, device_id: str, since: datetime) -> bool:
+    """True if an access token was minted for the device at/after ``since``.
+
+    Used for enrollment recovery: an issued enrollment family counts as
+    *used* only once the detector has actually refreshed with it.
+    """
+    from sqlalchemy import select
+
+    row = db.scalar(
+        select(DeviceToken.token_hash)
+        .where(
+            DeviceToken.device_id == device_id,
+            DeviceToken.kind == "access",
+            DeviceToken.created_at >= since,
+        )
+        .limit(1)
+    )
+    return row is not None
+
+
+def revoke_unused_refresh_tokens_since(
+    db: DBSession, device_id: str, since: datetime
+) -> None:
+    """Revoke refresh tokens minted at/after ``since`` (unused enrollment).
+
+    Safe for enrollment recovery: only the refresh token issued by the
+    enrollment flow itself is revoked; the detector must have obtained an
+    access token (``has_access_token_since``) before this is considered
+    unsafe, and callers check that first.
+    """
+    now = datetime.now(timezone.utc)
+    db.execute(
+        update(DeviceToken)
+        .where(
+            DeviceToken.device_id == device_id,
+            DeviceToken.kind == "refresh",
+            DeviceToken.created_at >= since,
+            DeviceToken.revoked_at.is_(None),
+        )
+        .values(revoked_at=now)
+    )
+    db.commit()
 
 
 def _new_token() -> str:
@@ -77,19 +134,29 @@ def rotate_refresh(db: DBSession, presented: str) -> tuple[str, str]:
     """Rotate a refresh token. Returns ``(access_token, refresh_token)``.
 
     The conditional UPDATE makes concurrent presentations safe: exactly
-    one caller can win; the loser observes the token as rotated and the
-    whole family is revoked (reuse detection).
+    one caller can win. A losing presentation within
+    ``REUSE_GRACE_SECONDS`` of the rotation is a concurrent duplicate
+    and does NOT revoke the family (the winner's new tokens survive);
+    presenting a rotated token after the grace window is treated as
+    theft and revokes the whole family.
     """
     if not presented or len(presented) > 256:
         raise HTTPException(401, "Invalid refresh token")
+    from app.services.detector.cleanup import purge_expired_credentials
+
+    purge_expired_credentials(db)
     now = datetime.now(timezone.utc)
     row = db.get(DeviceToken, digest(presented))
     if row is None or row.kind != "refresh":
         raise HTTPException(401, "Invalid refresh token")
     if row.revoked_at is not None:
-        # Re-presenting an already-rotated token: treat as theft.
-        _revoke_family(db, row.family_id, now)
-        raise HTTPException(401, "Refresh token reuse detected")
+        if _is_recent_rotation(row, now):
+            raise HTTPException(401, "Refresh token already rotated")
+        if row.replaced_by_hash is not None:
+            # Re-presenting a long-rotated token: treat as theft.
+            _revoke_family(db, row.family_id, now)
+            raise HTTPException(401, "Refresh token reuse detected")
+        raise HTTPException(401, "Invalid refresh token")
     if utc(row.expires_at) <= now or utc(row.absolute_expires_at) <= now:
         raise HTTPException(401, "Refresh token expired")
     device = db.get(Device, row.device_id)
@@ -110,7 +177,11 @@ def rotate_refresh(db: DBSession, presented: str) -> tuple[str, str]:
     )
     if result.rowcount != 1:
         db.rollback()
-        # Lost a race with another rotation: reuse detection applies.
+        # Lost a race with another rotation. Within the grace window this
+        # is a concurrent duplicate: reject without touching the family.
+        fresh = db.get(DeviceToken, digest(presented))
+        if fresh is not None and _is_recent_rotation(fresh, now):
+            raise HTTPException(401, "Refresh token already rotated")
         _revoke_family(db, row.family_id, now)
         raise HTTPException(401, "Refresh token reuse detected")
     access_plain, access_row = _store_token(
