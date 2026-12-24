@@ -15,7 +15,7 @@ from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session as DBSession
 
 from app.api.security import current_user
@@ -44,8 +44,16 @@ def require_devices_enabled():
 
 
 def _check_rate_limit(buckets: dict[str, deque], ip: str, limit: int) -> None:
-    if len(buckets) > 10000:  # same unbounded-growth guard as app.main
-        buckets.clear()
+    if len(buckets) > 10000:
+        # Evict stale entries first: a clear-all reset would let a
+        # high-cardinality attacker (many source IPs) reset every
+        # legitimate client's window. Only fall back to clear-all when
+        # the map is still oversized after stale eviction.
+        now = time.monotonic()
+        for key in [k for k, q in buckets.items() if not q or q[-1] < now - 60]:
+            del buckets[key]
+        if len(buckets) > 10000:
+            buckets.clear()
     now = time.monotonic()
     q = buckets[ip]
     while q and q[0] < now - 60:
@@ -178,22 +186,46 @@ def enrollment_status(
         return {"device_id": device.id, "status": "pending"}
     # Confirmed. The enrollment token stays valid until its expiry so a
     # lost response can be recovered safely: a re-issue is allowed only
-    # while the previously issued family is unused (no access token has
-    # been minted from it); once used, enrollment is closed.
+    # while the previously issued enrollment family is unused (no access
+    # token has been minted from it); once used, enrollment is closed.
+    # First issuance is claimed atomically so concurrent polls cannot
+    # mint parallel families; a loser falls into the recovery path.
+    now = datetime.now(timezone.utc)
     if device.enrollment_issued_at is None:
-        device.enrollment_issued_at = datetime.now(timezone.utc)
-        db.commit()
-    elif token_service.has_access_token_since(
+        result = db.execute(
+            update(Device)
+            .where(
+                Device.id == device_id,
+                Device.enrollment_issued_at.is_(None),
+                Device.status == "active",
+            )
+            .values(enrollment_issued_at=now)
+        )
+        if result.rowcount == 1:
+            db.commit()
+            refresh_token, family_id = token_service.issue_refresh_family(db, device)
+            device.enrollment_family_id = family_id
+            db.commit()
+            return {
+                "device_id": device.id,
+                "status": "confirmed",
+                "refresh_token": refresh_token,
+            }
+        db.rollback()
+        device = db.get(Device, device_id)
+        if device is None or device.status != "active":
+            raise HTTPException(410, "Device revoked")
+    if token_service.has_access_token_since(
         db, device.id, device.enrollment_issued_at
     ):
         raise HTTPException(410, "Enrollment already completed")
-    else:
-        token_service.revoke_unused_refresh_tokens_since(
-            db, device.id, device.enrollment_issued_at
-        )
-        device.enrollment_issued_at = datetime.now(timezone.utc)
-        db.commit()
-    refresh_token = token_service.issue_refresh_family(db, device)
+    if device.enrollment_family_id:
+        token_service.revoke_family(db, device.enrollment_family_id)
+    device.enrollment_issued_at = datetime.now(timezone.utc)
+    db.commit()
+    refresh_token, family_id = token_service.issue_refresh_family(db, device)
+    device.enrollment_family_id = family_id
+    db.commit()
     return {
         "device_id": device.id,
         "status": "confirmed",

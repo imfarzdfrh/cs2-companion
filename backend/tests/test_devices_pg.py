@@ -104,7 +104,7 @@ def test_postgres_concurrent_refresh_exactly_one_wins(pg_factory):
         )
         db.add(device)
         db.commit()
-        refresh = token_service.issue_refresh_family(db, device)
+        refresh, _family_id = token_service.issue_refresh_family(db, device)
         device_id = device.id
     outcomes = []
     barrier = threading.Barrier(2)

@@ -134,6 +134,10 @@ class Device(Base):
     enrollment_issued_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
+    # Family issued by enrollment (recovery revokes only this family).
+    enrollment_family_id: Mapped[str | None] = mapped_column(
+        String(36), nullable=True, index=True
+    )
 
 
 class DeviceToken(Base):

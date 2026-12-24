@@ -272,10 +272,21 @@ substitute; it requires a separate owner decision.
     `detector:heartbeat`, `detector:refresh`. `Authorization: Bearer …`
     only — never a query string.
   - **Refresh token:** rotating. Each use revokes the presented token and
-    issues a new access + refresh pair in the same `family_id`. Re-presenting
-    a rotated token is treated as theft: **the whole family is revoked**
-    and `401` is returned. Absolute lifetime **90 days**; idle lifetime
-    **30 days** (no heartbeat/refresh → family expires).
+    issues a new access + refresh pair in the same `family_id`.
+    Re-presenting a rotated token after a 30-second grace window is
+    treated as theft: **the whole family is revoked** and `401` is
+    returned. Absolute lifetime **90 days**; idle lifetime **30 days**
+    (no heartbeat/refresh → family expires).
+    *Grace trade-off (as implemented, M1 final gate):* a consumed token
+    re-presented within 30 seconds of its rotation is treated as a
+    concurrent duplicate — it always returns `401` and never mints a
+    credential, and the window is anchored to the rotation time so it
+    cannot be extended by repeated attempts. Delayed reuse detection
+    (up to 30 s) is the price of not killing the legitimate session on
+    in-flight duplicate refreshes; a lost refresh response has no
+    re-issue path (plaintext is never stored), so the safe recovery is
+    revoke + re-pair, whereas enrollment issuance is recoverable via
+    the enrollment token until its expiry.
 - **Ownership enforcement:** every device-scoped handler resolves
   `token → device → user_id` server-side. Bodies never carry `user_id` /
   `steam_id` / `device_id` as identity claims; a `device_id` that does not

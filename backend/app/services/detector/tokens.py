@@ -4,11 +4,23 @@ Hash-only storage: only SHA-256 digests of tokens are persisted (same
 convention as ``sessions``). Plaintext tokens exist only in the single
 response that issues them and must never be logged.
 
-Refresh tokens rotate within a ``family_id``. Re-presenting a token that
-was already rotated (``revoked_at`` set and ``replaced_by_hash`` present)
-is treated as theft: the entire family is revoked. Access tokens live
-15 minutes. A refresh token is usable for at most 30 idle days and the
-family dies at most 90 days after its first issuance.
+Refresh tokens rotate within a ``family_id``. Re-presenting a token
+that was already rotated is handled by the reuse grace policy
+(``REUSE_GRACE_SECONDS``): a presentation within the grace window is a
+concurrent duplicate and does not revoke the family; a presentation
+after the window is treated as theft and revokes the whole family.
+Security trade-off: delayed reuse detection means a stolen token
+re-presented within 30 seconds of its rotation will not immediately
+revoke the family — but the stolen token can never mint a credential
+in either case (consumed tokens always return 401), and the detector's
+legitimate in-flight duplicate does not kill the session. Access
+tokens live 15 minutes. A refresh token is usable for at most 30 idle
+days and the family dies at most 90 days after its first issuance.
+
+Lost refresh response: the old token is consumed and cannot be used
+again; there is no safe re-issue of the replacement (plaintext is never
+stored), so the documented recovery is revoke + re-pair. Enrollment
+issuance, by contrast, is recoverable (see ``devices.enrollment_status``).
 """
 
 import secrets
@@ -61,25 +73,16 @@ def has_access_token_since(db: DBSession, device_id: str, since: datetime) -> bo
     return row is not None
 
 
-def revoke_unused_refresh_tokens_since(
-    db: DBSession, device_id: str, since: datetime
-) -> None:
-    """Revoke refresh tokens minted at/after ``since`` (unused enrollment).
+def revoke_family(db: DBSession, family_id: str, *, now: datetime | None = None) -> None:
+    """Revoke every live token in a family (enrollment recovery / reuse).
 
-    Safe for enrollment recovery: only the refresh token issued by the
-    enrollment flow itself is revoked; the detector must have obtained an
-    access token (``has_access_token_since``) before this is considered
-    unsafe, and callers check that first.
+    Family-scoped on purpose: recovery must never revoke refresh tokens
+    minted by a subsequent ordinary rotation racing with it.
     """
-    now = datetime.now(timezone.utc)
+    now = now or datetime.now(timezone.utc)
     db.execute(
         update(DeviceToken)
-        .where(
-            DeviceToken.device_id == device_id,
-            DeviceToken.kind == "refresh",
-            DeviceToken.created_at >= since,
-            DeviceToken.revoked_at.is_(None),
-        )
+        .where(DeviceToken.family_id == family_id, DeviceToken.revoked_at.is_(None))
         .values(revoked_at=now)
     )
     db.commit()
@@ -104,8 +107,15 @@ def _store_token(db: DBSession, *, device_id: str, kind: str, family_id: str,
     return plaintext, row
 
 
-def issue_refresh_family(db: DBSession, device: Device, *, now: datetime | None = None) -> str:
-    """Issue the initial refresh token for a newly confirmed device."""
+def issue_refresh_family(
+    db: DBSession, device: Device, *, now: datetime | None = None
+) -> tuple[str, str]:
+    """Issue the initial refresh token for a newly confirmed device.
+
+    Returns ``(plaintext, family_id)``. Plaintext is returned once and
+    never stored; the caller records ``family_id`` on the device so
+    enrollment recovery can revoke exactly this family.
+    """
     now = now or datetime.now(timezone.utc)
     family_id = uuid.uuid4().hex
     absolute = now + timedelta(seconds=REFRESH_ABSOLUTE_TTL_SECONDS)
@@ -118,7 +128,7 @@ def issue_refresh_family(db: DBSession, device: Device, *, now: datetime | None 
         expires_at=now + timedelta(seconds=REFRESH_IDLE_TTL_SECONDS),
     )
     db.commit()
-    return plaintext
+    return plaintext, family_id
 
 
 def _revoke_family(db: DBSession, family_id: str, now: datetime) -> None:

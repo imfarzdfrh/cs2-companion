@@ -41,10 +41,14 @@ def upgrade():
         sa.Column("enrollment_token_hash", sa.String(64)),
         sa.Column("enrollment_expires_at", sa.DateTime(timezone=True)),
         sa.Column("enrollment_issued_at", sa.DateTime(timezone=True)),
+        sa.Column("enrollment_family_id", sa.String(36)),
     )
     op.create_index("ix_devices_user_id", "devices", ["user_id"])
     op.create_index(
         "ix_devices_enrollment_token_hash", "devices", ["enrollment_token_hash"]
+    )
+    op.create_index(
+        "ix_devices_enrollment_family_id", "devices", ["enrollment_family_id"]
     )
 
     op.create_table(
@@ -119,5 +123,6 @@ def downgrade():
     op.drop_index("ix_device_tokens_device_id", table_name="device_tokens")
     op.drop_table("device_tokens")
     op.drop_index("ix_devices_enrollment_token_hash", table_name="devices")
+    op.drop_index("ix_devices_enrollment_family_id", table_name="devices")
     op.drop_index("ix_devices_user_id", table_name="devices")
     op.drop_table("devices")
