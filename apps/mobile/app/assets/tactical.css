@@ -27,15 +27,22 @@
 .app-header > .icon-button { border-radius: 12px; }
 .page { padding-bottom: calc(112px + env(safe-area-inset-bottom, 0px)); }
 .dashboard { padding-top: 16px; }
-.player-intro { display: flex; align-items: center; gap: 13px; margin-bottom: 18px; }
+.player-intro { display: flex; align-items: center; gap: 13px; margin-bottom: 16px; }
 .player-intro .player-avatar {
+  position: relative;
   width: 52px; height: 52px; flex: 0 0 52px; border-radius: 13px;
   overflow: hidden; border: 1px solid #e6a75980; background: linear-gradient(140deg, #674a2d, #243346); color: #fff;
 }
+.player-intro .player-avatar::after {
+  content: ''; position: absolute; top: 0; left: 0; right: 0; height: 2px;
+  background: linear-gradient(90deg, var(--gold), transparent 85%); pointer-events: none;
+}
 .player-identity { flex: 1; min-width: 0; }
-.player-kicker { font-size: 10px; font-weight: 700; letter-spacing: 1.5px; color: var(--muted); }
+.player-kicker { display: flex; align-items: center; gap: 7px; font-size: 10px; font-weight: 700; letter-spacing: 1.5px; color: var(--muted); }
+.player-kicker::before { content: ''; width: 6px; height: 6px; flex: none; background: var(--gold); transform: rotate(45deg); }
 .player-identity h1 { font-size: clamp(23px, 7vw, 29px); line-height: 1.15; font-weight: 800; overflow-wrap: anywhere; }
-.player-profile-link { display: grid; place-items: center; width: 44px; height: 44px; border: 1px solid var(--border); border-radius: 11px; color: var(--muted); }
+.player-profile-link { display: grid; place-items: center; width: 44px; height: 44px; border: 1px solid var(--border); border-radius: 11px; color: var(--muted); transition: border-color 160ms ease, color 160ms ease; }
+.player-profile-link:active { border-color: color-mix(in srgb, var(--gold) 45%, transparent); color: var(--gold); }
 
 .rank-link { display: block; border-radius: 17px; }
 .rank-display {
@@ -60,10 +67,34 @@
 .rank-plate { position: absolute; inset: 12px 18px; clip-path: polygon(50% 0, 100% 24%, 100% 76%, 50% 100%, 0 76%, 0 24%); background: linear-gradient(135deg,#ffe4aa,#a4642b 45%,#eac182 70%,#57402e); }
 .rank-plate::after { content: ''; position: absolute; inset: 2px; clip-path: inherit; background: linear-gradient(145deg, #3c3025, #171d28 65%); }
 .rank-level { display: flex; flex-direction: column; align-items: center; position: relative; z-index: 1; line-height: 1; animation: rank-number .7s .08s both; }
-.rank-level small { color: #e2c29a; font-size: 10px; font-weight: 700; letter-spacing: 2px; }
 .rank-level strong { font-size: 49px; font-weight: 800; color: #ffd194; letter-spacing: -3px; text-shadow: 0 2px 12px #fbac5c40; font-variant-numeric: tabular-nums; }
-.rank-level > span { height: 11px; color: #ffbf6a; font-weight: 800; font-size: 24px; }
 .rank-unavailable .rank-ring { opacity: .35; }
+
+/* FACEIT level identity colors: L1 white, L2–3 green, L4–7 yellow, L8–10 red.
+   Applied to the level number, emblem ring and scale — card chrome stays amber. */
+.rank-display.tier-white { --tier: #f4f6f9; --tier-glow: #ffffff26; }
+.rank-display.tier-green { --tier: #5cc96d; --tier-glow: #5cc96d40; }
+.rank-display.tier-yellow { --tier: #f5c84f; --tier-glow: #f5c84f40; }
+.rank-display.tier-red { --tier: #f26a60; --tier-glow: #f26a6040; }
+.rank-display:is(.tier-white, .tier-green, .tier-yellow, .tier-red) .rank-level strong {
+  color: var(--tier);
+  text-shadow: 0 2px 12px var(--tier-glow);
+}
+.rank-display:is(.tier-white, .tier-green, .tier-yellow, .tier-red) .rank-ring {
+  border-color: color-mix(in srgb, var(--tier) 32%, transparent);
+  background: conic-gradient(from 25deg, color-mix(in srgb, var(--tier) 36%, transparent) 0deg 32deg, transparent 32deg 145deg, color-mix(in srgb, var(--tier) 36%, transparent) 145deg 185deg, transparent 185deg);
+}
+.rank-display:is(.tier-white, .tier-green, .tier-yellow, .tier-red) .rank-ring::after {
+  border-color: color-mix(in srgb, var(--tier) 40%, transparent);
+}
+.rank-display:is(.tier-white, .tier-green, .tier-yellow, .tier-red) .rank-segments i.filled {
+  background: linear-gradient(90deg, color-mix(in srgb, var(--tier) 65%, #000), var(--tier));
+}
+.rank-display:is(.tier-white, .tier-green, .tier-yellow, .tier-red) .rank-segments i.current {
+  background: var(--tier);
+  box-shadow: 0 0 9px color-mix(in srgb, var(--tier) 55%, transparent);
+}
+.rank-display:is(.tier-white, .tier-green, .tier-yellow, .tier-red) .rank-scale-labels b { color: var(--tier); }
 .rank-value { min-width: 0; display: grid; align-content: center; gap: 4px; }
 .rank-value > span { font-size: 13px; color: #c8d3e2; font-weight: 600; }
 .rank-value strong { display: block; color: #f8fafc; font-size: clamp(35px, 11vw, 51px); font-weight: 800; letter-spacing: -2.7px; line-height: 1; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; animation: rank-number .65s .13s both; }
@@ -79,16 +110,64 @@
 @keyframes rank-number { from { opacity: 0; transform: translateY(9px) scale(.93); } to { opacity: 1; transform: none; } }
 @keyframes rank-fill { from { opacity: .12; transform: skewX(-12deg) scaleX(.3); } to { opacity: 1; transform: skewX(-12deg) scaleX(1); } }
 
-.dashboard .dashboard-section { margin: 15px 0 6px; }
-.dashboard-section h2 { font-size: 17px; font-weight: 800; letter-spacing: -.4px; }
+.dashboard .dashboard-section { margin: 18px 0 8px; }
+.dashboard-section h2 { display: flex; align-items: center; gap: 9px; font-size: 17px; font-weight: 800; letter-spacing: -.4px; }
+.dashboard-section h2::before { content: ''; width: 3px; height: 15px; flex: none; background: var(--gold); border-radius: 1px; }
 .dashboard-section a { min-height: 44px; font-size: 12px; }
-.dashboard-metrics { gap: 8px; }
-.dashboard-metrics .stat-card { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; min-height: 100px; padding: 12px 11px; border-radius: 13px; }
+/* One divided instrument strip instead of three floating cards: hairline
+   separators, gold top tick, values keep their shared typography tokens. */
+.dashboard-metrics {
+  position: relative; gap: 0; overflow: hidden; border: 1px solid var(--border); border-radius: 14px;
+  background: linear-gradient(160deg, var(--surface), color-mix(in srgb, var(--surface) 82%, var(--bg)));
+  box-shadow: var(--shadow);
+}
+.dashboard-metrics::before { content: ''; position: absolute; top: 0; left: 14px; width: 46px; height: 2px; background: var(--gold); z-index: 1; }
+.dashboard-metrics .stat-card {
+  display: flex; flex-direction: column; align-items: flex-start; justify-content: center; gap: 6px;
+  min-height: 102px; padding: 14px 12px 13px; border: 0; border-right: 1px solid var(--border); border-radius: 0;
+  background: transparent; box-shadow: none;
+}
+.dashboard-metrics .stat-card:last-child { border-right: 0; }
 .dashboard-metrics .stat-card::before { display: none; }
-.dashboard-metrics .stat-card svg { color: var(--gold); }
+.dashboard-metrics .stat-card svg { color: var(--gold); opacity: .85; }
 .dashboard-metrics .stat-card strong { color: var(--text); font-size: clamp(23px, 6.7vw, 29px); line-height: 1; }
 .dashboard-metrics .stat-card small { font-size: 12px; min-height: 0; line-height: 1.35; }
-.match-row.match-card { min-height: 70px; padding: 8px; border-radius: 12px; gap: 10px; border-left-width: 1px; }
+@media (hover: hover) and (pointer: fine) {
+  /* The strip is one instrument, not three cards: no per-cell lift on hover. */
+  .dashboard-metrics .stat-card:hover {
+    transform: none;
+    box-shadow: none;
+    border-color: var(--border);
+    background: color-mix(in srgb, var(--panel) 45%, transparent);
+  }
+}
+.perf-meta { display: flex; flex-wrap: wrap; gap: 8px 20px; margin-top: 9px; padding: 0 3px; }
+.perf-meta span { display: flex; align-items: baseline; gap: 7px; }
+.perf-meta small { font-size: 10px; font-weight: 700; letter-spacing: 1.3px; color: var(--muted); }
+.perf-meta b { font-size: 15px; font-weight: 800; letter-spacing: -.3px; color: var(--gold); font-variant-numeric: tabular-nums; }
+/* ELO progression: real snapshot sparkline with honest sub-states. */
+.dashboard-elo {
+  position: relative; padding: 14px 15px 13px; border: 1px solid var(--border); border-radius: 14px;
+  background: linear-gradient(160deg, var(--surface), color-mix(in srgb, var(--surface) 82%, var(--bg)));
+  box-shadow: var(--shadow);
+}
+.dashboard-elo::before { content: ''; position: absolute; top: 0; left: 14px; width: 46px; height: 2px; background: var(--gold); }
+.elo-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; margin-bottom: 4px; }
+.elo-change.zero { color: var(--muted); }
+.elo-range { font-size: 10px; font-weight: 600; letter-spacing: .5px; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.elo-sparkline { display: block; width: 100%; height: auto; color: var(--text); }
+.elo-note { margin: 5px 0 0; font-size: 9px; letter-spacing: .3px; color: var(--muted); opacity: .85; }
+.dashboard-elo .empty { padding-block: 18px; }
+.elo-error { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 4px 0; }
+.elo-error p { margin: 0; font-size: 12px; color: var(--muted); }
+.elo-retry { min-height: 44px; width: auto; padding: 8px 18px; font-size: 12px; flex: none; }
+.dashboard-elo .elo-skeleton { min-height: 116px; padding: 16px; border-radius: 12px; }
+.match-row.match-card { min-height: 70px; padding: 8px; border-radius: 12px; gap: 10px; border-left-width: 1px; transition: transform 160ms ease, border-color 160ms ease; }
+.match-row.match-card:active { transform: scale(.985); }
+.dashboard .match-card:has(.win) .match-result b { color: #65c8a5; }
+.dashboard .match-card:has(.loss) .match-result b { color: #e5887e; }
+:root[data-theme='light'] .dashboard .match-card:has(.win) .match-result b { color: #177b5b; }
+:root[data-theme='light'] .dashboard .match-card:has(.loss) .match-result b { color: #a63f35; }
 .match-row.match-card .map-icon { width: 81px; height: 51px; flex: 0 0 81px; border: 0; border-radius: 8px; }
 .match-name strong { font-size: 14px; overflow-wrap: anywhere; }
 .match-name small { font-size: 11px; }
@@ -96,11 +175,25 @@
 .match-result b { font-size: 17px; font-weight: 800; font-variant-numeric: tabular-nums; }
 .match-result small { font-size: 10px; margin: 0; font-weight: 600; }
 .match-chevron { color: var(--muted); flex: none; }
+/* Recent form: real W/L results only, kept outside .match-list so the
+   staggered row animations keep their nth-child indices. */
+.match-form { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin: 1px 0 10px; padding: 0 3px; }
+.match-form-label { margin-right: 3px; font-size: 10px; font-weight: 700; letter-spacing: 1.4px; color: var(--muted); }
+.form-pill {
+  display: grid; place-items: center; width: 23px; height: 23px; border-radius: 6px;
+  font-size: 11px; font-weight: 800; line-height: 1; border: 1px solid transparent; font-variant-numeric: tabular-nums;
+}
+.form-pill.win { color: #65c8a5; background: #65c8a51a; border-color: #65c8a540; }
+.form-pill.loss { color: #e5887e; background: #e5887e1a; border-color: #e5887e40; }
+:root[data-theme='light'] .form-pill.win { color: #177b5b; background: #177b5b14; border-color: #177b5b3d; }
+:root[data-theme='light'] .form-pill.loss { color: #a63f35; background: #a63f3514; border-color: #a63f353d; }
+.dashboard .skeleton { min-height: 260px; border-radius: 16px; }
 .catalog-promo {
   position: relative; isolation: isolate; overflow: hidden; display: flex; align-items: center; min-height: 115px; padding: 16px;
   color: #faf7ef; border: 1px solid #dcb06a3f; border-radius: 14px; margin: 18px 0;
   background: radial-gradient(ellipse at 90% 50%, #78512e90, transparent 65%), #1a2534;
 }
+.catalog-promo::before { content: ''; position: absolute; top: 0; left: 16px; width: 46px; height: 2px; background: var(--gold); z-index: 1; }
 .catalog-promo > div { z-index: 1; width: 62%; }
 .catalog-promo > div > span { color: #f4ba73; font-size: 10px; font-weight: 700; letter-spacing: 1px; }
 .catalog-promo h2 { margin: 5px 0; font-size: 17px; }
@@ -136,11 +229,15 @@
   .rank-emblem { width: 108px; height: 108px; flex-basis: 108px; }
   .rank-body { min-height: 125px; gap: 12px; }
   .rank-level strong { font-size: 40px; }
-  .rank-level small { font-size: 9px; }
+  .dashboard-metrics .stat-card { padding: 13px 9px 12px; }
+  .dashboard-metrics .stat-card small { font-size: 11px; }
+  .dashboard-elo { padding-inline: 12px; }
   .match-row.match-card .map-icon { width: 63px; flex-basis: 63px; }
   .bottom-nav a { font-size: 9px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .rank-ring, .rank-level, .rank-value strong, .rank-segments i.filled { animation: none; }
   .bottom-nav .nav-indicator, .bottom-nav a, .nav-icon { transition: none; }
+  .match-row.match-card, .player-profile-link { transition: none; }
+  .match-row.match-card:active { transform: none; }
 }
