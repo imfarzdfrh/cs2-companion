@@ -125,7 +125,7 @@ onMounted(() => {
         </span>
         <NuxtLink to="/matches">View all <ChevronRight :size="15" aria-hidden="true" /></NuxtLink>
       </div>
-      <div class="match-list dashboard-matches recent-matches-list">
+      <div class="match-list dashboard-matches recent-matches-list pro-match-list">
         <RecentMatchRow v-for="match in matches.slice(0, 3)" :key="match.id" :match="match" />
         <p v-if="!matches.length" class="empty">No matches recorded yet.</p>
       </div>
