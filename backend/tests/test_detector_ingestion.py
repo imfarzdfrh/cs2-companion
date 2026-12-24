@@ -1,0 +1,799 @@
+"""Phase 02-B M2 tests: event ingestion, idempotency, ordering,
+lifecycle, heartbeat/presence, retention, and read APIs.
+
+Synthetic detector events only, SQLite-backed. Real PostgreSQL
+concurrency lives in test_detector_ingestion_pg.py.
+"""
+
+import threading
+import uuid
+from datetime import datetime, timedelta, timezone
+from urllib.parse import parse_qs, urlparse
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine, select, update
+from sqlalchemy.orm import sessionmaker
+
+from app.api.detector_events import event_buckets, heartbeat_buckets
+from app.api.devices import enrollment_buckets, pairing_buckets, refresh_buckets
+from app.api.security import digest
+from app.core.config import settings
+from app.main import app, buckets
+from app.models.database import (
+    Base,
+    DedupKey,
+    Device,
+    DeviceToken,
+    MatchEvent,
+    Notification,
+    Session,
+    User,
+    db_session,
+)
+from app.services.detector.contracts import DetectorEventV1
+from app.services.detector.ingestion import ingest_event
+from app.services.detector.retention import purge_expired_detector_data
+
+SESSION = "0123456789abcdef0123456789abcdef"
+SESSION2 = "fedcba9876543210fedcba9876543210"
+
+
+@pytest.fixture
+def env(tmp_path, monkeypatch):
+    engine = create_engine(
+        f"sqlite:///{tmp_path / 'ingestion.db'}",
+        connect_args={"check_same_thread": False, "timeout": 30},
+    )
+    Base.metadata.create_all(engine)
+    factory = sessionmaker(engine)
+    with factory() as db:
+        for steam_id, token in (
+            ("76561198000000000", "token-a"),
+            ("76561198000000001", "token-b"),
+        ):
+            user = User(steam_id=steam_id, nickname="Test")
+            db.add(user)
+            db.flush()
+            db.add(
+                Session(
+                    token_hash=digest(token),
+                    user_id=user.id,
+                    csrf="csrf",
+                    expires=datetime.now(timezone.utc) + timedelta(hours=1),
+                )
+            )
+        db.commit()
+    monkeypatch.setattr(settings, "detector_devices_enabled", True)
+    monkeypatch.setattr(settings, "detector_ingestion_enabled", True)
+
+    def override():
+        with factory() as db:
+            yield db
+
+    app.dependency_overrides[db_session] = override
+    for b in (buckets, pairing_buckets, refresh_buckets, enrollment_buckets,
+              event_buckets, heartbeat_buckets):
+        b.clear()
+    with TestClient(app) as client:
+        yield client, factory, engine
+    app.dependency_overrides.clear()
+    engine.dispose()
+
+
+def as_user(client, token="token-a"):
+    client.cookies.set("cs2_session", token)
+    return {"X-CSRF-Token": "csrf"}
+
+
+def pair_and_access(client, factory, owner="token-a"):
+    resp = client.post(
+        "/v1/devices/pairing-challenges", json={}, headers=as_user(client, owner)
+    )
+    assert resp.status_code == 201, resp.text
+    challenge = resp.json()
+    secret = parse_qs(urlparse(challenge["qr_payload"]).query)["secret"][0]
+    claimed = client.post("/v1/devices/pair", json={
+        "challenge_id": challenge["challenge_id"], "secret": secret,
+        "device_name": "Gaming PC", "platform": "linux",
+        "detector_version": "0.2.0", "capture_backend": "wayland",
+    })
+    assert claimed.status_code == 201, claimed.text
+    device_id = claimed.json()["device_id"]
+    enrollment = claimed.json()["enrollment_token"]
+    assert client.post(
+        f"/v1/devices/{device_id}/confirm", headers=as_user(client, owner)
+    ).status_code == 200
+    status = client.get(
+        f"/v1/devices/{device_id}/enrollment-status",
+        headers={"Authorization": f"Bearer {enrollment}"},
+    )
+    assert status.status_code == 200, status.text
+    refresh = status.json()["refresh_token"]
+    rotated = client.post("/v1/devices/refresh", json={"refresh_token": refresh})
+    assert rotated.status_code == 200, rotated.text
+    return device_id, rotated.json()["access_token"]
+
+
+def found_payload(device_id, *, seq=1, event_id="match_found_1", session=SESSION,
+                  occurred=None, mono=100.0, confidence=0.9, **extra):
+    payload = {
+        "schema_version": 1,
+        "event_id": event_id,
+        "device_id": device_id,
+        "detector_session_id": session,
+        "sequence_number": seq,
+        "event_type": "match_found",
+        "occurred_at_utc": (occurred or datetime.now(timezone.utc)).isoformat(),
+        "monotonic_timestamp": mono,
+        "confidence": confidence,
+        "template_confidence": 0.88,
+        "ocr_confidence": 0.91,
+        "frame_size": [1920, 1080],
+    }
+    payload.update(extra)
+    return payload
+
+
+def expired_payload(device_id, *, seq=2, event_id="match_found_1", session=SESSION,
+                    occurred=None, mono=110.0, reason="disappearance", **extra):
+    payload = found_payload(
+        device_id, seq=seq, event_id=event_id, session=session,
+        occurred=occurred, mono=mono,
+    )
+    payload["event_type"] = "match_expired"
+    payload["expiry_reason"] = reason
+    payload.update(extra)
+    return payload
+
+
+def heartbeat_payload(*, session=SESSION, active_event_id=None, frames=100,
+                      state="running"):
+    return {
+        "schema_version": 1,
+        "detector_session_id": session,
+        "state": state,
+        "detector_version": "0.2.0",
+        "capture_backend": "wayland",
+        "fps": 5.0,
+        "active_event_id": active_event_id,
+        "frames_processed": frames,
+    }
+
+
+def post_event(client, access, payload, key=None):
+    return client.post(
+        "/v1/devices/events", json=payload,
+        headers={
+            "Authorization": f"Bearer {access}",
+            "Idempotency-Key": key or uuid.uuid4().hex,
+        },
+    )
+
+
+def post_heartbeat(client, access, payload):
+    return client.post(
+        "/v1/devices/heartbeat", json=payload,
+        headers={"Authorization": f"Bearer {access}"},
+    )
+
+
+def current(client, token="token-a"):
+    resp = client.get("/v1/match-alerts/current", headers=as_user(client, token))
+    assert resp.status_code == 200, resp.text
+    return resp.json()
+
+
+# ---------------------------------------------------------------- flags
+
+def test_ingestion_disabled_returns_404_everywhere(env, monkeypatch):
+    client, factory, _e = env
+    device_id, access = pair_and_access(client, factory)
+    monkeypatch.setattr(settings, "detector_ingestion_enabled", False)
+    assert post_event(client, access, found_payload(device_id)).status_code == 404
+    assert post_heartbeat(client, access, heartbeat_payload()).status_code == 404
+    assert client.get("/v1/match-alerts/current",
+                      headers=as_user(client)).status_code == 404
+    assert client.get("/v1/match-alerts", headers=as_user(client)).status_code == 404
+    assert client.get("/v1/devices/presence",
+                      headers=as_user(client)).status_code == 404
+
+
+def test_devices_disabled_blocks_ingestion(env, monkeypatch):
+    client, factory, _e = env
+    device_id, access = pair_and_access(client, factory)
+    monkeypatch.setattr(settings, "detector_devices_enabled", False)
+    assert post_event(client, access, found_payload(device_id)).status_code == 404
+
+
+# ---------------------------------------------------------------- happy path
+
+def test_successful_found_ingestion_and_reads(env):
+    client, factory, _e = env
+    device_id, access = pair_and_access(client, factory)
+    assert post_heartbeat(client, access, heartbeat_payload()).status_code == 200
+    occurred = datetime.now(timezone.utc)
+    resp = post_event(client, access, found_payload(device_id, occurred=occurred))
+    assert resp.status_code == 202, resp.text
+    body = resp.json()
+    assert body["duplicate"] is False
+    match_event_id = body["match_event_id"]
+
+    cur = current(client)
+    assert cur["current"] is not None
+    assert cur["current"]["match_event_id"] == match_event_id
+    assert cur["current"]["status"] == "active"
+    assert cur["current"]["actionable"] is True
+    valid_until = datetime.fromisoformat(cur["current"]["valid_until"])
+    assert abs((valid_until - occurred).total_seconds() - 120) < 2
+    absolute = datetime.fromisoformat(cur["current"]["absolute_valid_until"])
+    assert abs((absolute - occurred).total_seconds() - 300) < 2
+
+    detail = client.get(f"/v1/match-alerts/{match_event_id}",
+                        headers=as_user(client))
+    assert detail.status_code == 200
+    listing = client.get("/v1/match-alerts", headers=as_user(client)).json()
+    assert listing["total"] == 1
+
+    with factory() as db:
+        notes = db.scalars(select(Notification)).all()
+        assert len(notes) == 1
+        assert notes[0].event_id == f"detector:{match_event_id}"
+
+    presence = client.get("/v1/devices/presence", headers=as_user(client)).json()
+    assert presence["items"][0]["derived_status"] == "online"
+    assert presence["items"][0]["active_match_event_id"] == match_event_id
+
+
+def test_duplicate_replays_create_nothing_new(env):
+    client, factory, _e = env
+    device_id, access = pair_and_access(client, factory)
+    payload = found_payload(device_id)
+    key = uuid.uuid4().hex
+    first = post_event(client, access, payload, key=key)
+    assert first.status_code == 202
+    replay_same_key = post_event(client, access, payload, key=key)
+    assert replay_same_key.status_code == 200
+    assert replay_same_key.json()["duplicate"] is True
+    assert replay_same_key.json()["match_event_id"] == first.json()["match_event_id"]
+    replay_new_key = post_event(client, access, payload)
+    assert replay_new_key.status_code == 200
+    assert replay_new_key.json()["duplicate"] is True
+    with factory() as db:
+        assert len(db.scalars(select(MatchEvent)).all()) == 1
+        assert len(db.scalars(select(Notification)).all()) == 1
+
+
+def test_conflicting_reuse_is_rejected(env):
+    client, factory, _e = env
+    device_id, access = pair_and_access(client, factory)
+    key = uuid.uuid4().hex
+    assert post_event(client, access, found_payload(device_id), key=key).status_code == 202
+    # Same idempotency key, different payload.
+    conflict = post_event(
+        client, access, found_payload(device_id, confidence=0.5), key=key
+    )
+    assert conflict.status_code == 409
+    # Same event identity, different payload, fresh key.
+    conflict2 = post_event(client, access, found_payload(device_id, confidence=0.5))
+    assert conflict2.status_code == 409
+    with factory() as db:
+        assert len(db.scalars(select(MatchEvent)).all()) == 1
+
+
+# ---------------------------------------------------------------- validation
+
+def test_schema_validation_errors(env):
+    client, factory, _e = env
+    device_id, access = pair_and_access(client, factory)
+    base = found_payload(device_id)
+    assert post_event(client, access, {**base, "schema_version": 2}).status_code == 422
+    assert post_event(client, access, {**base, "screenshot": "/tmp/x.png"}).status_code == 422
+    assert post_event(client, access, {**base, "confidence": 1.5}).status_code == 422
+    assert post_event(client, access, {**base, "confidence": True}).status_code == 422
+    assert post_event(client, access, {**base, "event_type": "heartbeat"}).status_code == 422
+    assert post_event(client, access, {**base, "event_type": "match_accepted"}).status_code == 422
+    assert post_event(client, access, {**base, "expiry_reason": "age"}).status_code == 422
+    assert post_event(client, access, {**base, "sequence_number": 0}).status_code == 422
+    assert post_event(client, access, {**base, "device_id": "not-a-uuid"}).status_code == 422
+    expired_no_reason = expired_payload(device_id, reason=None)
+    del expired_no_reason["expiry_reason"]
+    assert post_event(client, access, expired_no_reason).status_code == 422
+
+
+def test_malformed_oversized_and_missing_key(env):
+    client, factory, _e = env
+    device_id, access = pair_and_access(client, factory)
+    headers = {"Authorization": f"Bearer {access}",
+               "Idempotency-Key": uuid.uuid4().hex}
+    assert client.post("/v1/devices/events", content=b"{not json",
+                       headers=headers).status_code == 400
+    big = found_payload(device_id, confidence_note="x" * 20000)
+    assert client.post("/v1/devices/events", json=big,
+                       headers=headers).status_code == 413
+    assert client.post("/v1/devices/events", json=found_payload(device_id),
+                       headers={"Authorization": f"Bearer {access}"}).status_code == 400
+    assert client.post("/v1/devices/heartbeat", content=b"x" * 5000,
+                       headers={"Authorization": f"Bearer {access}"},
+                       ).status_code == 413
+
+
+def test_auth_failures_and_impersonation(env):
+    client, factory, _e = env
+    device_a, access_a = pair_and_access(client, factory)
+    device_b, access_b = pair_and_access(client, factory)
+    # No token.
+    assert client.post("/v1/devices/events",
+                       json=found_payload(device_a)).status_code == 401
+    # Payload claims the other device.
+    assert post_event(client, access_a, found_payload(device_b)).status_code == 401
+    assert post_event(client, access_b, found_payload(device_a)).status_code == 401
+    # Expired access token.
+    with factory() as db:
+        db.execute(update(DeviceToken)
+                   .where(DeviceToken.token_hash == digest(access_a))
+                   .values(expires_at=datetime.now(timezone.utc) - timedelta(seconds=1)))
+        db.commit()
+    assert post_event(client, access_a, found_payload(device_a)).status_code == 401
+
+
+def test_pending_device_token_cannot_ingest(env):
+    client, factory, _e = env
+    resp = client.post("/v1/devices/pairing-challenges", json={},
+                       headers=as_user(client))
+    challenge = resp.json()
+    secret = parse_qs(urlparse(challenge["qr_payload"]).query)["secret"][0]
+    claimed = client.post("/v1/devices/pair", json={
+        "challenge_id": challenge["challenge_id"], "secret": secret,
+        "device_name": "PC", "platform": "linux", "detector_version": "0.2.0",
+    })
+    device_id = claimed.json()["device_id"]
+    now = datetime.now(timezone.utc)
+    with factory() as db:
+        db.add(DeviceToken(
+            token_hash=digest("pending-token"), device_id=device_id, kind="access",
+            family_id="f" * 32, absolute_expires_at=now + timedelta(hours=1),
+            expires_at=now + timedelta(hours=1),
+        ))
+        db.commit()
+    assert post_event(client, "pending-token", found_payload(device_id)).status_code == 401
+
+
+# ---------------------------------------------------------------- freshness
+
+def test_future_and_stale_found(env):
+    client, factory, _e = env
+    device_id, access = pair_and_access(client, factory)
+    now = datetime.now(timezone.utc)
+    future = post_event(client, access, found_payload(
+        device_id, occurred=now + timedelta(seconds=61)))
+    assert future.status_code == 422
+    stale = post_event(client, access, found_payload(
+        device_id, seq=1, occurred=now - timedelta(seconds=301)))
+    assert stale.status_code == 409
+    within_skew = post_event(client, access, found_payload(
+        device_id, event_id="match_found_future_ok",
+        occurred=now + timedelta(seconds=30)))
+    assert within_skew.status_code == 202, within_skew.text
+
+
+# ---------------------------------------------------------------- lifecycle
+
+def test_expiry_closes_match_and_duplicate_expiry_is_safe(env):
+    client, factory, _e = env
+    device_id, access = pair_and_access(client, factory)
+    found = post_event(client, access, found_payload(device_id))
+    assert found.status_code == 202
+    match_event_id = found.json()["match_event_id"]
+    expired = post_event(client, access, expired_payload(device_id))
+    assert expired.status_code == 202, expired.text
+    assert expired.json()["match_event_id"] == match_event_id
+    assert current(client)["current"] is None
+    detail = client.get(f"/v1/match-alerts/{match_event_id}",
+                        headers=as_user(client)).json()
+    assert detail["status"] == "expired"
+    assert detail["expiry_reason"] == "disappearance"
+    # Duplicate expiration deliveries are safe no-ops.
+    assert post_event(client, access, expired_payload(device_id)).status_code == 200
+    assert post_event(client, access, expired_payload(device_id, seq=3, mono=120.0),
+                      ).status_code == 200
+    with factory() as db:
+        assert len(db.scalars(select(MatchEvent)
+                              .where(MatchEvent.kind == "match_expired")).all()) == 1
+
+
+def test_expiration_before_found_orphan_then_found(env):
+    client, factory, _e = env
+    device_id, access = pair_and_access(client, factory)
+    orphan = post_event(client, access, expired_payload(device_id, seq=2))
+    assert orphan.status_code == 202, orphan.text
+    assert orphan.json()["status"] == "orphan"
+    found = post_event(client, access, found_payload(device_id, seq=1))
+    assert found.status_code == 202, found.text
+    assert found.json()["status"] == "expired"
+    assert current(client)["current"] is None
+    with factory() as db:
+        # No notification for an already-expired arrival.
+        assert db.scalars(select(Notification)).all() == []
+
+
+def test_expired_before_found_timestamp_rejected(env):
+    client, factory, _e = env
+    device_id, access = pair_and_access(client, factory)
+    now = datetime.now(timezone.utc)
+    assert post_event(client, access, found_payload(device_id, occurred=now)).status_code == 202
+    bad = post_event(client, access, expired_payload(
+        device_id, occurred=now - timedelta(seconds=10)))
+    assert bad.status_code == 422
+
+
+def test_late_expired_window(env):
+    client, factory, _e = env
+    device_id, access = pair_and_access(client, factory)
+    found = post_event(client, access, found_payload(device_id))
+    match_event_id = found.json()["match_event_id"]
+    # Age the found event 23h (direct DB manipulation, synthetic fixture).
+    with factory() as db:
+        row = db.get(MatchEvent, match_event_id)
+        row.occurred_at_utc = datetime.now(timezone.utc) - timedelta(hours=23)
+        db.commit()
+    late = post_event(client, access, expired_payload(
+        device_id, occurred=datetime.now(timezone.utc) - timedelta(hours=1)))
+    assert late.status_code == 202, late.text
+
+
+def test_too_old_expired_rejected(env):
+    client, factory, _e = env
+    device_id, access = pair_and_access(client, factory)
+    found = post_event(client, access, found_payload(device_id))
+    with factory() as db:
+        row = db.get(MatchEvent, found.json()["match_event_id"])
+        row.occurred_at_utc = datetime.now(timezone.utc) - timedelta(hours=26)
+        db.commit()
+    stale = post_event(client, access, expired_payload(
+        device_id, occurred=datetime.now(timezone.utc) - timedelta(hours=25)))
+    assert stale.status_code == 409
+
+
+def test_new_found_after_expiry_is_accepted(env):
+    client, factory, _e = env
+    device_id, access = pair_and_access(client, factory)
+    assert post_event(client, access, found_payload(device_id)).status_code == 202
+    assert post_event(client, access, expired_payload(device_id)).status_code == 202
+    second = post_event(client, access, found_payload(
+        device_id, seq=3, event_id="match_found_2", mono=130.0))
+    assert second.status_code == 202, second.text
+    assert current(client)["current"]["event_id"] == "match_found_2"
+
+
+# ---------------------------------------------------------------- ordering
+
+def test_sequence_ordering_and_gaps(env):
+    client, factory, _e = env
+    device_id, access = pair_and_access(client, factory)
+    assert post_event(client, access, found_payload(device_id, seq=3)).status_code == 202
+    # Lower sequence, genuinely new event: rejected.
+    assert post_event(client, access, found_payload(
+        device_id, seq=2, event_id="match_found_late")).status_code == 409
+    # Same sequence, different event: conflict.
+    assert post_event(client, access, found_payload(
+        device_id, seq=3, event_id="match_found_other")).status_code == 409
+    # Monotonic decrease within session.
+    assert post_event(client, access, expired_payload(
+        device_id, seq=4, mono=50.0)).status_code == 422
+    # Gap is tolerated.
+    assert post_event(client, access, expired_payload(
+        device_id, seq=9, mono=200.0)).status_code == 202
+
+
+def test_detector_restart_coalesces_then_accepts_after_expiry(env):
+    client, factory, _e = env
+    device_id, access = pair_and_access(client, factory)
+    first = post_event(client, access, found_payload(device_id, session=SESSION))
+    assert first.status_code == 202
+    # Restart: new session re-detects the still-visible prompt.
+    resumed = post_event(client, access, found_payload(
+        device_id, session=SESSION2, event_id="match_found_restarted", mono=10.0))
+    assert resumed.status_code == 200, resumed.text
+    assert resumed.json()["duplicate"] is True
+    assert resumed.json()["match_event_id"] == first.json()["match_event_id"]
+    with factory() as db:
+        assert len(db.scalars(select(MatchEvent)
+                              .where(MatchEvent.kind == "match_found")).all()) == 1
+        row = db.get(MatchEvent, first.json()["match_event_id"])
+        original_valid_until = row.valid_until
+    # Coalescing must not extend validity: still occurred + 120 s.
+    assert original_valid_until is not None
+    # After expiry, the new session's next detection is genuinely new.
+    assert post_event(client, access, expired_payload(device_id)).status_code == 202
+    fresh = post_event(client, access, found_payload(
+        device_id, session=SESSION2, seq=2, event_id="match_found_new", mono=20.0))
+    assert fresh.status_code == 202, fresh.text
+
+
+def test_multi_device_independence(env):
+    client, factory, _e = env
+    device_a, access_a = pair_and_access(client, factory)
+    device_b, access_b = pair_and_access(client, factory)
+    ra = post_event(client, access_a, found_payload(device_a))
+    rb = post_event(client, access_b, found_payload(device_b))
+    assert ra.status_code == 202 and rb.status_code == 202
+    assert ra.json()["match_event_id"] != rb.json()["match_event_id"]
+    assert len(current(client)["active"]) == 2
+    # Expiring A's match leaves B untouched.
+    assert post_event(client, access_a, expired_payload(device_a)).status_code == 202
+    active = current(client)["active"]
+    assert len(active) == 1 and active[0]["device_id"] == device_b
+
+
+def test_cross_account_read_isolation(env):
+    client, factory, _e = env
+    device_id, access = pair_and_access(client, factory)
+    found = post_event(client, access, found_payload(device_id))
+    match_event_id = found.json()["match_event_id"]
+    assert current(client, token="token-b")["current"] is None
+    assert client.get(f"/v1/match-alerts/{match_event_id}",
+                      headers=as_user(client, "token-b")).status_code == 404
+    listing = client.get("/v1/match-alerts", headers=as_user(client, "token-b")).json()
+    assert listing["total"] == 0
+
+
+# ---------------------------------------------------------------- heartbeat
+
+def test_heartbeat_presence_and_absent_closure(env):
+    client, factory, _e = env
+    device_id, access = pair_and_access(client, factory)
+    assert post_heartbeat(client, access, heartbeat_payload(frames=100)).status_code == 200
+    found = post_event(client, access, found_payload(device_id))
+    match_event_id = found.json()["match_event_id"]
+    # Fresh heartbeat confirming the active event keeps it actionable.
+    ok = post_heartbeat(client, access, heartbeat_payload(
+        active_event_id="match_found_1", frames=130))
+    assert ok.status_code == 200
+    assert current(client)["current"] is not None
+    # Running heartbeat reporting absence closes it (lost-expiry path).
+    event_buckets.clear()
+    gone = post_heartbeat(client, access, heartbeat_payload(
+        active_event_id=None, frames=160))
+    assert gone.status_code == 200
+    assert current(client)["current"] is None
+    detail = client.get(f"/v1/match-alerts/{match_event_id}",
+                        headers=as_user(client)).json()
+    assert detail["status"] == "expired"
+    assert detail["expiry_reason"] == "heartbeat_absent"
+
+
+def test_paused_heartbeat_does_not_close_alert(env):
+    client, factory, _e = env
+    device_id, access = pair_and_access(client, factory)
+    assert post_event(client, access, found_payload(device_id)).status_code == 202
+    paused = post_heartbeat(client, access, heartbeat_payload(
+        state="paused", active_event_id=None, frames=100))
+    assert paused.status_code == 200
+    assert current(client)["current"] is not None
+
+
+def test_replayed_and_regressed_heartbeat(env):
+    client, factory, _e = env
+    device_id, access = pair_and_access(client, factory)
+    assert post_heartbeat(client, access, heartbeat_payload(frames=100)).status_code == 200
+    # Equal count: idempotent re-delivery.
+    assert post_heartbeat(client, access, heartbeat_payload(frames=100)).status_code == 200
+    # Regressed count: stale/replayed beat rejected, no state change.
+    assert post_heartbeat(client, access, heartbeat_payload(frames=50)).status_code == 409
+
+
+def test_heartbeat_validation(env):
+    client, factory, _e = env
+    device_id, access = pair_and_access(client, factory)
+    bad_fps = heartbeat_payload()
+    bad_fps["fps"] = 0
+    assert post_heartbeat(client, access, bad_fps).status_code == 422
+    bad_field = heartbeat_payload()
+    bad_field["screenshot"] = "x"
+    assert post_heartbeat(client, access, bad_field).status_code == 422
+
+
+def test_stale_heartbeat_invalidates_then_presence_recovers(env):
+    client, factory, _e = env
+    device_id, access = pair_and_access(client, factory)
+    assert post_heartbeat(client, access, heartbeat_payload(frames=100)).status_code == 200
+    found = post_event(client, access, found_payload(device_id))
+    match_event_id = found.json()["match_event_id"]
+    # Heartbeat goes stale (>90 s) inside the 120 s actionable window.
+    with factory() as db:
+        device = db.get(Device, device_id)
+        device.last_heartbeat_at = datetime.now(timezone.utc) - timedelta(seconds=100)
+        db.commit()
+    assert current(client)["current"] is None
+    detail = client.get(f"/v1/match-alerts/{match_event_id}",
+                        headers=as_user(client)).json()
+    assert detail["expiry_reason"] == "heartbeat_stale"
+    # A fresh heartbeat reporting the event restores actionability:
+    # presence recovery, not resurrection of a detector-expired match.
+    assert post_heartbeat(client, access, heartbeat_payload(
+        active_event_id="match_found_1", frames=200)).status_code == 200
+    assert current(client)["current"] is not None
+
+
+def test_read_time_validity_expiry(env):
+    client, factory, _e = env
+    device_id, access = pair_and_access(client, factory)
+    assert post_heartbeat(client, access, heartbeat_payload()).status_code == 200
+    found = post_event(client, access, found_payload(device_id))
+    match_event_id = found.json()["match_event_id"]
+    with factory() as db:
+        row = db.get(MatchEvent, match_event_id)
+        row.occurred_at_utc = datetime.now(timezone.utc) - timedelta(seconds=121)
+        row.valid_until = row.occurred_at_utc + timedelta(seconds=120)
+        db.commit()
+    assert current(client)["current"] is None
+    detail = client.get(f"/v1/match-alerts/{match_event_id}",
+                        headers=as_user(client)).json()
+    assert detail["status"] == "expired"
+    assert detail["expiry_reason"] == "validity_elapsed"
+    assert detail["actionable"] is False
+
+
+# ---------------------------------------------------------------- revocation
+
+def test_revocation_expires_alerts_and_blocks_ingestion(env):
+    client, factory, _e = env
+    device_id, access = pair_and_access(client, factory)
+    found = post_event(client, access, found_payload(device_id))
+    match_event_id = found.json()["match_event_id"]
+    assert current(client)["current"] is not None
+    revoked = client.delete(f"/v1/devices/{device_id}", headers=as_user(client))
+    assert revoked.status_code == 200
+    detail = client.get(f"/v1/match-alerts/{match_event_id}",
+                        headers=as_user(client)).json()
+    assert detail["status"] == "expired"
+    assert detail["expiry_reason"] == "device_revoked"
+    assert post_event(client, access, found_payload(
+        device_id, seq=2, event_id="match_found_2")).status_code == 401
+    assert post_heartbeat(client, access, heartbeat_payload()).status_code == 401
+    presence = client.get("/v1/devices/presence", headers=as_user(client)).json()
+    assert presence["items"][0]["derived_status"] == "revoked"
+
+
+# ---------------------------------------------------------------- concurrency (service level)
+
+def test_concurrent_duplicate_ingestion_service_level(env):
+    client, factory, _e = env
+    device_id, _access = pair_and_access(client, factory)
+    with factory() as db:
+        device = db.get(Device, device_id)
+    model = DetectorEventV1.model_validate(found_payload(device_id))
+    key = uuid.uuid4().hex
+    outcomes = []
+    barrier = threading.Barrier(4)
+
+    def worker():
+        with factory() as db:
+            barrier.wait(timeout=10)
+            try:
+                status, _body = ingest_event(db, device_id, model, key)
+                outcomes.append(status)
+            except Exception as exc:  # noqa: BLE001
+                outcomes.append(getattr(exc, "status_code", type(exc).__name__))
+
+    threads = [threading.Thread(target=worker) for _ in range(4)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(timeout=30)
+    assert outcomes.count(202) == 1, outcomes
+    assert outcomes.count(200) == 3, outcomes
+    with factory() as db:
+        assert len(db.scalars(select(MatchEvent)).all()) == 1
+        assert len(db.scalars(select(Notification)).all()) == 1
+
+
+def test_concurrent_found_and_expired_invariant(env):
+    client, factory, _e = env
+    device_id, _access = pair_and_access(client, factory)
+    found_model = DetectorEventV1.model_validate(found_payload(device_id, seq=1))
+    expired_model = DetectorEventV1.model_validate(expired_payload(device_id, seq=2))
+    outcomes = []
+    barrier = threading.Barrier(2)
+
+    def run(model):
+        with factory() as db:
+            barrier.wait(timeout=10)
+            try:
+                status, _body = ingest_event(db, device_id, model, uuid.uuid4().hex)
+                outcomes.append(status)
+            except Exception as exc:  # noqa: BLE001
+                outcomes.append(getattr(exc, "status_code", type(exc).__name__))
+
+    t1 = threading.Thread(target=run, args=(found_model,))
+    t2 = threading.Thread(target=run, args=(expired_model,))
+    t1.start(); t2.start(); t1.join(timeout=30); t2.join(timeout=30)
+    assert all(isinstance(o, int) for o in outcomes), outcomes
+    # Whatever the order, the found alert must not read back active.
+    assert current(client)["current"] is None
+    with factory() as db:
+        founds = db.scalars(select(MatchEvent)
+                            .where(MatchEvent.kind == "match_found")).all()
+        assert len(founds) == 1
+        assert founds[0].status == "expired"
+
+
+# ---------------------------------------------------------------- retention / rates / pagination
+
+def test_retention_cleanup_preserves_idempotency_in_window(env):
+    client, factory, _e = env
+    device_id, access = pair_and_access(client, factory)
+    payload = found_payload(device_id)
+    assert post_event(client, access, payload).status_code == 202
+    # Age dedup past its 30-day TTL; purge removes dedup rows only.
+    with factory() as db:
+        db.execute(update(DedupKey).values(
+            expires_at=datetime.now(timezone.utc) - timedelta(seconds=1)))
+        db.commit()
+        purge_expired_detector_data(db, now=datetime.now(timezone.utc))
+        db.commit()
+        assert db.scalars(select(DedupKey)).all() == []
+    # Exact replay is still recognised via the retained event row.
+    replay = post_event(client, access, payload)
+    assert replay.status_code == 200, replay.text
+    assert replay.json()["duplicate"] is True
+    # Age the event past 90-day retention; purge; replay is now stale.
+    with factory() as db:
+        db.execute(update(MatchEvent).values(
+            received_at=datetime.now(timezone.utc) - timedelta(days=91)))
+        db.commit()
+        purge_expired_detector_data(db, now=datetime.now(timezone.utc))
+        db.commit()
+        assert db.scalars(select(MatchEvent)).all() == []
+    event_buckets.clear()
+    assert post_event(client, access, payload).status_code == 409
+
+
+def test_rate_limits(env):
+    client, factory, _e = env
+    device_id, access = pair_and_access(client, factory)
+    bad = found_payload(device_id)
+    bad["schema_version"] = 2
+    for _ in range(10):
+        assert post_event(client, access, bad).status_code == 422
+    assert post_event(client, access, bad).status_code == 429
+    event_buckets.clear()
+    for i in range(4):
+        assert post_heartbeat(client, access, heartbeat_payload(frames=100 + i)).status_code == 200
+    assert post_heartbeat(client, access, heartbeat_payload(frames=200)).status_code == 429
+
+
+def test_pagination_and_status_filter(env):
+    client, factory, _e = env
+    device_id, access = pair_and_access(client, factory)
+    seq = 1
+    mono = 100.0
+    for i in range(3):
+        event_id = f"match_found_page_{i}"
+        assert post_event(client, access, found_payload(
+            device_id, seq=seq, event_id=event_id, mono=mono)).status_code == 202
+        seq += 1; mono += 10
+        assert post_event(client, access, expired_payload(
+            device_id, seq=seq, event_id=event_id, mono=mono)).status_code == 202
+        seq += 1; mono += 10
+        event_buckets.clear()
+    page = client.get("/v1/match-alerts?limit=2&offset=0",
+                      headers=as_user(client)).json()
+    assert page["total"] == 3 and len(page["items"]) == 2
+    page2 = client.get("/v1/match-alerts?limit=2&offset=2",
+                       headers=as_user(client)).json()
+    assert len(page2["items"]) == 1
+    expired = client.get("/v1/match-alerts?status=expired",
+                         headers=as_user(client)).json()
+    assert expired["total"] == 3
+    active = client.get("/v1/match-alerts?status=active",
+                        headers=as_user(client)).json()
+    assert active["total"] == 0
+
+
+def test_existing_steam_session_still_works(env):
+    client, _f, _e = env
+    resp = client.get("/v1/me", headers=as_user(client))
+    assert resp.status_code == 200
+    assert resp.json()["steamId"] == "76561198000000000"

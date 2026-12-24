@@ -27,6 +27,7 @@ Freshness / validity clocks (kept separate by design):
   alert validity.
 """
 
+import math
 from datetime import datetime
 from typing import Literal
 
@@ -65,10 +66,31 @@ class DetectorEventV1(BaseModel):
     event_id: str = Field(min_length=1, max_length=128)
     device_id: str = Field(min_length=1, max_length=36)
     detector_session_id: str = Field(pattern=r"^[0-9a-f]{32}$")
-    sequence_number: int = Field(ge=1)
+    sequence_number: int = Field(ge=1, le=2147483647)
     event_type: Literal["match_found", "match_expired"]
     occurred_at_utc: datetime
     monotonic_timestamp: float = Field(ge=0)
+
+    @field_validator(
+        "sequence_number",
+        "monotonic_timestamp",
+        "confidence",
+        "template_confidence",
+        "ocr_confidence",
+        mode="before",
+    )
+    @classmethod
+    def _reject_bool_numbers(cls, value):
+        if isinstance(value, bool):
+            raise ValueError("boolean is not a valid number")
+        return value
+
+    @field_validator("monotonic_timestamp")
+    @classmethod
+    def _require_finite_monotonic(cls, value: float) -> float:
+        if not math.isfinite(value):
+            raise ValueError("monotonic_timestamp must be finite")
+        return value
     confidence: float | None = Field(default=None, ge=0.0, le=1.0)
     template_confidence: float | None = Field(default=None, ge=0.0, le=1.0)
     ocr_confidence: float | None = Field(default=None, ge=0.0, le=1.0)
@@ -84,6 +106,13 @@ class DetectorEventV1(BaseModel):
     def _require_aware_utc(cls, value: datetime) -> datetime:
         if value.tzinfo is None:
             raise ValueError("occurred_at_utc must be timezone-aware (UTC)")
+        return value
+
+    @field_validator("frame_size", mode="before")
+    @classmethod
+    def _reject_bool_frame_size(cls, value):
+        if isinstance(value, (list, tuple)) and any(isinstance(v, bool) for v in value):
+            raise ValueError("frame_size values must be integers, not booleans")
         return value
 
     @field_validator("frame_size")
@@ -118,7 +147,21 @@ class HeartbeatV1(BaseModel):
     capture_backend: Literal["mss", "wayland", "x11", "stub"]
     fps: float = Field(gt=0, le=60)
     active_event_id: str | None = Field(default=None, max_length=128)
-    frames_processed: int | None = Field(default=None, ge=0)
+    frames_processed: int | None = Field(default=None, ge=0, le=2147483647)
+
+    @field_validator("fps", "frames_processed", mode="before")
+    @classmethod
+    def _reject_bool_heartbeat_numbers(cls, value):
+        if isinstance(value, bool):
+            raise ValueError("boolean is not a valid number")
+        return value
+
+    @field_validator("fps")
+    @classmethod
+    def _require_finite_fps(cls, value: float) -> float:
+        if not math.isfinite(value):
+            raise ValueError("fps must be finite")
+        return value
 
 
 def is_future_event(occurred_at_utc: datetime, now: datetime) -> bool:

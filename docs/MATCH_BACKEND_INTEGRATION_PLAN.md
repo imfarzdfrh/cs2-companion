@@ -1,13 +1,26 @@
 # Match Detector → Backend Integration — Phase 02-B Architecture Plan
 
 - **Status:** M0 (backend-independent foundations) and M1 (device pairing
-  and authentication) are implemented on the session branch per owner
-  authorization; Option A for D-1–D-10 was approved for this scope.
-  Later milestones remain provisional. Detector-specific M0 work requiring
-  PR #16 or Windows is explicitly pending (see §12, M0/M1).
+  and authentication) are **merged into `main`** via PR #18 (approved
+  HEAD `934428c73661846d9cd1b5b5f32ba807cb458706`, merge commit
+  `c2dd4506783dbdc9426ff78303b2a4d65dea212c`). `DETECTOR_DEVICES_ENABLED`
+  remains **disabled by default**; Alembic head was `0004` at that merge.
+  Option A for D-1–D-10 was approved for this scope. Later milestones
+  remain provisional. **Remaining detector-side M0 blockers:** PR #16
+  merge (still OPEN/DRAFT, unmodified by M2), owner real-game validation,
+  and Windows DPAPI / Linux Secret Service evidence — persistent desktop
+  credentials stay disabled until proven (see §12, M0/M1 and
+  `docs/DETECTOR_SECURE_STORAGE_EVALUATION.md`).
+  **M2 (event ingestion) is implemented** on the M2 session branch per
+  owner authorization (synthetic events only; no Windows/CS2 access);
+  see §15 for the implementation record, contract resolutions, and test
+  evidence. `DETECTOR_INGESTION_ENABLED` is disabled by default and M3
+  (SSE) has **not** been started.
 - **Base commit (recorded):** `08256a35f06c90ff5e82dacae5846d40de5ea9e1`
   (`feat(branding): replace legacy marks with new CS2 logo`). Verified again
   for this revision: `main` is still at this commit, Alembic head is `0003`.
+  *(Superseded for M2: verified base `c2dd4506783dbdc9426ff78303b2a4d65dea212c`
+  = `origin/main` at M2 start, Alembic head `0004`; see §15.)*
 - **Date:** 2026-12-23 · **Revision:** second-pass architecture review,
   superseding the first draft (commit `fc391c3`).
 - **Previous phase:** PR #16 — Phase 02-A Match Detector POC
@@ -1095,3 +1108,102 @@ branch.
 - Merge into `main`: not performed. ✓
 - New dependencies: none required for M1–M3; the push plugin is evaluated
   in M4. ✓
+
+---
+
+## 15. M2 implementation record (event ingestion)
+
+Implemented per owner authorization on the M2 session branch (draft PR
+targeting `main`; not merged). Verified base:
+`c2dd4506783dbdc9426ff78303b2a4d65dea212c` (= `origin/main`, Alembic
+head `0004` — re-verified at M2 start; no open PR adds a migration:
+#16 detector-only, #17/#15 touch `main.py`/`config.py` only, #19
+frontend-only). PR #16 was inspected read-only: its
+`MatchEvent(event_id=match_found_{monotonic_ms}_{counter}, type,
+confidence, …, started_at/last_seen_at/expired_at monotonic floats)`
+maps onto the §4.2 envelope exactly as §1.5/§4.2 describe; M0 detector
+changes remain pending that PR's merge. The M1 status follow-up commit
+`d49ed72…` (docs-only, unmerged) was incorporated into the header above
+without cherry-picking.
+
+**Endpoints** (all `404` while `DETECTOR_INGESTION_ENABLED=false`;
+device routes also require `DETECTOR_DEVICES_ENABLED=true` via the
+shared M1 token validation in `tokens.authenticate_device_token`):
+
+| Route | Auth | Notes |
+|---|---|---|
+| `POST /v1/devices/events` | device bearer | `match_found`/`match_expired`; `Idempotency-Key` required; 16 KiB; 10/min/device. `202` new, `200` duplicate. |
+| `POST /v1/devices/heartbeat` | device bearer | 30 s cadence; 4 KiB; ~4/min/device; returns `server_time` + derived presence. |
+| `GET /v1/match-alerts/current` | Steam session | Effectively-active alerts (`current` + `active[]`). |
+| `GET /v1/match-alerts` | Steam session | Bounded history (`status`, `limit`, `offset`; newest first). |
+| `GET /v1/match-alerts/{match_event_id}` | Steam session | Owner-scoped (`404` cross-account). |
+| `GET /v1/devices/presence` | Steam session | Per-device derived presence + active alert. |
+
+**Contract resolutions** (ambiguities fixed explicitly, covered by tests):
+
+1. *Heartbeat is the third event type, on its own endpoint.* §4.2's
+   `event_type` stays `match_found | match_expired`; `heartbeat` uses
+   `POST /v1/devices/heartbeat` with the `HeartbeatV1` shape (§5.1).
+   `event_type: "heartbeat"` on `/v1/devices/events` → `422`.
+2. *Exact-replay dedup precedes freshness/ordering.* A byte-identical
+   replay (same `Idempotency-Key` or same `(device, session, kind,
+   event_id)` with equal canonical payload hash) returns `200
+   duplicate` at any age inside retention, so network retries can never
+   turn into `409 stale_event`. Freshness (future >60 s → `422`;
+   found >300 s → `409`; expired >24 h → `409`) applies to genuinely
+   new events only. Same key/identity with a *different* payload →
+   `409`, except a further expiry envelope for an already-closed match,
+   which is a safe `200` duplicate (first closure wins).
+3. *Ordering exceptions cannot resurrect.* `sequence_number` must
+   advance per `(device, detector_session)` for new alerts; gaps OK;
+   `== last` → `409`; `< last` → `409` **except** (a) a late
+   `match_expired` closing a known still-closable found, and (b) a
+   `match_found` whose expiry was already stored as orphan (inserted
+   already-`expired`, no notification). Monotonic timestamps are only
+   compared within a session (or against the found they expire).
+4. *120 s actionable vs 300 s ceiling.* `valid_until = occurred + 120 s`
+   (merged M0 policy default) gates actionability; `occurred + 300 s`
+   is the absolute ceiling after which nothing reads active. Both are
+   recomputed at read time; the sweep persists only `server_timeout`
+   (ceiling) and `heartbeat_absent` closures.
+5. *Correlation is `(device_id, event_id)` for expiry* (same-session
+   found preferred), because a restart may expire the previous
+   session's prompt; found identity remains
+   `(device_id, detector_session_id, event_id)` (partial unique index).
+6. *Heartbeat staleness:* `frames_processed` regression → `409`
+   (no state change); equal counts are idempotent liveness. A running
+   heartbeat reporting a different/no `active_event_id` closes
+   stored-active alerts (`heartbeat_absent`); paused heartbeats never
+   close alerts. Presence is server-receipt derived (`online` <90 s,
+   `degraded` <300 s, else `offline`; revoked devices never online).
+
+**Schema (revision `0005`, additive; `0004` untouched):**
+`detector_sessions` (per-session sequence/monotonic/heartbeat state,
+`UNIQUE(device_id, detector_session_id)`), `match_events` (found =
+alert; partial unique indexes per kind; `payload_hash` retained for
+post-dedup-TTL replay recognition; check constraints), `dedup_keys`
+(`UNIQUE(device_id, key_type, key_value)`, 30 d `expires_at`).
+`delivery_outbox` is **deferred to M3**: §7.1's reservation is
+renumbered (M3 takes the next revision; push follows). One in-app
+`Notification` (`detector:<match_event_id>`) is written in the same
+transaction as a genuinely new found; duplicates/coalesced/orphaned
+found arrivals never notify. Retention runs opportunistically on the
+ingestion/heartbeat hot paths (dedup >30 d, events >90 d deleted);
+inside the window a purged dedup row still cannot resurrect an alert
+(event-row payload hash recognises the replay; beyond 90 d freshness
+rejects it).
+
+**Concurrency:** PostgreSQL `SELECT … FOR UPDATE` on device → session
+rows (bounded `lock_timeout`); SQLite `BEGIN IMMEDIATE`; unique
+constraints as backstop with deterministic loser handling (duplicate /
+conflict). Exactly one creator commits per (device, session, event).
+
+**Verification (synthetic fixtures only; no Windows/CS2):** backend
+suite + PostgreSQL suite green locally (see PR description for exact
+commands/counts); `alembic heads` = `0005`; upgrade from empty and from
+`0004`, downgrade/re-upgrade on SQLite **and** PostgreSQL (CI + local
+ephemeral PG); frontend unit/typecheck/lint/build unaffected (no
+frontend changes). Known limitations: in-process per-device rate
+buckets (single worker, as today); history list bounded scan (1000);
+no SSE/push (M3/M4); detector-side M0 items (outbox, keystore,
+real-game validation) remain blocked on PR #16 + owner hardware.
