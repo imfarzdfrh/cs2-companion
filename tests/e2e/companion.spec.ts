@@ -690,3 +690,238 @@ test('Match History keeps loading, empty and error states intact', async ({ page
   await page.getByRole('button', { name: 'Try again' }).click()
   await expect(history.getByText('No matches found. Try another search.')).toBeVisible()
 })
+
+test('Profile page uses the Pro Max identity, accounts, appearance and preferences design', async ({
+  page,
+}) => {
+  await mockSessionUser(page, aliceProfile)
+  await mockAppData(page, {})
+  let savedSettings: Record<string, unknown> | null = null
+  await page.route((url) => url.pathname === '/v1/accounts/faceit', (route) => {
+    if (route.request().method() === 'GET') {
+      return fulfillJson(route, 200, { faceitId: 'faceit-alice', nickname: 'alice_faceit' })
+    }
+    return fulfillJson(route, 200, { ok: true })
+  })
+  await page.route((url) => url.pathname === '/v1/settings', (route) => {
+    savedSettings = route.request().postDataJSON() as Record<string, unknown>
+    return fulfillJson(route, 200, { ok: true })
+  })
+  await page.goto('/profile')
+
+  const profilePage = page.locator('.profile-page')
+  await expect(profilePage.locator('> h1')).toHaveText('Your profile')
+  await expect(page.getByText('MAKE IT YOURS')).toHaveCount(0)
+
+  // Identity card: left-aligned flex row with the amber top border.
+  const identity = profilePage.locator('.profile-card.identity')
+  await expect(identity).toBeVisible()
+  const identityStyle = await identity.evaluate((el) => {
+    const cs = getComputedStyle(el)
+    return {
+      display: cs.display,
+      gap: cs.gap,
+      padding: cs.padding,
+      borderTop: cs.borderTop,
+      background: cs.backgroundColor,
+    }
+  })
+  expect(identityStyle.display).toBe('flex')
+  expect(identityStyle.gap).toBe('14px')
+  expect(identityStyle.padding).toBe('14px 16px')
+  expect(identityStyle.borderTop).toBe('2px solid rgb(242, 179, 93)')
+  expect(identityStyle.background).toBe('rgb(22, 29, 41)')
+  const avatar = identity.locator('.avatar.large')
+  await expect(avatar).toHaveText('A')
+  const avatarStyle = await avatar.evaluate((el) => {
+    const cs = getComputedStyle(el)
+    const r = el.getBoundingClientRect()
+    return { w: r.width, h: r.height, radius: cs.borderRadius, border: cs.border, bg: cs.backgroundColor, color: cs.color }
+  })
+  expect(avatarStyle).toMatchObject({
+    w: 64,
+    h: 64,
+    radius: '6px',
+    border: '1px solid rgb(61, 74, 99)',
+    bg: 'rgb(30, 39, 55)',
+    color: 'rgb(242, 179, 93)',
+  })
+  await expect(identity.locator('h2')).toHaveText('Alice Steam')
+  await expect(identity.locator('h2')).toHaveCSS('font-size', '22px')
+  await expect(identity.locator('.steam-id')).toHaveText('SteamID 76561198000000001')
+  await expect(identity.locator('.pill')).toHaveText('STEAM VERIFIED')
+  await expect(identity.locator('.pill')).toHaveCSS('border-radius', '4px')
+  await expect(identity.getByRole('button', { name: 'Update from Steam' })).toBeVisible()
+
+  // Connected accounts: slash heading, gold shield, orange F mark, linked name.
+  const accountsTitle = profilePage.locator('.section-title').first().locator('h2')
+  await expect(accountsTitle).toHaveText('Connected accounts')
+  await expect(accountsTitle).toHaveCSS('text-transform', 'uppercase')
+  const slash = await accountsTitle.evaluate((el) => {
+    const cs = getComputedStyle(el, '::before')
+    return [cs.width, cs.height, cs.backgroundColor, cs.transform]
+  })
+  expect(slash).toEqual(['3px', '14px', 'rgb(242, 179, 93)', 'matrix(1, 0, -0.249328, 1, 0, 0)'])
+  const accounts = profilePage.locator('.accounts')
+  await expect(accounts.locator('.settings-row').first()).toContainText('Connected securely')
+  const shieldColor = await accounts
+    .locator('.settings-row > svg')
+    .first()
+    .evaluate((el) => getComputedStyle(el).color)
+  expect(shieldColor).toBe('rgb(242, 179, 93)')
+  const mark = accounts.locator('.faceit-mark')
+  await expect(mark).toHaveText('F')
+  await expect(mark).toHaveCSS('background-color', 'rgb(255, 106, 19)')
+  const unlink = accounts.getByRole('button', { name: 'Unlink', exact: true })
+  await expect(unlink).toHaveCSS('min-width', '88px')
+  await expect(unlink).toHaveCSS('min-height', '44px')
+  await expect(unlink).toHaveCSS('background-color', 'rgb(30, 39, 55)')
+  const faceitIdentity = accounts.locator('.faceit-identity')
+  await expect(faceitIdentity).toContainText('Linked account')
+  await expect(faceitIdentity.locator('strong')).toHaveText('alice_faceit')
+  const viewLink = faceitIdentity.getByRole('link', { name: /View on FACEIT/ })
+  await expect(viewLink).toHaveAttribute('href', 'https://www.faceit.com/en/players/alice_faceit')
+  await expect(viewLink).toHaveAttribute('target', '_blank')
+  await expect(profilePage.locator('.account-hint')).toContainText('public data lookup')
+
+  // Appearance: amber selected theme, persisted.
+  const themed = profilePage.getByRole('group', { name: 'Theme' })
+  await expect(themed.getByRole('button', { name: 'dark', exact: true })).toHaveAttribute(
+    'aria-pressed',
+    'true'
+  )
+  await themed.getByRole('button', { name: 'light', exact: true }).click()
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'light')
+  await expect(themed.getByRole('button', { name: 'light', exact: true })).toHaveCSS(
+    'background-color',
+    'rgb(242, 179, 93)'
+  )
+  expect(await page.evaluate(() => localStorage.getItem('cs2-theme'))).toBe('light')
+  await themed.getByRole('button', { name: 'system', exact: true }).click()
+  await expect(themed.getByRole('button', { name: 'system', exact: true })).toHaveAttribute(
+    'aria-pressed',
+    'true'
+  )
+  await themed.getByRole('button', { name: 'dark', exact: true }).click()
+
+  // Notification preferences: slashed panel heading, real checkboxes, real save.
+  await expect(profilePage.locator('.panel-heading h2')).toHaveText('Notification preferences')
+  const sound = profilePage.locator('label.settings-row').filter({ hasText: 'Sound' }).locator('input')
+  const vibration = profilePage
+    .locator('label.settings-row')
+    .filter({ hasText: 'Vibration' })
+    .locator('input')
+  await expect(sound).toBeChecked()
+  await expect(vibration).toBeChecked()
+  await expect(sound).toHaveCSS('accent-color', 'rgb(242, 166, 51)')
+  await sound.click()
+  await profilePage.getByRole('button', { name: 'Save preferences' }).click()
+  await expect(page.locator('.toast')).toHaveText('Preferences saved')
+  expect(savedSettings).toMatchObject({ sound: false, vibration: true, sync_alerts: true, theme: 'dark' })
+
+  // Companion link card, full-width sign out and the version footer.
+  const companionLink = profilePage.locator('.link-list a')
+  await expect(companionLink).toHaveAttribute('href', '/companion')
+  await expect(companionLink).toContainText('Match companion capabilities')
+  const signOut = profilePage.getByRole('button', { name: 'Sign out' })
+  await expect(signOut).toHaveClass(/secondary sign-out/)
+  await expect(signOut).toHaveCSS('min-height', '48px')
+  await expect(profilePage.getByText('CS2 COMPANION · FOUNDATION 0.1.0')).toBeVisible()
+})
+
+test('Profile FACEIT unlink is a two-step confirmation that cannot be sent twice', async ({
+  page,
+}) => {
+  await mockSessionUser(page, aliceProfile)
+  await mockAppData(page, {})
+  // Stateful session: /v1/me follows the link state the test drives.
+  let linked = true
+  await page.route(
+    (url) => url.pathname === '/v1/me',
+    (route) => fulfillJson(route, 200, { ...aliceProfile, faceitId: linked ? 'faceit-alice' : null })
+  )
+  await page.route(
+    (url) => url.pathname === '/v1/me/profile/refresh',
+    (route) =>
+      fulfillJson(route, 200, {
+        ...aliceProfile,
+        faceitId: linked ? 'faceit-alice' : null,
+        profileAvailable: true,
+        profileSyncedAt: new Date().toISOString(),
+      })
+  )
+  const deleteGate = deferred()
+  let deletes = 0
+  let posts = 0
+  await page.route((url) => url.pathname === '/v1/accounts/faceit', async (route) => {
+    const method = route.request().method()
+    if (method === 'GET') {
+      return fulfillJson(route, 200, { faceitId: 'faceit-alice', nickname: 'alice_faceit' })
+    }
+    if (method === 'DELETE') {
+      deletes += 1
+      await deleteGate.promise
+      linked = false
+      return fulfillJson(route, 200, { ok: true })
+    }
+    posts += 1
+    linked = true
+    return fulfillJson(route, 200, { ok: true })
+  })
+  await page.goto('/profile')
+  const accounts = page.locator('.accounts')
+  const unlink = accounts.getByRole('button', { name: 'Unlink', exact: true })
+  await expect(unlink).toBeVisible()
+
+  // First tap only asks; cancelling sends nothing and returns focus.
+  await unlink.click()
+  const confirm = accounts.locator('.confirm-unlink')
+  await expect(confirm).toBeVisible()
+  await expect(confirm).toContainText('Unlink FACEIT? Your stats and match history stay hidden')
+  await expect(accounts.getByRole('button', { name: 'Unlink', exact: true })).toHaveCount(0)
+  const danger = confirm.locator('.button.danger')
+  await expect(danger).toHaveCSS('border-top-color', 'rgb(244, 130, 122)')
+  await expect(confirm.getByRole('button', { name: 'Cancel' })).toBeFocused()
+  await confirm.getByRole('button', { name: 'Cancel' }).click()
+  await expect(confirm).toHaveCount(0)
+  await expect(unlink).toBeFocused()
+  expect(deletes).toBe(0)
+
+  // Second tap sends exactly one DELETE even if pressed again in flight.
+  await unlink.click()
+  await danger.click()
+  await expect(danger).toHaveText('Unlinking…')
+  await expect(danger).toHaveAttribute('aria-disabled', 'true')
+  await expect(confirm.getByRole('button', { name: 'Cancel' })).toBeDisabled()
+  await danger.click({ force: true }).catch(() => undefined)
+  expect(deletes).toBe(1)
+  deleteGate.resolve()
+  await expect(page.locator('.toast')).toHaveText('FACEIT unlinked')
+  await expect(confirm).toHaveCount(0)
+  await expect(accounts.locator('.faceit-identity')).toHaveCount(0)
+  const connect = accounts.getByRole('button', { name: 'Connect', exact: true })
+  await expect(connect).toBeVisible()
+  await expect(connect).toBeFocused()
+  await expect(connect).toHaveCSS('background-color', 'rgb(242, 179, 93)')
+  await expect(accounts).toContainText('Connect using your SteamID')
+
+  // Linking again works through the same amber Connect button.
+  await connect.click()
+  await expect(accounts.getByRole('button', { name: 'Unlink', exact: true })).toBeVisible()
+  expect(posts).toBe(1)
+  expect(deletes).toBe(1)
+})
+
+test('Profile linked FACEIT name falls back honestly when the lookup fails', async ({ page }) => {
+  await mockSessionUser(page, aliceProfile)
+  await mockAppData(page, {})
+  await page.route((url) => url.pathname === '/v1/accounts/faceit', (route) =>
+    fulfillJson(route, 404, { detail: 'Not found' })
+  )
+  await page.goto('/profile')
+  const identity = page.locator('.faceit-identity')
+  await expect(identity).toBeVisible()
+  await expect(identity.locator('strong')).toHaveText('Name unavailable')
+  await expect(identity.getByRole('link', { name: /View on FACEIT/ })).toHaveCount(0)
+  await expect(page.locator('.accounts')).toContainText('Public account associated')
+})
