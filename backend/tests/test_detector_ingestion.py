@@ -753,15 +753,35 @@ def test_retention_cleanup_preserves_idempotency_in_window(env):
 def test_rate_limits(env):
     client, factory, _e = env
     device_id, access = pair_and_access(client, factory)
-    bad = found_payload(device_id)
-    bad["schema_version"] = 2
-    for _ in range(10):
-        assert post_event(client, access, bad).status_code == 422
-    assert post_event(client, access, bad).status_code == 429
+    # Ten schema-valid, genuinely distinct events consume the budget
+    # (coalesced repeats of *new* event identities still count).
+    for i in range(10):
+        resp = post_event(client, access, found_payload(
+            device_id, seq=i + 1, event_id=f"match_found_rate_{i}",
+            mono=100.0 + i))
+        assert resp.status_code in (200, 202), resp.text
+    eleventh = post_event(client, access, found_payload(
+        device_id, seq=11, event_id="match_found_rate_11", mono=111.0))
+    assert eleventh.status_code == 429
+    assert eleventh.headers.get("retry-after") == "60"
     event_buckets.clear()
     for i in range(4):
         assert post_heartbeat(client, access, heartbeat_payload(frames=100 + i)).status_code == 200
     assert post_heartbeat(client, access, heartbeat_payload(frames=200)).status_code == 429
+
+
+def test_exact_replays_do_not_consume_rate_budget(env):
+    """Review regression: retries after a lost response must not starve
+    a later legitimate expiration event."""
+    client, factory, _e = env
+    device_id, access = pair_and_access(client, factory)
+    payload = found_payload(device_id)
+    assert post_event(client, access, payload).status_code == 202
+    # 15 exact replays (fresh idempotency keys) all succeed as duplicates.
+    for _ in range(15):
+        assert post_event(client, access, payload).status_code == 200
+    # The real expiry still goes through immediately.
+    assert post_event(client, access, expired_payload(device_id)).status_code == 202
 
 
 def test_pagination_and_status_filter(env):
@@ -790,6 +810,200 @@ def test_pagination_and_status_filter(env):
     active = client.get("/v1/match-alerts?status=active",
                         headers=as_user(client)).json()
     assert active["total"] == 0
+
+
+# ---------------------------------------------------------------- review regressions (M2 security review)
+
+def test_ended_session_found_rejected_after_restart(env):
+    """Traffic from a superseded session must not create new alerts."""
+    client, factory, _e = env
+    device_id, access = pair_and_access(client, factory)
+    assert post_event(client, access, found_payload(device_id, session=SESSION)).status_code == 202
+    assert post_event(client, access, expired_payload(device_id, session=SESSION)).status_code == 202
+    # Restart: new session heartbeat supersedes SESSION.
+    assert post_heartbeat(client, access, heartbeat_payload(session=SESSION2)).status_code == 200
+    stale = post_event(client, access, found_payload(
+        device_id, session=SESSION, seq=3, event_id="match_found_stale", mono=120.0))
+    assert stale.status_code == 409
+    assert "stale_session" in stale.text
+    assert current(client)["current"] is None
+
+
+def test_never_seen_session_found_rejected_while_other_session_fresh(env):
+    """Delayed pre-restart found (session never seen) arriving while the
+    restart's heartbeat is fresh must not create an alert."""
+    client, factory, _e = env
+    device_id, access = pair_and_access(client, factory)
+    assert post_heartbeat(client, access, heartbeat_payload(session=SESSION2)).status_code == 200
+    occurred = datetime.now(timezone.utc) - timedelta(seconds=30)
+    resp = post_event(client, access, found_payload(
+        device_id, session=SESSION, occurred=occurred))
+    assert resp.status_code == 409
+    assert current(client)["current"] is None
+
+
+def test_ended_session_heartbeat_rejected_no_close_no_liveness(env):
+    client, factory, _e = env
+    device_id, access = pair_and_access(client, factory)
+    assert post_heartbeat(client, access, heartbeat_payload(
+        session=SESSION, frames=100)).status_code == 200
+    assert post_heartbeat(client, access, heartbeat_payload(
+        session=SESSION2, frames=100, active_event_id="match_found_9")).status_code == 200
+    assert post_event(client, access, found_payload(
+        device_id, session=SESSION2, event_id="match_found_9")).status_code == 202
+    with factory() as db:
+        before = db.get(Device, device_id).last_heartbeat_at
+    delayed = post_heartbeat(client, access, heartbeat_payload(
+        session=SESSION, frames=150, active_event_id=None))
+    assert delayed.status_code == 409
+    # New session's alert survives; liveness was not extended by the
+    # stale beat; presence still reports the new session.
+    assert current(client)["current"] is not None
+    with factory() as db:
+        assert db.get(Device, device_id).last_heartbeat_at == before
+    presence = client.get("/v1/devices/presence", headers=as_user(client)).json()
+    assert presence["items"][0]["detector_session_id"] == SESSION2
+    assert presence["items"][0]["active_match_event_id"] is not None
+
+
+def test_cross_session_expired_does_not_close_other_sessions_found(env):
+    client, factory, _e = env
+    device_id, access = pair_and_access(client, factory)
+    assert post_event(client, access, found_payload(
+        device_id, session=SESSION, event_id="match_found_1")).status_code == 202
+    resp = post_event(client, access, expired_payload(
+        device_id, session=SESSION2, event_id="match_found_1", seq=1, mono=150.0))
+    assert resp.status_code == 202, resp.text
+    assert resp.json()["status"] == "orphan"
+    assert current(client)["current"] is not None
+
+
+def test_ended_session_expired_still_closes_own_found(env):
+    client, factory, _e = env
+    device_id, access = pair_and_access(client, factory)
+    assert post_event(client, access, found_payload(device_id, session=SESSION)).status_code == 202
+    # Restart beat still confirming the same prompt does not close it.
+    assert post_heartbeat(client, access, heartbeat_payload(
+        session=SESSION2, active_event_id="match_found_1")).status_code == 200
+    resp = post_event(client, access, expired_payload(device_id, session=SESSION))
+    assert resp.status_code == 202, resp.text
+    assert current(client)["current"] is None
+
+
+def test_restart_heartbeat_absent_closes_previous_session_alert(env):
+    """Intended path preserved: a running new-session heartbeat that
+    reports no active event closes the previous session's alert."""
+    client, factory, _e = env
+    device_id, access = pair_and_access(client, factory)
+    found = post_event(client, access, found_payload(device_id, session=SESSION))
+    match_event_id = found.json()["match_event_id"]
+    assert post_heartbeat(client, access, heartbeat_payload(
+        session=SESSION2, active_event_id=None)).status_code == 200
+    assert current(client)["current"] is None
+    detail = client.get(f"/v1/match-alerts/{match_event_id}",
+                        headers=as_user(client)).json()
+    assert detail["expiry_reason"] == "heartbeat_absent"
+
+
+def test_equal_frames_conflicting_heartbeat_rejected(env):
+    client, factory, _e = env
+    device_id, access = pair_and_access(client, factory)
+    assert post_event(client, access, found_payload(device_id)).status_code == 202
+    beat = heartbeat_payload(active_event_id="match_found_1", frames=100)
+    assert post_heartbeat(client, access, beat).status_code == 200
+    # Exact re-delivery stays accepted...
+    assert post_heartbeat(client, access, dict(beat)).status_code == 200
+    # ...but the same frame count with a different snapshot conflicts.
+    conflict = post_heartbeat(client, access, heartbeat_payload(
+        active_event_id=None, frames=100))
+    assert conflict.status_code == 409
+    assert current(client)["current"] is not None
+
+
+def test_framesless_beat_is_liveness_only_with_baseline(env):
+    client, factory, _e = env
+    device_id, access = pair_and_access(client, factory)
+    assert post_heartbeat(client, access, heartbeat_payload(frames=500)).status_code == 200
+    assert post_event(client, access, found_payload(device_id)).status_code == 202
+    resp = post_heartbeat(client, access, heartbeat_payload(
+        active_event_id=None, frames=None))
+    assert resp.status_code == 200
+    # Unordered beat must not overwrite the snapshot or close the alert.
+    assert current(client)["current"] is not None
+
+
+def test_payload_hash_timezone_representation_is_duplicate(env):
+    client, factory, _e = env
+    device_id, access = pair_and_access(client, factory)
+    occurred = datetime.now(timezone.utc)
+    first = post_event(client, access, found_payload(device_id, occurred=occurred))
+    assert first.status_code == 202
+    plus2 = occurred.astimezone(timezone(timedelta(hours=2)))
+    replay = post_event(client, access, found_payload(device_id, occurred=plus2))
+    assert replay.status_code == 200, replay.text
+    assert replay.json()["match_event_id"] == first.json()["match_event_id"]
+
+
+def test_replay_after_revocation_is_401(env):
+    client, factory, _e = env
+    device_id, access = pair_and_access(client, factory)
+    payload = found_payload(device_id)
+    assert post_event(client, access, payload).status_code == 202
+    assert client.delete(f"/v1/devices/{device_id}",
+                         headers=as_user(client)).status_code == 200
+    assert post_event(client, access, payload).status_code == 401
+    assert post_heartbeat(client, access, heartbeat_payload()).status_code == 401
+
+
+def test_pagination_is_exact(env):
+    """History pagination/totals stay exact beyond a handful of rows
+    (regression for the removed 1000-row scan cap)."""
+    client, factory, _e = env
+    device_id, access = pair_and_access(client, factory)
+    now = datetime.now(timezone.utc)
+    with factory() as db:
+        device = db.get(Device, device_id)
+        device.last_heartbeat_at = now
+        db.commit()
+        for i in range(25):
+            if i < 20:
+                status, occurred = "expired", now - timedelta(days=1, minutes=i)
+            elif i < 23:
+                status, occurred = "active", now - timedelta(seconds=200)
+            else:
+                status, occurred = "active", now - timedelta(seconds=10 * (i - 22))
+            db.add(MatchEvent(
+                id=f"{i:032x}", user_id=1, device_id=device_id,
+                kind="match_found", event_id=f"seed_{i}",
+                detector_session_id=SESSION, sequence_number=i + 1,
+                occurred_at_utc=occurred, monotonic_timestamp=float(i),
+                confidence=0.9, schema_version=1,
+                idempotency_key=f"seed-key-{i}", payload_hash="0" * 64,
+                received_at=now - timedelta(minutes=25 - i),
+                status=status,
+                valid_until=occurred + timedelta(seconds=120),
+                expired_at=occurred + timedelta(seconds=30) if status == "expired" else None,
+                expiry_reason="disappearance" if status == "expired" else None,
+                last_seen_at=now,
+            ))
+        db.commit()
+    seen = []
+    for offset in (0, 10, 20):
+        page = client.get(f"/v1/match-alerts?limit=10&offset={offset}",
+                          headers=as_user(client)).json()
+        assert page["total"] == 25
+        seen.extend(item["match_event_id"] for item in page["items"])
+    assert len(seen) == 25 and len(set(seen)) == 25
+    expired = client.get("/v1/match-alerts?status=expired&limit=100",
+                         headers=as_user(client)).json()
+    assert expired["total"] == 23 and len(expired["items"]) == 23
+    active = client.get("/v1/match-alerts?status=active&limit=100",
+                        headers=as_user(client)).json()
+    assert active["total"] == 2
+    assert all(item["status"] == "active" for item in active["items"])
+    beyond = client.get("/v1/match-alerts?limit=10&offset=25",
+                        headers=as_user(client)).json()
+    assert beyond["items"] == [] and beyond["total"] == 25
 
 
 def test_existing_steam_session_still_works(env):

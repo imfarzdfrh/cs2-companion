@@ -99,6 +99,87 @@ def test_migration_0005_from_empty_database(tmp_path):
     _alembic(url, "upgrade", "head")
 
 
+def test_check_and_unique_constraints_enforced(tmp_path):
+    """0005 constraints reject corrupt rows at the database level
+    (notably confidence bounds and per-kind identity uniqueness)."""
+    from sqlalchemy import create_engine
+    from sqlalchemy.exc import IntegrityError
+    from sqlalchemy.orm import sessionmaker
+
+    db_path = tmp_path / "constraints.db"
+    url = f"sqlite:///{db_path}"
+    _alembic(url, "upgrade", "head")
+
+    sys.path.insert(0, str(BACKEND))
+    from datetime import datetime, timezone  # noqa: E402
+
+    from app.models.database import DedupKey, MatchEvent, User  # noqa: E402
+
+    ts = datetime(2026, 1, 1, tzinfo=timezone.utc)
+
+    engine = create_engine(url)
+    factory = sessionmaker(engine)
+    base = dict(
+        id="a" * 32, user_id=1, device_id="b" * 32, kind="match_found",
+        event_id="e1", detector_session_id="0" * 32, sequence_number=1,
+        occurred_at_utc=ts,
+        monotonic_timestamp=1.0, confidence=0.9, schema_version=1,
+        idempotency_key="k1", payload_hash="0" * 64,
+        received_at=ts, status="active",
+        last_seen_at=ts,
+    )
+    with factory() as db:
+        db.add(User(id=1, steam_id="76561198000000000"))
+        # FK target device row would be needed for full insert; use a
+        # dedicated constraint check via raw inserts on a scratch user
+        # is unnecessary -- SQLite FK enforcement is off by default, so
+        # constraint violations below are the check/unique layer only.
+        db.commit()
+        db.add(MatchEvent(**base))
+        db.commit()
+        # Duplicate found identity violates the partial unique index.
+        db.add(MatchEvent(**{**base, "id": "c" * 32, "idempotency_key": "k2"}))
+        with pytest.raises(IntegrityError):
+            db.commit()
+        db.rollback()
+        # A match_expired row MAY reuse the event_id (distinct kind).
+        db.add(MatchEvent(**{
+            **base, "id": "d" * 32, "kind": "match_expired",
+            "idempotency_key": "k3", "status": "expired",
+            "expiry_reason": "disappearance",
+        }))
+        db.commit()
+        # Check constraints: bogus kind, confidence out of bounds.
+        db.add(MatchEvent(**{
+            **base, "id": "e" * 32, "event_id": "e2", "kind": "bogus",
+            "idempotency_key": "k4",
+        }))
+        with pytest.raises(IntegrityError):
+            db.commit()
+        db.rollback()
+        db.add(MatchEvent(**{
+            **base, "id": "f" * 32, "event_id": "e3", "confidence": 1.5,
+            "idempotency_key": "k5",
+        }))
+        with pytest.raises(IntegrityError):
+            db.commit()
+        db.rollback()
+        # Dedup unique scope.
+        key = dict(
+            id="1" * 32, device_id="b" * 32, key_type="idempotency",
+            key_value="kk", payload_hash="0" * 64,
+            created_at=ts,
+            expires_at=datetime(2026, 2, 1, tzinfo=timezone.utc),
+        )
+        db.add(DedupKey(**key))
+        db.commit()
+        db.add(DedupKey(**{**key, "id": "2" * 32}))
+        with pytest.raises(IntegrityError):
+            db.commit()
+        db.rollback()
+    engine.dispose()
+
+
 @pytest.mark.skipif(not PG_URL, reason="SEEDED_PG_DATABASE_URL not set")
 def test_migration_0005_postgres_roundtrip():
     from sqlalchemy import create_engine, text

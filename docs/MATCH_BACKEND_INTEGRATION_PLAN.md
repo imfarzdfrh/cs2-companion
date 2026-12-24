@@ -1166,16 +1166,34 @@ shared M1 token validation in `tokens.authenticate_device_token`):
    is the absolute ceiling after which nothing reads active. Both are
    recomputed at read time; the sweep persists only `server_timeout`
    (ceiling) and `heartbeat_absent` closures.
-5. *Correlation is `(device_id, event_id)` for expiry* (same-session
-   found preferred), because a restart may expire the previous
-   session's prompt; found identity remains
+5. *Correlation is session-scoped for expiry* (revised in the M2
+   security review): a `match_expired` closes only a `match_found`
+   from the **same** `detector_session_id`. The detector emits expiry
+   in the session that detected the prompt (its shutdown expiry fires
+   in-process before any restart), and event IDs can collide across
+   sessions after a counter reset, so device-wide correlation could
+   let one session's expiry close another session's match. A
+   cross-session expiry is stored as an orphan (audit only) and closes
+   nothing. Found identity is likewise
    `(device_id, detector_session_id, event_id)` (partial unique index).
+   Superseded (ended) sessions additionally cannot create new alerts
+   (`409 stale_session`): neither can delayed pre-restart traffic from
+   a never-seen session while another session's heartbeat is fresh.
+   Coalescing and same-session closure from an ended session remain
+   allowed because neither can resurrect or duplicate an alert.
 6. *Heartbeat staleness:* `frames_processed` regression → `409`
-   (no state change); equal counts are idempotent liveness. A running
+   (no state change); equal counts are idempotent liveness, but equal
+   counts with a *different* snapshot are a conflicting replay (`409`).
+   Beats from superseded sessions → `409 stale_session` (no liveness
+   extension, no closure). Beats without `frames_processed` carry no
+   ordering evidence: once a session has a frames baseline they are
+   liveness-only (no snapshot overwrite, no closure). A running
    heartbeat reporting a different/no `active_event_id` closes
    stored-active alerts (`heartbeat_absent`); paused heartbeats never
    close alerts. Presence is server-receipt derived (`online` <90 s,
-   `degraded` <300 s, else `offline`; revoked devices never online).
+   `degraded` <300 s, else `offline`; revoked devices never online;
+   a heartbeat is inferred freshness -- only the detector's own
+   `match_found` confirms prompt presence).
 
 **Schema (revision `0005`, additive; `0004` untouched):**
 `detector_sessions` (per-session sequence/monotonic/heartbeat state,
@@ -1204,6 +1222,6 @@ commands/counts); `alembic heads` = `0005`; upgrade from empty and from
 `0004`, downgrade/re-upgrade on SQLite **and** PostgreSQL (CI + local
 ephemeral PG); frontend unit/typecheck/lint/build unaffected (no
 frontend changes). Known limitations: in-process per-device rate
-buckets (single worker, as today); history list bounded scan (1000);
+buckets (single worker, as today); read endpoints sweep-persist on GET (bounded stored-active set);
 no SSE/push (M3/M4); detector-side M0 items (outbox, keystore,
 real-game validation) remain blocked on PR #16 + owner hardware.

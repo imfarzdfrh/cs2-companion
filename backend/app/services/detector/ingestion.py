@@ -54,6 +54,7 @@ from app.services.detector.contracts import (
     DEDUP_TTL_SECONDS,
     DETECTION_FRESHNESS_SECONDS,
     EXPIRED_ACCEPTANCE_WINDOW_SECONDS,
+    HEARTBEAT_FRESHNESS_SECONDS,
     DetectorEventV1,
 )
 from app.services.detector.lifecycle import (
@@ -74,10 +75,17 @@ _MAX_ATTEMPTS = 4
 
 
 def payload_hash(event: DetectorEventV1) -> str:
-    """Canonical SHA-256 over the validated payload (all fields)."""
-    canonical = json.dumps(
-        event.model_dump(mode="json"), sort_keys=True, separators=(",", ":")
+    """Canonical SHA-256 over the validated payload (all fields).
+
+    ``occurred_at_utc`` is normalized to UTC first, so the same instant
+    expressed with a different offset (``Z`` vs ``+02:00``) hashes
+    identically and replays as a duplicate rather than a conflict.
+    """
+    dumped = event.model_dump(mode="json")
+    dumped["occurred_at_utc"] = (
+        event.occurred_at_utc.astimezone(timezone.utc).isoformat()
     )
+    canonical = json.dumps(dumped, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
@@ -131,20 +139,29 @@ def _find_rows(db, device_id, event_id):
 
 
 def _pick_found(rows, session_id):
-    founds = [r for r in rows if r.kind == "match_found"]
-    if not founds:
-        return None
-    founds.sort(
-        key=lambda r: (r.detector_session_id == session_id, utc(r.received_at)),
-        reverse=True,
-    )
-    return founds[0]
+    """The same-session found row for an expiry to close, or None.
+
+    Correlation is deliberately session-scoped: the detector emits
+    ``match_expired`` in the session that detected the prompt (its
+    shutdown expiry fires in-process before any restart), so a
+    cross-session expiry must never close another session's match —
+    it is stored as an orphan for audit instead. Event IDs can collide
+    across sessions after a restart (counter reset), which makes
+    device-wide correlation unsafe.
+    """
+    for row in rows:
+        if row.kind == "match_found" and row.detector_session_id == session_id:
+            return row
+    return None
 
 
-def _find_orphan(rows):
+def _find_orphan(rows, session_id):
+    """Latest same-session orphan expiry for this event_id, or None."""
     orphans = [
         r for r in rows
-        if r.kind == "match_expired" and r.status == "orphan"
+        if r.kind == "match_expired"
+        and r.status == "orphan"
+        and r.detector_session_id == session_id
     ]
     if not orphans:
         return None
@@ -153,8 +170,9 @@ def _find_orphan(rows):
 
 
 def ensure_session(db, device_id, session_id, now, *, dialect):
-    """Return the (locked on PostgreSQL) session row, creating it and
-    ending the device's previous sessions when first seen."""
+    """Return ``(session_row, created)``, creating the row (and ending
+    the device's previous sessions) when first seen. The row is locked
+    on PostgreSQL."""
     stmt = select(DetectorSession).where(
         DetectorSession.device_id == device_id,
         DetectorSession.detector_session_id == session_id,
@@ -163,7 +181,7 @@ def ensure_session(db, device_id, session_id, now, *, dialect):
         stmt = stmt.with_for_update()
     session = db.scalars(stmt).first()
     if session is not None:
-        return session
+        return session, False
     session = DetectorSession(
         id=uuid.uuid4().hex,
         device_id=device_id,
@@ -175,6 +193,10 @@ def ensure_session(db, device_id, session_id, now, *, dialect):
     db.add(session)
     db.flush()
     # A new session supersedes earlier ones for this device (restart).
+    # (A session first seen late is *not* born-superseded: first-sight
+    # order cannot distinguish a restart from delayed traffic. The
+    # ingestion path guards new alerts from non-current sessions
+    # against the device's freshest heartbeat instead.)
     from sqlalchemy import update as sa_update
 
     db.execute(
@@ -186,7 +208,7 @@ def ensure_session(db, device_id, session_id, now, *, dialect):
         )
         .values(ended_at=now)
     )
-    return session
+    return session, True
 
 
 def _lock_device(db, device_id, dialect):
@@ -270,7 +292,8 @@ def _new_event_row(*, device, event, kind, status, related_event_id, phash,
     )
 
 
-def _create_found(db, *, device, event, orphan, phash, idempotency_key, now):
+def _create_found(db, *, device, event, orphan, phash, idempotency_key, now,
+                  session_ended=False):
     if orphan is not None:
         row = _new_event_row(
             device=device, event=event, kind="match_found", status="expired",
@@ -329,6 +352,25 @@ def _create_found(db, *, device, event, orphan, phash, idempotency_key, now):
             status_word="duplicate", now=now, event=event,
             extra={"coalesced": True},
         )
+    if session_ended:
+        # Stale-session traffic must not create a new alert after a
+        # restart superseded this session. (Coalescing into a live
+        # alert and recording an already-expired found above remain
+        # allowed: neither can resurrect or duplicate an alert.)
+        raise HTTPException(409, "stale_session: detector session superseded")
+    if (
+        latest_hb is not None
+        and latest_hb.detector_session_id != event.detector_session_id
+        and latest_hb.last_heartbeat_at is not None
+        and (now - utc(latest_hb.last_heartbeat_at)).total_seconds()
+        <= HEARTBEAT_FRESHNESS_SECONDS
+    ):
+        # A different session heartbeated freshly (the running detector
+        # is that session); this found is delayed pre-restart traffic
+        # from a session that was never seen before the restart. A
+        # genuine restart sends its own heartbeat first (flush order),
+        # which makes its session current and this guard pass.
+        raise HTTPException(409, "stale_session: detector session superseded")
     row = _new_event_row(
         device=device, event=event, kind="match_found", status="active",
         related_event_id=None, phash=phash,
@@ -448,9 +490,12 @@ def _ingest_txn(db, device_id, event, idempotency_key, now):
             raise HTTPException(409, "stale_event: match_expired older than 24 hours")
 
         # 3. Per-session ordering.
-        session = ensure_session(db, device.id, event.detector_session_id, now, dialect=dialect)
+        session, _created = ensure_session(
+            db, device.id, event.detector_session_id, now, dialect=dialect
+        )
         session.last_seen_at = now
-        orphan = _find_orphan(rows)
+        session_ended = session.ended_at is not None
+        orphan = _find_orphan(rows, event.detector_session_id)
         last = session.last_sequence_number or 0
         if event.sequence_number < last:
             # Out-of-order exceptions that cannot resurrect or duplicate:
@@ -477,6 +522,7 @@ def _ingest_txn(db, device_id, event, idempotency_key, now):
                 return _create_found(
                     db, device=device, event=event, orphan=orphan,
                     phash=phash, idempotency_key=idempotency_key, now=now,
+                    session_ended=session_ended,
                 )
             raise HTTPException(409, "sequence_out_of_order")
         if event.sequence_number == last:
@@ -494,6 +540,7 @@ def _ingest_txn(db, device_id, event, idempotency_key, now):
             return _create_found(
                 db, device=device, event=event, orphan=orphan,
                 phash=phash, idempotency_key=idempotency_key, now=now,
+                session_ended=session_ended,
             )
         # match_expired
         if found_row is not None:

@@ -16,6 +16,15 @@ Replay/staleness rules:
   produce it.
 * Receipt time is always server time; client clocks are never trusted
   for liveness.
+* A beat from a superseded (ended) session is rejected
+  (``409 stale_session``, no state change): delayed pre-restart beats
+  must neither extend liveness nor close the new session's alerts.
+* Equal ``frames_processed`` with a *different* snapshot
+  (``active_event_id``/``state``) is a conflicting replay: ``409``.
+  An exact equal-count re-delivery stays accepted.
+* A beat without ``frames_processed`` carries no ordering evidence:
+  once the session has a frames baseline it updates liveness only --
+  it neither overwrites the active-event snapshot nor closes alerts.
 
 A *running* heartbeat whose ``active_event_id`` differs from a stored-
 active alert (including ``null``) persists that alert as expired
@@ -58,27 +67,55 @@ def _heartbeat_txn(db, device_id, beat, now):
         if device is None or device.status != "active":
             raise HTTPException(401, "Device is not active")
 
-        session = ensure_session(db, device.id, beat.detector_session_id, now, dialect=dialect)
+        session, _created = ensure_session(
+            db, device.id, beat.detector_session_id, now, dialect=dialect
+        )
+        if session.ended_at is not None:
+            # Superseded earlier, or born superseded (first seen after a
+            # newer session). No liveness or snapshot effect either way.
+            raise HTTPException(409, "stale_session: detector session superseded")
         if (
             beat.frames_processed is not None
             and session.frames_processed_last is not None
             and beat.frames_processed < session.frames_processed_last
         ):
             raise HTTPException(409, "stale_heartbeat: frames_processed regressed")
+        if (
+            beat.frames_processed is not None
+            and session.frames_processed_last is not None
+            and beat.frames_processed == session.frames_processed_last
+            and (
+                beat.active_event_id != session.last_active_event_id
+                or beat.state != session.heartbeat_state
+            )
+        ):
+            raise HTTPException(
+                409, "stale_heartbeat: conflicting replay at same frames_processed"
+            )
+        # Without frames_processed there is no ordering evidence; once a
+        # baseline exists such a beat is liveness-only (see module doc).
+        apply_snapshot = not (
+            beat.frames_processed is None
+            and session.frames_processed_last is not None
+        )
 
         device.last_heartbeat_at = now
         device.last_seen_at = now
         device.detector_version = beat.detector_version
         device.capture_backend = beat.capture_backend
-        session.last_heartbeat_at = now
         session.last_seen_at = now
-        session.last_active_event_id = beat.active_event_id
-        session.heartbeat_state = beat.state
+        if apply_snapshot:
+            # Snapshot receipt time advances only with ordered beats;
+            # a frames-less beat must not make an old snapshot look
+            # freshly confirmed (see module docstring).
+            session.last_heartbeat_at = now
+            session.last_active_event_id = beat.active_event_id
+            session.heartbeat_state = beat.state
         if beat.frames_processed is not None:
             session.frames_processed_last = beat.frames_processed
 
         expire_stale_alerts(db, device_id=device.id, now=now)
-        if beat.state == "running":
+        if apply_snapshot and beat.state == "running":
             # Lost-expiry path: a running detector reporting a different
             # (or no) active event closes stored-active alerts. Alerts
             # accepted after this heartbeat are unaffected because their

@@ -185,6 +185,59 @@ def test_pg_concurrent_found_and_expired_consistent_state(pg_factory):
         assert len(db.scalars(select(Notification)).all()) <= 1
 
 
+def test_pg_concurrent_same_sequence_one_wins(pg_factory):
+    """Two different events claiming the same sequence number in one
+    session: exactly one is accepted, the other gets 409."""
+    factory, _engine = pg_factory
+    device_id = _device(factory)
+    first = _found(device_id, seq=1, event_id="match_found_a")
+    second = _found(device_id, seq=1, event_id="match_found_b")
+
+    def make(model):
+        def job():
+            with factory() as db:
+                status, _body = ingest_event(db, device_id, model, uuid.uuid4().hex)
+                return status
+        return job
+
+    outcomes = _run_concurrently([make(first), make(second)])
+    assert outcomes.count(202) == 1, outcomes
+    assert outcomes.count(409) == 1, outcomes
+    with factory() as db:
+        assert len(db.scalars(select(MatchEvent)).all()) == 1
+
+
+def test_pg_cleanup_racing_ingestion(pg_factory):
+    """Retention purge running concurrently with duplicate ingestion
+    must not error or break the one-alert invariant."""
+    from app.services.detector.retention import purge_expired_detector_data
+
+    factory, _engine = pg_factory
+    device_id = _device(factory)
+    model = _found(device_id)
+    key = uuid.uuid4().hex
+
+    def ingest_job():
+        with factory() as db:
+            status, _body = ingest_event(db, device_id, model, key)
+            return status
+
+    def purge_job():
+        with factory() as db:
+            for _ in range(10):
+                purge_expired_detector_data(
+                    db, now=datetime.now(timezone.utc)
+                )
+                db.commit()
+        return 200
+
+    outcomes = _run_concurrently([ingest_job, ingest_job, purge_job, purge_job])
+    assert outcomes.count(202) == 1, outcomes
+    assert all(o in (200, 202) for o in outcomes), outcomes
+    with factory() as db:
+        assert len(db.scalars(select(MatchEvent)).all()) == 1
+
+
 def test_pg_concurrent_heartbeats_and_ingestion(pg_factory):
     from app.services.detector.contracts import HeartbeatV1
     from app.services.detector.heartbeat import process_heartbeat

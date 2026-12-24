@@ -289,12 +289,15 @@
         "operationId": "post_device_event_v1_devices_events_post",
         "responses": {
           "202": {
-            "description": "Successful Response",
+            "description": "Accepted: new event recorded",
             "content": {
               "application/json": {
                 "schema": {}
               }
             }
+          },
+          "200": {
+            "description": "Duplicate: exact replay of an accepted event"
           }
         }
       }
@@ -374,7 +377,7 @@
             "required": false,
             "schema": {
               "type": "integer",
-              "maximum": 1000,
+              "maximum": 100000,
               "minimum": 0,
               "default": 0,
               "title": "Offset"
