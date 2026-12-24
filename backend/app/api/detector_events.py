@@ -14,10 +14,13 @@ its own endpoint (``POST /v1/devices/heartbeat``) and payload shape
 endpoint is an unsupported event type (``422``).
 
 Rate limiting: exact replays (same ``Idempotency-Key`` and payload
-hash already recorded) are exempt from the events bucket so detector
+hash already recorded) draw from a separate, generous replay bucket
+(120/min/device) instead of the 10/min new-event bucket, so detector
 retries after a lost response can never starve a later legitimate
-``match_expired``; the ingestion transaction re-validates dedup under
-lock regardless of this advisory peek.
+``match_expired`` -- while replay traffic itself stays bounded (each
+replay still costs an auth check, advisory peeks, and a locked
+transaction). The ingestion transaction re-validates dedup under lock
+regardless of the advisory peek.
 """
 
 import json
@@ -51,9 +54,11 @@ router = APIRouter(tags=["detector-events"])
 EVENT_BODY_LIMIT = 16 * 1024
 HEARTBEAT_BODY_LIMIT = 4 * 1024
 EVENT_RATE_LIMIT = 10  # per device per minute (plan section 3.2)
+REPLAY_RATE_LIMIT = 120  # exact replays per device per minute (bounded)
 HEARTBEAT_RATE_LIMIT = 4  # per device per minute (~1 per 15 s)
 
 event_buckets: dict[str, deque] = defaultdict(deque)
+replay_buckets: dict[str, deque] = defaultdict(deque)
 heartbeat_buckets: dict[str, deque] = defaultdict(deque)
 
 
@@ -147,7 +152,9 @@ async def post_device_event(
         event = DetectorEventV1.model_validate(raw)
     except ValidationError:
         raise HTTPException(422, "Invalid event payload") from None
-    if not _is_exact_replay(db, device.id, idempotency_key, event):
+    if _is_exact_replay(db, device.id, idempotency_key, event):
+        _check_rate_limit(replay_buckets, device.id, REPLAY_RATE_LIMIT)
+    else:
         _check_rate_limit(event_buckets, device.id, EVENT_RATE_LIMIT)
     status_code, payload = ingest_event(db, device.id, event, idempotency_key)
     return JSONResponse(status_code=status_code, content=payload)

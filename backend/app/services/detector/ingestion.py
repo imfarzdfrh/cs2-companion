@@ -169,10 +169,18 @@ def _find_orphan(rows, session_id):
     return orphans[0]
 
 
-def ensure_session(db, device_id, session_id, now, *, dialect):
-    """Return ``(session_row, created)``, creating the row (and ending
-    the device's previous sessions) when first seen. The row is locked
-    on PostgreSQL."""
+def ensure_session(db, device_id, session_id, now, *, dialect,
+                   supersede_existing=True):
+    """Return ``(session_row, created)``, creating the row when first
+    seen. With ``supersede_existing`` the device's previous sessions
+    are ended (restart semantics): used by the heartbeat path, where
+    a first-seen session is a genuine restart because heartbeats are
+    never queued by the client. The ingestion path passes ``False``:
+    events ARE queued and flushed late, so first sight via an event
+    is not proof of restart and must never end the live session (a
+    delayed never-seen event previously ended the active session row,
+    bricking its heartbeats with ``409 stale_session``). The row is
+    locked on PostgreSQL."""
     stmt = select(DetectorSession).where(
         DetectorSession.device_id == device_id,
         DetectorSession.detector_session_id == session_id,
@@ -192,22 +200,25 @@ def ensure_session(db, device_id, session_id, now, *, dialect):
     )
     db.add(session)
     db.flush()
-    # A new session supersedes earlier ones for this device (restart).
-    # (A session first seen late is *not* born-superseded: first-sight
-    # order cannot distinguish a restart from delayed traffic. The
-    # ingestion path guards new alerts from non-current sessions
-    # against the device's freshest heartbeat instead.)
-    from sqlalchemy import update as sa_update
+    if supersede_existing:
+        # A new session supersedes earlier ones for this device
+        # (restart). (A session first seen late is *not*
+        # born-superseded: first-sight order cannot distinguish a
+        # restart from delayed traffic. The ingestion path therefore
+        # passes supersede_existing=False and instead guards new
+        # alerts from non-current sessions against the device's
+        # freshest heartbeat.)
+        from sqlalchemy import update as sa_update
 
-    db.execute(
-        sa_update(DetectorSession)
-        .where(
-            DetectorSession.device_id == device_id,
-            DetectorSession.id != session.id,
-            DetectorSession.ended_at.is_(None),
+        db.execute(
+            sa_update(DetectorSession)
+            .where(
+                DetectorSession.device_id == device_id,
+                DetectorSession.id != session.id,
+                DetectorSession.ended_at.is_(None),
+            )
+            .values(ended_at=now)
         )
-        .values(ended_at=now)
-    )
     return session, True
 
 
@@ -489,9 +500,12 @@ def _ingest_txn(db, device_id, event, idempotency_key, now):
         if event.event_type == "match_expired" and age > EXPIRED_ACCEPTANCE_WINDOW_SECONDS:
             raise HTTPException(409, "stale_event: match_expired older than 24 hours")
 
-        # 3. Per-session ordering.
+        # 3. Per-session ordering. Events may be first sight of a
+        # session (queued flush after a restart); they never supersede
+        # the live session -- only a heartbeat establishes a session.
         session, _created = ensure_session(
-            db, device.id, event.detector_session_id, now, dialect=dialect
+            db, device.id, event.detector_session_id, now, dialect=dialect,
+            supersede_existing=False,
         )
         session.last_seen_at = now
         session_ended = session.ended_at is not None

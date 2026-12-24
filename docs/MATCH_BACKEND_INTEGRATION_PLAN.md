@@ -1183,7 +1183,8 @@ shared M1 token validation in `tokens.authenticate_device_token`):
    allowed because neither can resurrect or duplicate an alert.
 6. *Heartbeat staleness:* `frames_processed` regression → `409`
    (no state change); equal counts are idempotent liveness, but equal
-   counts with a *different* snapshot are a conflicting replay (`409`).
+   counts with a *different* snapshot are a conflicting replay (`409`)
+   *(liveness half revised by the Final Gate addendum #7 below)*.
    Beats from superseded sessions → `409 stale_session` (no liveness
    extension, no closure). Beats without `frames_processed` carry no
    ordering evidence: once a session has a frames baseline they are
@@ -1225,3 +1226,80 @@ frontend changes). Known limitations: in-process per-device rate
 buckets (single worker, as today); read endpoints sweep-persist on GET (bounded stored-active set);
 no SSE/push (M3/M4); detector-side M0 items (outbox, keystore,
 real-game validation) remain blocked on PR #16 + owner hardware.
+
+**Focused Final Gate addendum (post-review; revises #5/#6):**
+
+7. *Heartbeat freshness is generation-based* (revises #6). Receipt
+   times (`Device.last_heartbeat_at`, session snapshot receipt) advance
+   only on a new `frames_processed` generation or a paused beat. An
+   exact retransmission of an already-seen generation (equal count,
+   identical snapshot — with or without a fresh `Idempotency-Key`,
+   which the heartbeat route does not use) is accepted `200` but
+   refreshes nothing, closes nothing, and cannot keep a disconnected
+   detector online or revive a stale alert (probe-confirmed defect:
+   pre-fix, replaying the last beat after receipts aged 100 s restored
+   `actionable`). Paused beats are the explicit exception: a paused
+   detector's counter is static by definition, so paused beats keep
+   refreshing receipts as before. Residual ambiguity, accepted: an
+   exact *paused* retransmission is indistinguishable from a genuine
+   paused beat with schema-v1 fields; it requires a valid device
+   token, paused beats never close alerts, and alert
+   validity/ceiling still bound actionability independently.
+   Frames-less running beats refresh only on first sight when no
+   frames baseline exists; with a baseline they refresh nothing.
+   Conflicting-snapshot detection at equal counts applies between two
+   running beats (pause/resume transitions apply normally).
+8. *Only heartbeats establish/supersede sessions* (extends #5). Event
+   first-sight never ends other sessions (`ensure_session(...,
+   supersede_existing=False)` on the ingestion path): events are
+   queued and flushed late by design, and a delayed never-seen
+   session's event previously ended the live session row when it
+   coalesced, bricking the running detector's heartbeats with `409
+   stale_session` (probe-confirmed defect). A legitimate restart
+   establishes its session immediately via its first heartbeat (even
+   while the previous session's receipt is fresh); delayed
+   pre-restart *events* from a never-seen session still cannot create
+   alerts while another session's heartbeat is fresh (`409`), and
+   coalescing into a live alert / recording an already-expired found
+   remain allowed for outbox flushes because neither can close or
+   resurrect an alert. Heartbeat first-sight supersession remains
+   trusted-as-restart: the contract cannot distinguish a genuine
+   restart beat from a first-ever beat delivered late after a restart
+   (documented residual ambiguity; heartbeats are never queued by the
+   client, so under the flush contract below first-sight heartbeat =
+   restart).
+9. *Replay traffic is bounded per device* (extends #2). Exact event
+   replays draw from a separate 120/min/device replay bucket instead
+   of the 10/min new-event bucket: lost-response retries can never
+   starve a later legitimate `match_expired`, while each replay still
+   costs authentication plus locked-transaction revalidation under a
+   hard per-device bound independent of source IP (the global
+   120/min/IP middleware limiter remains as backstop). Pre-fix,
+   replays were bounded only by that shared IP limiter.
+
+**Desktop client flush-order contract (binding for the M3 client):**
+
+1. On (re)connect/restart, send a fresh heartbeat for the *current*
+   `detector_session_id` **before** flushing queued events. The
+   heartbeat establishes the session server-side; events sent first
+   from a new session are rejected `409 stale_session` while the
+   previous session's heartbeat is fresh, and the client must then
+   heartbeat and retry.
+2. Heartbeats are never queued for later replay; each beat is sent
+   live with a strictly advancing `frames_processed` while running.
+3. Queued events flush after the establishing heartbeat, in sequence
+   order, each with its original `Idempotency-Key` (exact replays are
+   safe `200` duplicates inside retention).
+4. Include `frames_processed` in every running heartbeat; a beat
+   without it proves liveness only on first sight (no baseline) and
+   cannot sustain presence afterwards.
+
+**Gate verification:** backend SQLite suite 239 passed, 16 skipped
+(all PG-gated); real-PostgreSQL suite (`PG_TEST_DATABASE_URL` +
+`SEEDED_PG_DATABASE_URL`, ephemeral local server) 255 passed,
+0 skipped, including migration `0005` roundtrips and the seeded-data
+upgrade tests; OpenAPI contract test green against the committed
+snapshot; frontend typecheck/lint/test (24)/build green locally
+(node 22; CI node 24 authoritative). Six targeted gate regressions in
+`test_detector_ingestion.py` cover #7–#9 above. M3 not started; PR
+#16 untouched; no merge.
