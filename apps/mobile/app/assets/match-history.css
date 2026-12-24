@@ -1,0 +1,206 @@
+/*
+ * Match History page — transferred faithfully from the Pro Max design
+ * (arena/4dfc82ec-cs2-companion, design-system.css + typography.css).
+ * Scoped to `.match-history` so other pages' search, segmented controls and
+ * buttons keep their approved appearance. Match cards reuse the shared
+ * `.pro-match-list` styles from recent-matches.css.
+ */
+.match-history {
+  --history-surface: #161d29;
+  --history-surface-2: #1e2737;
+  --history-line: #2a3549;
+  --history-line-strong: #3d4a63;
+  --history-text: #eef2f7;
+  --history-text-2: #c2cbd9;
+  --history-muted: #96a3b8;
+  --history-gold: #f2b35d;
+  --history-gold-fill: #f2b35d;
+  --history-on-gold: #191206;
+  --history-focus: #ffc46b;
+  --history-win: #52c99e;
+  --history-loss: #f4827a;
+  --history-radius-md: 6px;
+  --history-radius-lg: 10px;
+  --history-dur-ui: 180ms;
+  --history-dur-press: 100ms;
+  --history-ease: cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+:root[data-theme='light'] .match-history {
+  --history-surface: #ffffff;
+  --history-surface-2: #f4f6f9;
+  --history-line: #d6dbe4;
+  --history-line-strong: #b6bfce;
+  --history-text: #131a27;
+  --history-text-2: #333f55;
+  --history-muted: #556178;
+  --history-gold: #855000;
+  --history-gold-fill: #855000;
+  --history-on-gold: #191206;
+  --history-focus: #855000;
+  --history-win: #0f6a4a;
+  --history-loss: #a9332a;
+}
+.match-history.page > h1 {
+  margin: 4px 0 12px;
+  color: var(--history-text);
+}
+.match-history .search {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 48px;
+  margin: 0 0 12px;
+  padding: 0 13px;
+  border: 1px solid var(--history-line-strong);
+  border-radius: var(--history-radius-md);
+  background: var(--history-surface);
+  color: var(--history-muted);
+}
+.match-history .search:focus-within {
+  outline: 2px solid var(--history-focus);
+  outline-offset: 2px;
+}
+.match-history .search input:focus-visible {
+  outline: none; /* the .search wrapper draws the ring */
+}
+.match-history .search input {
+  width: 100%;
+  background: none;
+  border: 0;
+  color: var(--history-text);
+  outline: none;
+  font-size: 16px;
+  font-weight: var(--cs2-weight-body);
+}
+.match-history .segmented {
+  display: flex;
+  flex-wrap: wrap; /* large text wraps the row instead of overlapping */
+  gap: 4px;
+  margin: 12px 0;
+  padding: 4px;
+  background: var(--history-surface);
+  border: 1px solid var(--history-line);
+  border-radius: var(--history-radius-lg);
+}
+.match-history .segmented button {
+  flex: 1;
+  min-width: max-content;
+  min-height: 44px;
+  border: 0;
+  border-radius: var(--history-radius-md);
+  background: transparent;
+  color: var(--history-text-2);
+  font-size: 14px;
+  font-weight: var(--cs2-weight-navigation);
+  box-shadow: none;
+}
+.match-history .segmented button.active {
+  background: var(--history-gold-fill);
+  color: var(--history-on-gold);
+  box-shadow: none; /* main.css adds an amber glow */
+}
+
+/* ---------- Record strip ---------- */
+.match-history .record-strip {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: center;
+  gap: 4px 12px;
+  margin-bottom: 8px;
+  color: var(--history-muted);
+  font-size: 15px;
+}
+.match-history .record-strip b {
+  font-weight: 800;
+}
+.match-history .record-strip .win {
+  color: var(--history-win);
+}
+.match-history .record-strip .loss {
+  color: var(--history-loss);
+}
+.match-history .record-bar {
+  display: flex;
+  gap: 2px;
+  height: 6px;
+  overflow: hidden;
+}
+.match-history .record-bar i {
+  background: var(--history-win);
+  border-radius: 1px;
+}
+.match-history .record-bar i.loss {
+  background: var(--history-loss);
+}
+.match-history .record-strip small {
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+/* ---------- Section heading, notes and actions ---------- */
+.match-history .section-title {
+  flex-wrap: wrap;
+  margin: 20px 0 8px;
+}
+.match-history .section-title h2 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--history-text);
+  font-size: 16px;
+  font-weight: var(--cs2-weight-section);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.match-history .section-title h2::before {
+  content: '';
+  flex: none;
+  width: 3px;
+  height: 14px;
+  background: var(--history-gold);
+  transform: skewX(-14deg);
+}
+.match-history .section-title small {
+  color: var(--history-muted);
+  font-size: 13px;
+}
+.match-history .fine-print {
+  color: var(--history-muted);
+  font-size: 12px;
+  line-height: 1.45;
+}
+.match-history .empty:has(+ .empty-action) {
+  padding-bottom: 14px;
+}
+.match-history .empty-action {
+  margin-top: 4px;
+}
+.match-history .load-more {
+  margin-top: 12px;
+}
+.match-history .button.secondary {
+  min-height: 44px;
+  border: 1px solid var(--history-line-strong);
+  border-radius: var(--history-radius-md);
+  background: var(--history-surface-2);
+  color: var(--history-text);
+  box-shadow: none;
+  transition:
+    transform var(--history-dur-press) var(--history-ease),
+    background-color var(--history-dur-ui) var(--history-ease),
+    border-color var(--history-dur-ui) var(--history-ease);
+}
+.match-history .panel.error {
+  border-color: var(--history-loss);
+}
+@media (hover: hover) and (pointer: fine) {
+  .match-history .button.secondary:hover {
+    transform: none;
+    filter: brightness(1.08);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .match-history .button.secondary {
+    transition: none;
+  }
+}

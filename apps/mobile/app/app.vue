@@ -72,20 +72,9 @@ const showSessionError = computed(
             <BrandMark class="header-brand-mark" />
             <span class="header-brand-copy"><b><i>COMPANION</i></b></span>
           </NuxtLink>
-          <div class="header-actions">
-            <NuxtLink
-              v-if="store.profile"
-              to="/profile"
-              class="header-identity"
-              :aria-label="store.displayName ? 'Profile: ' + store.displayName : 'Profile'"
-            >
-              <PlayerAvatar class="header-avatar" :icon-size="16" />
-              <PlayerName class="header-name" />
-            </NuxtLink>
-            <NuxtLink to="/notifications" class="icon-button" aria-label="Notifications">
-              <Bell :size="20" />
-            </NuxtLink>
-          </div>
+          <NuxtLink to="/notifications" class="icon-button" aria-label="Notifications">
+            <Bell :size="20" />
+          </NuxtLink>
         </header>
 
         <main id="main-content">
@@ -102,7 +91,7 @@ const showSessionError = computed(
             :aria-current="activeTab === index ? 'page' : undefined"
           >
             <span class="nav-icon"><component :is="tab.icon" :size="22" /></span>
-            <span>{{ tab.label }}</span>
+            <span class="nav-label">{{ tab.label }}</span>
           </NuxtLink>
         </nav>
       </template>
