@@ -312,27 +312,34 @@ test('logging out and signing in as another account shows no previous identity',
 
 test('an expired session clears the previous account identity before welcome', async ({ page }) => {
   let expired = false
+  let expiredStatsRequests = 0
   await routeSession(page, {
     me: () => (expired ? { status: 401, detail: 'Token expired' } : profile()),
     refresh: () => (expired ? { status: 401, detail: 'Token expired' } : { status: 200, body: profile() }),
   })
   // Registered after routeSession so this rule wins for /v1/stats.
-  await page.route('**/v1/stats', (route) =>
-    expired
-      ? fulfillJson(route, 401, { detail: 'Token expired' })
-      : fulfillJson(route, 200, {
-          source: 'faceit',
-          kd: '1.20',
-          winRate: '58',
-          hs: '47',
-          elo: 1500,
-          level: 6,
-        })
-  )
+  await page.route('**/v1/stats', (route) => {
+    if (expired) {
+      expiredStatsRequests += 1
+      return fulfillJson(route, 401, { detail: 'Token expired' })
+    }
+    return fulfillJson(route, 200, {
+      source: 'faceit',
+      kd: '1.20',
+      winRate: '58',
+      hs: '47',
+      elo: 1500,
+      level: 6,
+    })
+  })
   await page.goto('/')
   await expect(page.locator('.player-identity h1')).toHaveText('m0NESY')
+  // Let the dashboard request finish before expiring: an in-flight home request
+  // could legitimately clear the shell before Playwright clicks the Stats link.
+  await expect(page.locator('.rank-level strong')).toHaveText('6')
   expired = true
   await page.getByRole('navigation').getByRole('link', { name: 'Stats' }).click()
+  await expect.poll(() => expiredStatsRequests).toBeGreaterThan(0)
   await expect(page).toHaveURL(/\/welcome$/)
   await expect(page.getByText('m0NESY')).toHaveCount(0)
   await expect(page.getByRole('link', { name: 'Continue with Steam' })).toBeVisible()
