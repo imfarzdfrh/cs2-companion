@@ -40,6 +40,14 @@ from typing import Optional
 
 import numpy as np
 
+from .blackframe import (
+    BLACK_FRAME_BRIGHT_FRACTION,
+    BLACK_FRAME_BRIGHT_VALUE,
+    BLACK_FRAME_MEAN_THRESHOLD,
+    BLACK_FRAME_STRIDE,
+    PERSISTENT_BLACK_FRAME_LIMIT,
+    detect_black_frame as _detect_black_frame,
+)
 from .capture import CaptureFrame, ScreenCapture
 
 
@@ -87,10 +95,10 @@ def bgra_to_rgb(frame: np.ndarray) -> np.ndarray:
 def detect_black_frame(
     image: np.ndarray,
     *,
-    mean_threshold: float = 1.0,
-    bright_value: int = 32,
-    bright_fraction: float = 0.001,
-    stride: int = 8,
+    mean_threshold: float = BLACK_FRAME_MEAN_THRESHOLD,
+    bright_value: int = BLACK_FRAME_BRIGHT_VALUE,
+    bright_fraction: float = BLACK_FRAME_BRIGHT_FRACTION,
+    stride: int = BLACK_FRAME_STRIDE,
 ) -> bool:
     """Heuristic for a *capture failure* black frame, not a dark game scene.
 
@@ -100,16 +108,18 @@ def detect_black_frame(
     still has UI text, a cursor, or a vignette above the bright threshold,
     and a non-zero mean. Sampling every ``stride``-th pixel keeps this cheap
     on 4K frames.
+
+    The implementation lives in ``detector/blackframe.py`` so the Wayland
+    and ``mss`` backends cannot drift apart; this wrapper preserves the
+    historical import path and signature.
     """
-    if image.size == 0:
-        return True
-    sample = image[::stride, ::stride]
-    if sample.size == 0:
-        return True
-    if float(sample.mean()) >= mean_threshold:
-        return False
-    bright = float((sample.max(axis=2) > bright_value).mean())
-    return bright < bright_fraction
+    return _detect_black_frame(
+        image,
+        mean_threshold=mean_threshold,
+        bright_value=bright_value,
+        bright_fraction=bright_fraction,
+        stride=stride,
+    )
 
 
 class WaylandCapture(ScreenCapture):
@@ -122,7 +132,9 @@ class WaylandCapture(ScreenCapture):
 
     # Number of consecutive black frames before capture() reports the
     # stream as unusable (at 5 fps this is 2 seconds of pure black).
-    DEFAULT_BLACK_FRAME_LIMIT = 10
+    # Shared with the mss black-frame diagnostics so the two backends use
+    # one reviewed window, not two drifting copies.
+    DEFAULT_BLACK_FRAME_LIMIT = PERSISTENT_BLACK_FRAME_LIMIT
 
     def __init__(
         self,

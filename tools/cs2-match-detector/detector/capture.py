@@ -31,6 +31,8 @@ from typing import Optional
 
 import numpy as np
 
+from .blackframe import BlackFrameMonitor
+
 try:  # mss is optional at import time so tests can run without a display
     from mss import MSS as _mss
     from mss.tools import to_png as _mss_to_png  # noqa: F401  (available if needed)
@@ -90,16 +92,41 @@ class ScreenCapture(abc.ABC):
     def close(self) -> None:
         """Release capture resources."""
 
+    def diagnostics(self) -> Optional[dict]:
+        """Optional capture-health counters (``None`` when unsupported).
+
+        Backends that can distinguish a *capture failure* (empty/black
+        frames from the display server) from ordinary dark gameplay
+        report those counters here for the session summary. Nothing in
+        the detection path depends on it.
+        """
+        return None
+
 
 class MSSCapture(ScreenCapture):
-    """MSS-based screen capture (Windows, Linux X11, macOS)."""
+    """MSS-based screen capture (Windows, Linux X11, macOS).
 
-    def __init__(self, monitor: int = 0, region: Optional[tuple[int, int, int, int]] = None):
+    Frames that are persistently black are reported as a capture failure
+    (stderr warning once per incident, plus recovery diagnostics) but are
+    still returned unchanged: detection thresholds, the event lifecycle,
+    and backend selection are unaffected, and synthetic frames are never
+    substituted for a broken capture stream.
+    """
+
+    def __init__(
+        self,
+        monitor: int = 0,
+        region: Optional[tuple[int, int, int, int]] = None,
+        black_frame_monitor: Optional[BlackFrameMonitor] = None,
+    ):
         if _mss is None:
             raise RuntimeError("mss is not installed. pip install mss")
         self._sct = _mss()
         self._monitor_index = monitor
         self._region = region
+        self._black_monitor = black_frame_monitor or BlackFrameMonitor(
+            label="capture:mss"
+        )
 
     def list_monitors(self) -> list[dict]:
         return [dict(m) for m in self._sct.monitors]
@@ -135,12 +162,22 @@ class MSSCapture(ScreenCapture):
         # mss.grab already gives RGB in .rgb attribute (BGR in raw). Use as-is
         # but ensure contiguous and correct shape.
         img = np.ascontiguousarray(img)
+        # Diagnostics only: never raises, never changes what is returned.
+        self._black_monitor.observe(
+            img, context=f"monitor {self._monitor_index}, {grabbed.width}x{grabbed.height}"
+        )
         return CaptureFrame(
             image=img,
             monitor=self._monitor_index,
             captured_at=time.monotonic(),
             size=(grabbed.width, grabbed.height),
         )
+
+    def diagnostics(self) -> dict:
+        """Black-frame counters for the session summary (observability only)."""
+        summary = self._black_monitor.diagnostics().as_dict()
+        summary["backend"] = "mss"
+        return summary
 
     def close(self) -> None:
         try:
