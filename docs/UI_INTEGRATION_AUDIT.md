@@ -1,0 +1,153 @@
+# Independent mobile UI integration audit
+
+Date: 2026-12-26 UTC. Repository: `imfarzdfrh/cs2-companion`. Working branch: `arena/fb58415d-cs2-companion`. PR: [#21 — Integrate approved mobile badge, header and Pro Max navigation](https://github.com/imfarzdfrh/cs2-companion/pull/21).
+
+## Executive decision
+
+- Integrated only the three explicitly approved improvements: FACEIT badge, top header, and the Pro Max mobile bottom navigation. No homepage redesign was integrated.
+- The separate homepage candidate `af3902f6199046d437f92ae66572c9de2e874efd` was inspected and rendered independently at all seven requested widths. It is **not approved by this audit** and is presented for the owner’s visual decision; it is not silently merged.
+- The target branch started at, and the implementation is based directly on, `origin/main` `c2dd4506783dbdc9426ff78303b2a4d65dea212c`. No blind merge, force-push, branch deletion or overwrite occurred. No production backend, provider, authentication or API contract change was made.
+- PR #21 was opened against `main`; it is not merged. The current `main` SHA at audit time remains `c2dd4506783dbdc9426ff78303b2a4d65dea212c`. The final post-merge CI status is **not applicable: no merge**. The owner’s decision about the unapproved homepage and the external Kilo check are recorded below.
+
+## Source and target SHAs
+
+| Role | Branch / commit | Exact SHA | Finding |
+| --- | --- | --- | --- |
+| Target / base | `main` / `origin/main` | `c2dd4506783dbdc9426ff78303b2a4d65dea212c` | Latest target at discovery and rechecked before PR; merge of #18. |
+| Active implementation | `arena/fb58415d-cs2-companion` | `1ec990415a4986f900cc66755ea2aeaaa00cb66d` | First implementation commit; audit documentation is a separate follow-up commit. PR head is recorded below. |
+| Badge | `arena/6138413d-cs2-companion` commit `7423f06` | `7423f066a698c979aa0152a3166c381031573227` | Owner-approved badge simplification, palette, validation and unavailable behavior. |
+| Header | `arena/6138413d-cs2-companion` commit `0f125e3` | `0f125e35c16e75e3175ad1244a60a7dd6b52d42c` | Header Steam identity removal; bell retained. |
+| Navigation transfer | `arena/6138413d-cs2-companion` commit `5840396` | `584039651ebedb50ad5b00e66029f7cb32d2014a` | Scoped transfer of the owner-approved Pro Max navigation. |
+| Pro Max reference | `arena/4dfc82ec-cs2-companion` / PR #15 | `defae0033a7e2570db79f3082c4518f2c6bb6b66` | Original floating navy navigation and accessible indicator/labels. |
+| Pro Max base | `ui/farzad-ui-ux-pro-max` | `2b43a491b13090c071e6099b1c7c452602037ce9` | Distinct from `main`; no wholesale branch merge. |
+| Unapproved homepage | `arena/0d798cab-cs2-companion` commit `af3902f` | `af3902f6199046d437f92ae66572c9de2e874efd` | Independent visual comparison only; 0 main-only / 2 source-only commits. |
+| Separate design experiment | `arena/dd399a93-cs2-companion` / PR #14 | `6a45ca9fd6c7030a4eee54f702bf6b6702121b35` | Not the approved navigation; explicitly not merge-ready and not imported. |
+| Prior selective branch tip | `arena/6138413d-cs2-companion` / PR #19 | `2e322fd46d9a95a5e0fe4ab6cab0d689a3d8cf24` | `7 / 7` vs main; merge-base `08256a35f06c90ff5e82dacae5846d40de5ea9e1`. Contains unapproved page/skills changes and was not merged wholesale. |
+| Shared historical base | Pro Max / UI Skills vs main | `838295287397c5b738d9c878fee445a89e16ae72` | Both branches are `13 / 8` and `13 / 2` (main-only / source-only), respectively. |
+
+## Discovery: all remote branches
+
+At initial discovery GitHub exposed 26 branch heads, including `main`; `origin/HEAD` was a symbolic reference, not a separate branch. The active branch was absent remotely at discovery and subsequently pushed as #21’s branch. No source branch was changed.
+
+| Branch | Tip (short SHA) | Purpose / handling |
+| --- | --- | --- |
+| `main` | `c2dd450` | Latest target; PR #18 device pairing/authentication. |
+| `arena/072ae25d-cs2-companion` | `793fb0d` | Detector M2 ingestion / lifecycle; PR #20, unrelated. |
+| `arena/0d798cab-cs2-companion` | `af3902f` | Homepage candidate; compared, not integrated. |
+| `arena/2ad53114-cs2-companion` | `2ab3748` | Session/state hardening E2E; PR #8 merged. |
+| `arena/379d6ebf-cs2-companion` | `2239ac6` | Release hardening, ELO and FACEIT cache; PR #7 merged. |
+| `arena/3efd5813-cs2-companion` | `9b5834e` | Session lifecycle / favorites / pagination hardening; PR #11 merged. |
+| `arena/4a6958fb-cs2-companion` | `d49ed72` | M0/M1 integration documentation after PR #18; PR merged from `934428c73661846d9cd1b5b5f32ba807cb458706`. |
+| `arena/4dfc82ec-cs2-companion` | `defae00` | Owner-approved Pro Max navigation reference; broad experimental PR #15 not merged. |
+| `arena/588c7b3a-cs2-companion` | `78bc1de` | Steam OpenID and demo removal; PR #12 merged. |
+| `arena/6138413d-cs2-companion` | `2e322fd` | Badge, header, nav transfer plus unapproved pages and skills; PR #19. |
+| `arena/8777c6ae-cs2-companion` | `bab2f48` | Earlier mobile redesign / FACEIT statistics; PR #5 merged. |
+| `arena/8feadfb0-cs2-companion` | `485d6fe` | Session uncertainty hardening; PR #10 merged. |
+| `arena/bc9acce7-cs2-companion` | `ff7ce91` | Detector POC / hardening; PR #16, unrelated. |
+| `arena/c40e7f14-cs2-companion` | `a036c6d` | Real Steam name; PR #13 merged. |
+| `arena/dd399a93-cs2-companion` | `6a45ca9` | Distinct UI Skills experiment; PR #14 explicitly not authorized. |
+| `arena/eb91e430-cs2-companion` | `d8670a5` | Real Steam inventory; PR #17, unrelated and conflicting. |
+| `arena/f1a10c38-cs2-companion` | `f14b892` | Barlow Condensed self-hosting; PR #9 merged. |
+| `feat/full-platform-foundation` | `40172d4` | Initial platform; PR #1 merged. |
+| `feat/mobile-tactical-redesign` | `c874b90` | Original tactical visual design; PR #6 merged. |
+| `feat/remote-match-accept-poc` | `e424801` | Detector POC recovery; no standalone PR found for this head. |
+| `feat/remote-match-backend-integration` | `08256a3` | Backend integration / branding shared base; not imported. |
+| `feat/ui-motion-quality-pass` | `d051058` | Android motion / emulator verification; PR #2, conflicting. |
+| `fix/nuxt-mobile-first-20261031` | `c12d081` | Nuxt mobile layout; PR #3 merged. |
+| `rewrite/v2-foundation` | `8ef7738` | Historical modular rewrite; PR #4, conflicting. |
+| `ui/farzad-app-redesign` | `08256a3` | Base of PR #19; not the active target. |
+| `ui/farzad-ui-ux-pro-max` | `2b43a49` | Base of PR #15; not the active target. |
+
+## PRs and conflicts
+
+All 20 pre-existing PRs were inspected at discovery: 8 open, 12 merged, 0 closed-unmerged. PR #21 was subsequently opened for this audit. The open-PR statuses below were fetched from GitHub, not inferred from local history.
+
+| PR | State / mergeability | Checks and decision |
+| --- | --- | --- |
+| [#20](https://github.com/imfarzdfrh/cs2-companion/pull/20) | Open draft, `MERGEABLE / CLEAN` | Detector M2; frontend/backend/docker succeeded; unrelated. |
+| [#19](https://github.com/imfarzdfrh/cs2-companion/pull/19) | Open, `MERGEABLE / UNSTABLE` | Frontend/backend succeeded; external Kilo `ACTION_REQUIRED` (bot: account out of credits); body explicitly says awaiting owner visual approval / do not merge. Selective source only; PR itself untouched. |
+| [#17](https://github.com/imfarzdfrh/cs2-companion/pull/17) | Open draft, `CONFLICTING / DIRTY` | Real Steam inventory; workflow checks succeeded but conflicts remain; unrelated. |
+| [#16](https://github.com/imfarzdfrh/cs2-companion/pull/16) | Open draft, `MERGEABLE / CLEAN` | Detector checks (Ubuntu/Windows), frontend/backend succeeded; unrelated. |
+| [#15](https://github.com/imfarzdfrh/cs2-companion/pull/15) | Open draft, `MERGEABLE / CLEAN` | Pro Max reference; frontend/backend/docker succeeded; no human review/approval recorded on GitHub. Not merged wholesale; navigation transferred selectively from the owner-approved reference. |
+| [#14](https://github.com/imfarzdfrh/cs2-companion/pull/14) | Open draft, `MERGEABLE / CLEAN` | Distinct UI Skills experiment; checks succeeded, but owner’s explicit authorization is missing. Not imported. |
+| [#4](https://github.com/imfarzdfrh/cs2-companion/pull/4) | Open draft, `CONFLICTING / DIRTY` | Historical rewrite; not touched. |
+| [#2](https://github.com/imfarzdfrh/cs2-companion/pull/2) | Open draft, `CONFLICTING / DIRTY` | Android motion work; not touched. |
+| Merged | #1, #3, #5, #6, #7, #8, #9, #10, #11, #12, #13, #18 | Historical foundation, UI, fonts, demo removal, Steam/session and M0/M1 work. No closed-unmerged PRs found. |
+| [#21](https://github.com/imfarzdfrh/cs2-companion/pull/21) | Open, `MERGEABLE / UNSTABLE` at audit | New selective PR. Kilo reports `ACTION_REQUIRED` (account out of credits); first-party workflow outcomes are listed below. No merge was performed. |
+
+GitHub’s branch endpoint reports `main.protected=false`. The branch-protection detail and GraphQL rules endpoints returned 403 `Resource not accessible by integration`; required contexts could not be independently enumerated. The external Kilo check is not assumed to be required or optional, and is not bypassed. `git merge-tree --write-tree origin/main HEAD` succeeded; the scoped patch applies directly. A hypothetical merge of `af3902f` onto the implementation returned conflicts in `apps/mobile/app/assets/tactical.css` and `apps/mobile/app/components/RankDisplay.vue` (overlapping badge implementation); it was not applied. The conflicts on #17, #4 and #2 are unrelated and were not resolved or imported.
+
+## Scope and file changes
+
+| File | Change |
+| --- | --- |
+| `apps/mobile/app/components/RankDisplay.vue` | Real level normalizer and tier color; inner `LEVEL` and decorative arrow removed; number centered; level 10 and unavailable accessible names. Outer scale context retained. |
+| `apps/mobile/app/utils/faceit-level.ts` | Strict real integers 1–10 only; neutral for `null`, undefined, strings, fractions, `NaN` and out-of-range values. |
+| `apps/mobile/app/assets/tactical.css` | Level-dependent number, emblem, ring and scale palette; removes obsolete caption rules; preserves main tactical card structure and Barlow. |
+| `apps/mobile/app/assets/typography.css` | Removes obsolete badge caption/arrow rules and narrow-screen nav override; Barlow tokens preserved. |
+| `apps/mobile/app/app.vue` | Removes Steam header avatar/persona and wrapper; keeps bell and match-detail back action; adds `.nav-label` for accessible nav text. |
+| `apps/mobile/app/assets/main.css` | Removes now-unused header identity/skeleton/responsive CSS; preserves dashboard and profile Steam identity styles. |
+| `apps/mobile/app/assets/bottom-nav.css` | Scoped Pro Max nav: navy/white, amber, 64px floating bar, 54px links, 14px outer / 10px indicator radius, top tick, accessible label hiding at enlarged text, reduced motion. |
+| `apps/mobile/nuxt.config.ts` | Loads only the new scoped nav stylesheet after existing CSS. |
+| `tests/faceit-level.test.ts` | Tests all tiers and invalid/unavailable values. |
+| `tests/e2e/profile-name.spec.ts` | Replaces obsolete header-presence assertions with explicit header absence while keeping real dashboard/profile name, avatar and refresh checks. |
+| `tests/e2e/ui-audit.spec.ts` | Independent responsive screenshot capture plus badge/header/nav tests across all seven widths; includes geometry, colors, routes, indicator, accessible labels and notification read. |
+| `docs/UI_INTEGRATION_AUDIT.md` | This report; no generated screenshots or skill packages committed. |
+
+The palette selected from PR #19 is `#E5E7EB` (white/off-white), `#35C76B` (green), `#EAC34C` (yellow), `#EF4444` (red), `#94A3B8` (neutral unavailable). The scale retains `LEVEL 1`, `LEVEL n / 10` and `LEVEL 10`; unavailable is `—` / `LEVEL UNAVAILABLE`. No fake FACEIT level or ELO is provided.
+
+Excluded: homepage `af3902f` as a whole; `RecentMatchRow.vue`, `recent-matches.css`, `match-history.css`, `profile.css`, score/stats/store changes, the broad Pro Max branch, PR #14, unrelated detector/inventory/Android work, and all skills, fonts, scripts or generated artifacts from other branches. The homepage source alone contains 375 `.agents/skills/` paths out of 383 changed paths; none were imported.
+
+## Homepage visual comparison — owner decision required
+
+- Current main/approved subset: keeps the original three separate performance cards, three recent matches, and the catalog/companion below; the FACEIT badge/header/nav are the only changed UI. At 390px, the recent-match heading and first rows are visible immediately; at 1280px the mobile app remains centered at its existing 480px width.
+- Candidate `af3902f`: adds a single performance strip, conditional matches/streak metadata, a 30-day real snapshot ELO sparkline, recent W/L pills and win/loss-colored scores; adds heading/asset accents and scoped press transitions. It does not change header or bottom navigation, so its screenshots still show the old Steam header and old nav (independent of the approved changes).
+- Candidate visual tradeoff: ELO and metadata push the recent-match heading below the first viewport at 390px and 1280px; at 320px the ELO panel is still visible but recent matches are below fold. The 390px full-page screenshot shows all of the candidate sections. No horizontal overflow was observed across 320/360/375/390/430/768/1280px in fixture screenshots.
+- Candidate data: source only requests `/v1/snapshots?days=30` after a successful stats response; filters finite ELO and valid dates; handles empty, single-point, loading and error/retry states. `kd`, `winRate`, `hs`, ELO/level, matches/streak and W/L results come from API data; no invented numbers are added. The candidate’s ELO chart is separate from Stats. The source was inspected; fixture screenshots exercised the three-point state, not all candidate error/empty states or live APIs.
+- Candidate badge differs from the approved PR #19 palette: `#f4f6f9` / `#5cc96d` / `#f5c84f` / `#f26a60`, and it simplifies outer scale copy to `1 · n / 10 · 10`. It would need reconciliation if approved. Independent finding: `tactical.css` at `af3902f` contains `::root[data-theme='light']` for dashboard win/loss score colors (likely a typo; `:root` is correct). This is an example of why the candidate was not silently merged.
+
+**Owner choices:** (A) keep the existing main homepage and proceed only with the approved subset; (B) approve the candidate for a separate, reconciled implementation (including header/nav preservation and fixing the light-theme selector); (C) leave PR #21 open while deciding. No choice has been assumed.
+
+## Screenshots
+
+All screenshots are fixture-based, with `Alice Steam`, ELO `1733`, level `7` and three known matches; they are not evidence of live provider calls. The sandbox captures are ignored by Git and are not imported into production. The [PR workflow](https://github.com/imfarzdfrh/cs2-companion/actions/workflows/ci.yml) uploads the normal `current` screenshot set as `ui-check-artifacts` when it runs.
+
+| Set | Workspace path | Contents |
+| --- | --- | --- |
+| Baseline | `artifacts/ui-audit/before/` | 73 PNGs: homepage, header, FACEIT badge, mobile nav, profile, stats, match history, inventory and notifications across all widths; 390px includes full homepage, nav Stats state and badge 1/2/3/4/7/8/10/unavailable. |
+| After approved subset | `artifacts/ui-audit/after/` | 73 PNGs, matching baseline coverage; 390px also includes full homepage and badge variants. |
+| Unapproved homepage candidate | `artifacts/ui-audit/homepage-redesign/` | 29 PNGs: home/header/badge/nav at all seven widths, full homepage at 390px. |
+| Pro Max reference nav | `artifacts/ui-audit/promax-original/` | 13 PNGs at 320/390/1280px. |
+| Scoped nav transfer source | `artifacts/ui-audit/promax-transfer/` | 5 PNGs at 390px. |
+| Bundle | `artifacts/ui-audit/ui-audit-screenshots.zip` | 193 PNGs from the above sets; workspace artifact, ignored by Git. |
+
+Key direct comparisons (workspace-relative):
+
+- [Approved subset: full homepage](../artifacts/ui-audit/after/390/homepage-full.png) vs [homepage candidate: full homepage](../artifacts/ui-audit/homepage-redesign/390/homepage-full.png).
+- [Baseline header](../artifacts/ui-audit/before/390/header.png) vs [after header](../artifacts/ui-audit/after/390/header.png).
+- [Baseline badge](../artifacts/ui-audit/before/390/faceit-badge.png) vs [after badge](../artifacts/ui-audit/after/390/faceit-badge.png), [level 10](../artifacts/ui-audit/after/390/badge-10.png), [unavailable](../artifacts/ui-audit/after/390/badge-unavailable.png).
+- [Pro Max reference nav](../artifacts/ui-audit/promax-original/390/navigation.png) vs [after nav](../artifacts/ui-audit/after/390/navigation.png).
+
+## Validation and CI
+
+| Check | Result / qualification |
+| --- | --- |
+| `pnpm typecheck` | Passed for mobile and website. |
+| `pnpm lint` | Passed. |
+| `pnpm test` | 26/26 passed, including two new FACEIT normalization tests. |
+| `pnpm build` | Mobile static generation and website Nitro build passed; existing Nuxt CSS sourcemap / Tailwind warnings only. |
+| `pnpm exec playwright test --workers=1` | 83/83 passed; all existing tests retained and passing, plus 4 new audit tests. Mobile/website E2E use mocks; no live Steam/FACEIT calls. |
+| `UI_AUDIT_CAPTURE=after pnpm exec playwright test tests/e2e/ui-audit.spec.ts --grep 'capture UI audit' --workers=1` | Passed; 73 after screenshots at all seven widths. Baseline and candidate capture runs also passed. |
+| Backend syntax and OpenAPI | `python -m compileall -q app alembic tests` passed; `pytest -q tests/test_openapi_contract.py`: 2/2 passed. |
+| Backend suite | `pytest -q`: 184 passed, 9 skipped (PostgreSQL-gated); Python 3.11 locally. The repository CI uses Python 3.12 and PostgreSQL. Docker was not available in the sandbox. |
+| Baseline CI on main | [Nuxt/Docker 51602396552](https://github.com/imfarzdfrh/cs2-companion/actions/runs/51602396552) and [Platform 51602396426](https://github.com/imfarzdfrh/cs2-companion/actions/runs/51602396426) succeeded at `c2dd450`. |
+| PR #21 CI at implementation SHA `1ec9904` | [PR checks](https://github.com/imfarzdfrh/cs2-companion/pull/21/checks); [Platform push](https://github.com/imfarzdfrh/cs2-companion/actions/runs/51973207020), [Platform PR](https://github.com/imfarzdfrh/cs2-companion/actions/runs/51973251065), [Docker](https://github.com/imfarzdfrh/cs2-companion/actions/runs/51973207008) all succeeded (frontend/backend plus Docker); external Kilo `ACTION_REQUIRED` (account out of credits). These runs are for the implementation head; the audit-document commit triggers new runs. |
+
+Sandbox note: the normal Playwright CDN Chromium download failed TLS; an npm-distributed Chromium 147 runtime was used. Missing runtime font paths initially yielded zero-width Barlow/Arial measurements; setting `LD_LIBRARY_PATH` fixed it, and font endpoints returned 200 `font/woff2`. Three simultaneous comparison servers were stopped after capture to free memory; an existing website full-page screenshot initially crashed Chromium under resource pressure but subsequently passed unchanged, including the full suite rerun. No test assertion was weakened or bypassed.
+
+## Merge / post-merge status
+
+- PR #21: open and not merged; target SHA remains `c2dd4506783dbdc9426ff78303b2a4d65dea212c` at audit time.
+- Final main SHA: `c2dd4506783dbdc9426ff78303b2a4d65dea212c` (unchanged; no merge).
+- Post-merge CI: not run / not applicable; no merge occurred.
+- Owner visual approval for the homepage candidate is pending. The external Kilo bot reports its account is out of credits; its action-required state was not bypassed. The current first-party workflow and latest PR-head state should be checked at the PR link before any authorized merge.
