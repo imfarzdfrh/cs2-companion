@@ -1,0 +1,115 @@
+name: Detector (Windows + Ubuntu, Python 3.14)
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "tools/cs2-match-detector/**"
+      - ".github/workflows/detector.yml"
+  pull_request:
+    paths:
+      - "tools/cs2-match-detector/**"
+      - ".github/workflows/detector.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  detector:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.14"}
+
+      # Ubuntu: install the system libraries pipewire-capture links against,
+      # so the wheel's dependency installation is verified for real.
+      - name: Install PipeWire system libraries (Ubuntu)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libpipewire-0.3-0
+
+      - name: Install detector dependencies
+        working-directory: tools/cs2-match-detector
+        run: python -m pip install --upgrade pip && python -m pip install -r requirements.txt pytest
+
+      # Ubuntu: pipewire-capture must be installed and importable.
+      # Windows: the Linux-only dependency must be correctly excluded by
+      # the platform marker in requirements.txt.
+      - name: Verify pipewire-capture availability (Ubuntu)
+        if: runner.os == 'Linux'
+        working-directory: tools/cs2-match-detector
+        run: python -c "import pipewire_capture; print('pipewire-capture', pipewire_capture.__version__)"
+      - name: Verify pipewire-capture excluded (Windows)
+        if: runner.os == 'Windows'
+        working-directory: tools/cs2-match-detector
+        run: python -c "import importlib.util; assert importlib.util.find_spec('pipewire_capture') is None, 'pipewire-capture must not be installed on Windows'; print('pipewire-capture correctly excluded')"
+
+      # Per-file steps so a failure identifies the test module from the
+      # job's step list alone (CI logs are not always retrievable).
+      - name: "Tests: event processor"
+        working-directory: tools/cs2-match-detector
+        run: python -m pytest tests/test_event_processor.py -q
+      - name: "Tests: positive detection (banner)"
+        working-directory: tools/cs2-match-detector
+        run: python -m pytest tests/test_positive_detection.py::test_detects_present_banner -q
+      - name: "Tests: positive detection (stub event)"
+        working-directory: tools/cs2-match-detector
+        shell: bash
+        run: |
+          # Surface pytest failures as annotations (retrievable via the Checks
+          # API even when raw job logs are not) and exit with pytest's status.
+          set +e
+          python -m pytest tests/test_positive_detection.py::test_stub_capture_emits_event_on_match_present -q 2>&1 | tee pytest-output.txt
+          status=${PIPESTATUS[0]}
+          grep -E "^(FAILED|ERROR)" pytest-output.txt | while IFS= read -r line; do
+            echo "::error::$line"
+          done
+          grep -E "^E " pytest-output.txt | tail -20 | while IFS= read -r line; do
+            echo "::error::${line#E }"
+          done
+          exit $status
+      - name: "Tests: positive detection (one event)"
+        working-directory: tools/cs2-match-detector
+        run: python -m pytest tests/test_positive_detection.py::test_one_event_per_pending_prompt -q
+      - name: "Tests: positive detection (disappearance)"
+        working-directory: tools/cs2-match-detector
+        run: python -m pytest tests/test_positive_detection.py::test_prompt_disappearance_invalidates_event -q
+      - name: "Tests: positive detection (confidence range)"
+        working-directory: tools/cs2-match-detector
+        run: python -m pytest tests/test_positive_detection.py::test_confidence_scoring_range -q
+      - name: "Tests: negative detection"
+        working-directory: tools/cs2-match-detector
+        run: python -m pytest tests/test_negative_detection.py -q
+      - name: "Tests: resource monitor"
+        working-directory: tools/cs2-match-detector
+        run: python -m pytest tests/test_resource_monitor.py -q
+      - name: "Tests: lifecycle regression"
+        working-directory: tools/cs2-match-detector
+        run: python -m pytest tests/test_lifecycle_regression.py -q
+      - name: "Tests: wayland capture"
+        working-directory: tools/cs2-match-detector
+        run: python -m pytest tests/test_wayland_capture.py -q
+      - name: "Tests: capture screen diagnostic"
+        working-directory: tools/cs2-match-detector
+        run: python -m pytest tests/test_capture_screen.py -q
+
+      # Windows: an explicit --backend wayland must fail cleanly (exit 2),
+      # never silently fall back to synthetic stub frames.
+      - name: Wayland backend fails cleanly on Windows
+        if: runner.os == 'Windows'
+        working-directory: tools/cs2-match-detector
+        shell: bash
+        run: |
+          if python run_detector.py --backend wayland --frames 1; then
+            echo "::error::--backend wayland unexpectedly succeeded on Windows"
+            exit 1
+          fi
+          echo "wayland backend correctly rejected on Windows (exit $?)"
+
+      - name: Stub backend smoke test
+        working-directory: tools/cs2-match-detector
+        run: python run_detector.py --backend stub --frames 1
