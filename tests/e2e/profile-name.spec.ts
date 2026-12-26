@@ -75,11 +75,11 @@ async function routeSession(
   )
 }
 
-test('Dashboard, Header and Profile show the real Steam persona name', async ({ page }) => {
+test('Dashboard and Profile show the real Steam persona name without duplicating it in the header', async ({ page }) => {
   await routeSession(page)
   await page.goto('/')
-  // Header identity + dashboard identity both read the shared real name.
-  await expect(page.locator('.header-name')).toHaveText('m0NESY')
+  await expect(page.locator('.app-header')).not.toContainText('m0NESY')
+  await expect(page.locator('.header-identity, .header-name, .header-avatar')).toHaveCount(0)
   await expect(page.locator('.player-identity h1')).toHaveText('m0NESY')
   // The old fabricated placeholder never appears.
   await expect(page.getByText('Steam Player')).toHaveCount(0)
@@ -134,13 +134,13 @@ test('a skeleton is shown while the real name is still being fetched', async ({ 
     await fulfillJson(route, 200, profile({ nickname: 'm0NESY' }))
   })
   await page.goto('/')
-  await expect(page.locator('.header-name.player-name-skeleton')).toBeVisible()
+  await expect(page.locator('.app-header .player-name-skeleton')).toHaveCount(0)
   await expect(page.locator('.player-identity h1 .player-name-skeleton')).toBeVisible()
   // No fabricated name is ever rendered while loading.
   await expect(page.getByText('Steam Player')).toHaveCount(0)
   release()
   await expect(page.locator('.player-identity h1')).toHaveText('m0NESY')
-  await expect(page.locator('.header-name')).toHaveText('m0NESY')
+  await expect(page.locator('.app-header')).not.toContainText('m0NESY')
 })
 
 test('saved profile name is kept while a Steam refresh is in flight', async ({ page }) => {
@@ -166,9 +166,9 @@ test('saved profile name is kept while a Steam refresh is in flight', async ({ p
   await expect.poll(() => refreshRequests).toBe(1)
   await expect(page.locator('.player-identity h1')).toHaveText('m0NESY')
   release()
-  // The Steam name change is reflected everywhere after the sync completes.
+  // The Steam name change is reflected in the dashboard after the sync completes.
   await expect(page.locator('.player-identity h1')).toHaveText('Updated Name')
-  await expect(page.locator('.header-name')).toHaveText('Updated Name')
+  await expect(page.locator('.app-header')).not.toContainText('Updated Name')
 })
 
 test('a Steam name change reaches the dashboard and profile after sync', async ({ page }) => {
@@ -185,7 +185,7 @@ test('a Steam name change reaches the dashboard and profile after sync', async (
   await page.getByRole('button', { name: 'Update from Steam' }).click()
   await expect(page.getByText('Steam profile updated')).toBeVisible()
   await expect(page.locator('.profile-card h2')).toHaveText('New Steam Name')
-  await expect(page.locator('.header-name')).toHaveText('New Steam Name')
+  await expect(page.locator('.app-header')).not.toContainText('New Steam Name')
   await page.getByRole('navigation').getByRole('link', { name: 'Home' }).click()
   await expect(page.locator('.player-identity h1')).toHaveText('New Steam Name')
 })
@@ -302,7 +302,7 @@ test('logging out and signing in as another account shows no previous identity',
   await page.getByRole('button', { name: 'Sign out' }).click()
   await expect(page).toHaveURL(/\/welcome$/)
   await expect(page.getByText('First Account')).toHaveCount(0)
-  await expect(page.locator('.header-name')).toHaveCount(0)
+  await expect(page.locator('.app-header')).toHaveCount(0)
 
   account = 'Second Account'
   await page.goto('/')
@@ -312,27 +312,34 @@ test('logging out and signing in as another account shows no previous identity',
 
 test('an expired session clears the previous account identity before welcome', async ({ page }) => {
   let expired = false
+  let expiredStatsRequests = 0
   await routeSession(page, {
     me: () => (expired ? { status: 401, detail: 'Token expired' } : profile()),
     refresh: () => (expired ? { status: 401, detail: 'Token expired' } : { status: 200, body: profile() }),
   })
   // Registered after routeSession so this rule wins for /v1/stats.
-  await page.route('**/v1/stats', (route) =>
-    expired
-      ? fulfillJson(route, 401, { detail: 'Token expired' })
-      : fulfillJson(route, 200, {
-          source: 'faceit',
-          kd: '1.20',
-          winRate: '58',
-          hs: '47',
-          elo: 1500,
-          level: 6,
-        })
-  )
+  await page.route('**/v1/stats', (route) => {
+    if (expired) {
+      expiredStatsRequests += 1
+      return fulfillJson(route, 401, { detail: 'Token expired' })
+    }
+    return fulfillJson(route, 200, {
+      source: 'faceit',
+      kd: '1.20',
+      winRate: '58',
+      hs: '47',
+      elo: 1500,
+      level: 6,
+    })
+  })
   await page.goto('/')
   await expect(page.locator('.player-identity h1')).toHaveText('m0NESY')
+  // Let the dashboard request finish before expiring: an in-flight home request
+  // could legitimately clear the shell before Playwright clicks the Stats link.
+  await expect(page.locator('.rank-level strong')).toHaveText('6')
   expired = true
   await page.getByRole('navigation').getByRole('link', { name: 'Stats' }).click()
+  await expect.poll(() => expiredStatsRequests).toBeGreaterThan(0)
   await expect(page).toHaveURL(/\/welcome$/)
   await expect(page.getByText('m0NESY')).toHaveCount(0)
   await expect(page.getByRole('link', { name: 'Continue with Steam' })).toBeVisible()
