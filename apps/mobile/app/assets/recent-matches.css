@@ -1,11 +1,11 @@
 /*
- * Home Recent Matches — transferred faithfully from the Pro Max design
+ * Pro Max match cards (Home Recent Matches + Match History) — transferred faithfully from the Pro Max design
  * (arena/4dfc82ec-cs2-companion, design-system.css + typography.css).
- * Scoped to `.recent-matches-heading` / `.recent-matches-list` on the Home
+ * Scoped to `.recent-matches-heading` / `.pro-match-list` on the Home
  * dashboard; the separate Matches page and global styles stay untouched.
  */
 .dashboard .recent-matches-heading,
-.dashboard .recent-matches-list {
+.pro-match-list {
   --recent-surface: #161d29;
   --recent-surface-2: #1e2737;
   --recent-surface-3: #273348;
@@ -24,7 +24,7 @@
   --recent-ease: cubic-bezier(0.2, 0.7, 0.2, 1);
 }
 :root[data-theme='light'] .dashboard .recent-matches-heading,
-:root[data-theme='light'] .dashboard .recent-matches-list {
+:root[data-theme='light'] .pro-match-list {
   --recent-surface: #ffffff;
   --recent-surface-2: #f4f6f9;
   --recent-surface-3: #e6e9f0;
@@ -115,14 +115,14 @@
 }
 
 /* ---------- Match cards ---------- */
-.recent-matches-list {
+.pro-match-list {
   display: grid;
   gap: 8px;
 }
-.dashboard .recent-matches-list .match-row:nth-child(n) {
+.pro-match-list .match-row:nth-child(n) {
   animation: none;
 }
-.recent-matches-list .match-row.match-card {
+.pro-match-list .match-row.match-card {
   display: grid;
   grid-template-columns: 24px 64px minmax(0, 1fr) 16px;
   align-items: center;
@@ -139,18 +139,18 @@
     border-color var(--recent-dur-ui) var(--recent-ease),
     transform var(--recent-dur-press) var(--recent-ease);
 }
-.recent-matches-list .match-row.match-card:active {
+.pro-match-list .match-row.match-card:active {
   background: var(--recent-surface-2);
   transform: scale(0.99);
 }
 @media (hover: hover) and (pointer: fine) {
-  .recent-matches-list .match-row.match-card:hover {
+  .pro-match-list .match-row.match-card:hover {
     transform: none;
     border-color: var(--recent-line-strong);
     background: var(--recent-surface-2);
   }
 }
-.recent-matches-list .match-row.match-card .result-badge {
+.pro-match-list .match-row.match-card .result-badge {
   display: grid;
   place-items: center;
   align-self: stretch;
@@ -160,15 +160,15 @@
   font-size: 15px;
   font-weight: var(--cs2-weight-score);
 }
-.recent-matches-list .match-row.match-card[data-result='win'] .result-badge {
+.pro-match-list .match-row.match-card[data-result='win'] .result-badge {
   background: color-mix(in srgb, var(--recent-win) 18%, transparent);
   color: var(--recent-win);
 }
-.recent-matches-list .match-row.match-card[data-result='loss'] .result-badge {
+.pro-match-list .match-row.match-card[data-result='loss'] .result-badge {
   background: color-mix(in srgb, var(--recent-loss) 18%, transparent);
   color: var(--recent-loss);
 }
-.recent-matches-list .match-row.match-card .map-icon {
+.pro-match-list .match-row.match-card .map-icon {
   width: 64px;
   height: 44px;
   flex: none;
@@ -178,14 +178,14 @@
   color: var(--recent-text-2);
   font-family: inherit;
 }
-.recent-matches-list .match-row.match-card .map-icon img {
+.pro-match-list .match-row.match-card .map-icon img {
   width: 100%;
   height: 100%;
   object-fit: cover;
 }
 /* The score sits beside the map name, and moves below it when large text
    leaves no room for both. */
-.recent-matches-list .match-row.match-card .match-main {
+.pro-match-list .match-row.match-card .match-main {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -193,60 +193,60 @@
   gap: 4px 10px;
   min-width: 0;
 }
-.recent-matches-list .match-row.match-card .match-name {
+.pro-match-list .match-row.match-card .match-name {
   flex: 1 1 min-content;
   min-width: 0;
   gap: 2px;
 }
-.recent-matches-list .match-row.match-card .match-name strong {
+.pro-match-list .match-row.match-card .match-name strong {
   font-size: 16px;
   font-weight: 600;
   overflow-wrap: break-word;
 }
-.recent-matches-list .match-row.match-card .match-name small,
-.recent-matches-list .match-row.match-card .match-result small {
+.pro-match-list .match-row.match-card .match-name small,
+.pro-match-list .match-row.match-card .match-result small {
   font-size: 12px;
   font-weight: var(--cs2-weight-secondary);
   line-height: 1.45;
 }
-.recent-matches-list .match-row.match-card .match-result {
+.pro-match-list .match-row.match-card .match-result {
   display: grid;
   justify-items: end;
   gap: 2px;
   text-align: right;
 }
-.recent-matches-list .match-row.match-card .match-result b {
+.pro-match-list .match-row.match-card .match-result b {
   font-size: 19px;
   font-weight: var(--cs2-weight-score);
   letter-spacing: 0.015em;
   white-space: nowrap;
   font-variant-numeric: lining-nums tabular-nums;
 }
-.recent-matches-list .match-row.match-card .match-result .win {
+.pro-match-list .match-row.match-card .match-result .win {
   color: var(--recent-win);
 }
-.recent-matches-list .match-row.match-card .match-result .loss {
+.pro-match-list .match-row.match-card .match-result .loss {
   color: var(--recent-loss);
 }
-.recent-matches-list .match-row.match-card .match-result .side-unknown {
+.pro-match-list .match-row.match-card .match-result .side-unknown {
   color: var(--recent-muted);
 }
-.recent-matches-list .match-row.match-card .match-chevron {
+.pro-match-list .match-row.match-card .match-chevron {
   color: var(--recent-muted);
   flex: none;
 }
 @media (max-width: 360px) {
-  .recent-matches-list .match-row.match-card {
+  .pro-match-list .match-row.match-card {
     grid-template-columns: 22px 52px minmax(0, 1fr) 14px;
     gap: 8px;
   }
-  .recent-matches-list .match-row.match-card .map-icon {
+  .pro-match-list .match-row.match-card .map-icon {
     width: 52px;
     height: 40px;
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .recent-matches-list .match-row.match-card {
+  .pro-match-list .match-row.match-card {
     transition: none;
   }
 }
