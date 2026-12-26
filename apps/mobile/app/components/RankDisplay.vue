@@ -1,18 +1,22 @@
 <script setup lang="ts">
 import { ChevronRight } from 'lucide-vue-next'
+import { faceitLevelColor, normalizeFaceitLevel } from '../utils/faceit-level'
 const props = defineProps<{ level: number | null; elo: number | null; compact?: boolean }>()
-const validLevel = computed(() => Number.isInteger(props.level) && props.level! >= 1 && props.level! <= 10 ? props.level : null)
+const validLevel = computed(() => normalizeFaceitLevel(props.level))
+const levelColor = computed(() => faceitLevelColor(validLevel.value))
 const eloText = computed(() => props.elo != null && Number.isFinite(props.elo) ? props.elo.toLocaleString('en-US') : '—')
 </script>
 
 <template>
-  <div class="rank-display" :class="{ 'rank-compact': compact }">
+  <div class="rank-display" :class="{ 'rank-compact': compact }" :style="{ '--rank-level-color': levelColor }">
     <div class="rank-top"><span><i /> FACEIT RATING</span><ChevronRight v-if="!compact" :size="19" aria-hidden="true" /></div>
     <div class="rank-body">
       <div class="rank-emblem" :class="{ 'rank-unavailable': validLevel === null }">
         <div class="rank-ring" aria-hidden="true" />
         <div class="rank-plate" aria-hidden="true" />
-        <div class="rank-level"><small>LEVEL</small><strong>{{ validLevel ?? '—' }}</strong><span aria-hidden="true">⌃</span></div>
+        <div class="rank-level" role="img" :aria-label="validLevel !== null ? 'FACEIT level ' + validLevel : 'FACEIT level unavailable'">
+          <strong>{{ validLevel ?? '—' }}</strong>
+        </div>
       </div>
       <div class="rank-value"><span>Current ELO</span><strong>{{ eloText }}</strong><small>Competitive rating</small></div>
     </div>
