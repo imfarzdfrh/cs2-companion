@@ -34,10 +34,10 @@ def _alembic(url, *args):
     return result.stdout
 
 
-def test_single_alembic_head_is_0005(tmp_path):
+def test_single_alembic_head_is_0006(tmp_path):
     out = _alembic(f"sqlite:///{tmp_path / 'heads.db'}", "heads")
     heads = [line.strip() for line in out.splitlines() if line.strip()]
-    assert heads == ["0005 (head)"]
+    assert heads == ["0006 (head)"]
 
 
 def test_migration_0005_sqlite_roundtrip_preserves_0004_data(tmp_path):

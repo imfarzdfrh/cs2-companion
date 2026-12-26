@@ -302,6 +302,26 @@
         }
       }
     },
+    "/v1/devices/sessions": {
+      "post": {
+        "tags": [
+          "detector-events"
+        ],
+        "summary": "Post Device Session",
+        "description": "Register a detector session; returns its server-issued generation.\n\nIdempotent per (device, detector_session_id). Registering an ended\nsession is ``409 stale_session`` (ended sessions cannot regain\ncontrol; use a fresh session id per detector run).",
+        "operationId": "post_device_session_v1_devices_sessions_post",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/devices/heartbeat": {
       "post": {
         "tags": [

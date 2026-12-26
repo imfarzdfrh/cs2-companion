@@ -11,7 +11,8 @@ from app.services.detector.contracts import (
     DEFAULT_ALERT_VALIDITY_SECONDS,
     EVENT_RETENTION_SECONDS,
     DetectorEventV1,
-    HeartbeatV1,
+    HeartbeatV2,
+    SessionRegistrationV1,
     alert_valid_until,
     is_future_event,
     is_stale_expired,
@@ -78,10 +79,12 @@ def test_contract_rejects_bad_fields():
 
 
 def test_heartbeat_contract():
-    beat = HeartbeatV1.model_validate(
+    beat = HeartbeatV2.model_validate(
         {
-            "schema_version": 1,
+            "schema_version": 2,
             "detector_session_id": SESSION,
+            "heartbeat_sequence": 1,
+            "session_generation": 1,
             "state": "running",
             "detector_version": "0.2.0",
             "capture_backend": "wayland",
@@ -90,17 +93,65 @@ def test_heartbeat_contract():
         }
     )
     assert beat.state == "running"
+    assert beat.heartbeat_sequence == 1
+    assert beat.session_generation == 1
+    # v1 heartbeats (no sequence/generation) are rejected.
     with pytest.raises(ValidationError):
-        HeartbeatV1.model_validate(
+        HeartbeatV2.model_validate(
             {
                 "schema_version": 1,
                 "detector_session_id": SESSION,
+                "state": "running",
+                "detector_version": "0.2.0",
+                "capture_backend": "wayland",
+                "fps": 5.0,
+            }
+        )
+    with pytest.raises(ValidationError):
+        HeartbeatV2.model_validate(
+            {
+                "schema_version": 2,
+                "detector_session_id": SESSION,
+                "heartbeat_sequence": 1,
+                "session_generation": 1,
                 "state": "running",
                 "detector_version": "0.2.0",
                 "capture_backend": "screen_scrape",
                 "fps": 5.0,
             }
         )
+    # Booleans are not valid sequence/generation numbers.
+    with pytest.raises(ValidationError):
+        HeartbeatV2.model_validate(
+            {
+                "schema_version": 2,
+                "detector_session_id": SESSION,
+                "heartbeat_sequence": True,
+                "session_generation": 1,
+                "state": "running",
+                "detector_version": "0.2.0",
+                "capture_backend": "wayland",
+                "fps": 5.0,
+            }
+        )
+
+
+def test_session_registration_contract():
+    reg = SessionRegistrationV1.model_validate(
+        {"schema_version": 1, "detector_session_id": SESSION}
+    )
+    assert reg.detector_session_id == SESSION
+    with pytest.raises(ValidationError):
+        SessionRegistrationV1.model_validate(
+            {"schema_version": 1, "detector_session_id": "not-a-session"}
+        )
+    # Events may claim their session generation (optional, correlated).
+    event = DetectorEventV1.model_validate(
+        found_event(session_generation=3)
+    )
+    assert event.session_generation == 3
+    with pytest.raises(ValidationError):
+        DetectorEventV1.model_validate(found_event(session_generation=True))
 
 
 def test_freshness_helpers():

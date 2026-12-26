@@ -98,6 +98,30 @@ def _expired(device_id, *, seq=2, event_id="match_found_1", mono=110.0):
     })
 
 
+def _establish_presence(factory, device_id, *, sequence=1):
+    """Register + heartbeat (v2) so prompt presence is confirmed (F1
+    notification gating) before the raced ingestion."""
+    from app.services.detector.contracts import HeartbeatV2
+    from app.services.detector.heartbeat import process_heartbeat
+    from app.services.detector.ingestion import register_detector_session
+
+    with factory() as db:
+        generation = register_detector_session(
+            db, device_id, SESSION)["session_generation"]
+        return process_heartbeat(db, device_id, HeartbeatV2.model_validate({
+            "schema_version": 2,
+            "detector_session_id": SESSION,
+            "heartbeat_sequence": sequence,
+            "session_generation": generation,
+            "state": "running",
+            "detector_version": "0.2.0",
+            "capture_backend": "wayland",
+            "fps": 5.0,
+            "active_event_id": "match_found_1",
+            "frames_processed": 500,
+        }))
+
+
 def _run_concurrently(jobs):
     outcomes = []
     barrier = threading.Barrier(len(jobs))
@@ -122,6 +146,7 @@ def _run_concurrently(jobs):
 def test_pg_concurrent_duplicate_ingestion_exactly_one_alert(pg_factory):
     factory, _engine = pg_factory
     device_id = _device(factory)
+    _establish_presence(factory, device_id)
     model = _found(device_id)
     key = uuid.uuid4().hex
 
@@ -239,15 +264,21 @@ def test_pg_cleanup_racing_ingestion(pg_factory):
 
 
 def test_pg_concurrent_heartbeats_and_ingestion(pg_factory):
-    from app.services.detector.contracts import HeartbeatV1
+    from app.services.detector.contracts import HeartbeatV2
     from app.services.detector.heartbeat import process_heartbeat
+    from app.services.detector.ingestion import register_detector_session
 
     factory, _engine = pg_factory
     device_id = _device(factory)
     found = _found(device_id, seq=1)
-    beat = HeartbeatV1.model_validate({
-        "schema_version": 1,
+    with factory() as db:
+        generation = register_detector_session(
+            db, device_id, SESSION)["session_generation"]
+    beat = HeartbeatV2.model_validate({
+        "schema_version": 2,
         "detector_session_id": SESSION,
+        "heartbeat_sequence": 1,
+        "session_generation": generation,
         "state": "running",
         "detector_version": "0.2.0",
         "capture_backend": "wayland",

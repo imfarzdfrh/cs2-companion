@@ -21,6 +21,13 @@ retries after a lost response can never starve a later legitimate
 replay still costs an auth check, advisory peeks, and a locked
 transaction). The ingestion transaction re-validates dedup under lock
 regardless of the advisory peek.
+
+Sessions: ``POST /v1/devices/sessions`` registers a detector session
+and returns its server-issued ``session_generation`` (idempotent per
+session). Heartbeats are schema v2: each carries the generation plus
+a strictly increasing ``heartbeat_sequence``; retransmissions are
+accepted no-ops. Registration happens once at detector startup,
+before the first heartbeat.
 """
 
 import json
@@ -39,9 +46,17 @@ from app.api.security import current_user, utc
 from app.core.config import settings
 from app.models.database import DedupKey, Device, MatchEvent, User, db_session
 from app.services.detector import tokens as token_service
-from app.services.detector.contracts import DetectorEventV1, HeartbeatV1
+from app.services.detector.contracts import (
+    DetectorEventV1,
+    HeartbeatV2,
+    SessionRegistrationV1,
+)
 from app.services.detector.heartbeat import process_heartbeat
-from app.services.detector.ingestion import ingest_event, payload_hash
+from app.services.detector.ingestion import (
+    ingest_event,
+    payload_hash,
+    register_detector_session,
+)
 from app.services.detector.lifecycle import (
     effective_status,
     latest_heartbeat_session,
@@ -53,13 +68,16 @@ router = APIRouter(tags=["detector-events"])
 
 EVENT_BODY_LIMIT = 16 * 1024
 HEARTBEAT_BODY_LIMIT = 4 * 1024
+SESSION_BODY_LIMIT = 1024
 EVENT_RATE_LIMIT = 10  # per device per minute (plan section 3.2)
 REPLAY_RATE_LIMIT = 120  # exact replays per device per minute (bounded)
 HEARTBEAT_RATE_LIMIT = 4  # per device per minute (~1 per 15 s)
+SESSION_RATE_LIMIT = 10  # registrations per device per minute
 
 event_buckets: dict[str, deque] = defaultdict(deque)
 replay_buckets: dict[str, deque] = defaultdict(deque)
 heartbeat_buckets: dict[str, deque] = defaultdict(deque)
+session_buckets: dict[str, deque] = defaultdict(deque)
 
 
 def require_ingestion_enabled():
@@ -160,6 +178,31 @@ async def post_device_event(
     return JSONResponse(status_code=status_code, content=payload)
 
 
+@router.post("/v1/devices/sessions")
+async def post_device_session(
+    request: Request,
+    auth=Depends(current_ingestion_device),
+    db: DBSession = Depends(db_session),
+):
+    """Register a detector session; returns its server-issued generation.
+
+    Idempotent per (device, detector_session_id). Registering an ended
+    session is ``409 stale_session`` (ended sessions cannot regain
+    control; use a fresh session id per detector run).
+    """
+    device, _row = auth
+    _check_rate_limit(session_buckets, device.id, SESSION_RATE_LIMIT)
+    body = await request.body()
+    raw = _parse_json_body(body, SESSION_BODY_LIMIT)
+    try:
+        registration = SessionRegistrationV1.model_validate(raw)
+    except ValidationError:
+        raise HTTPException(422, "Invalid session registration payload") from None
+    return register_detector_session(
+        db, device.id, registration.detector_session_id
+    )
+
+
 @router.post("/v1/devices/heartbeat")
 async def post_heartbeat(
     request: Request,
@@ -171,7 +214,7 @@ async def post_heartbeat(
     body = await request.body()
     raw = _parse_json_body(body, HEARTBEAT_BODY_LIMIT)
     try:
-        beat = HeartbeatV1.model_validate(raw)
+        beat = HeartbeatV2.model_validate(raw)
     except ValidationError:
         raise HTTPException(422, "Invalid heartbeat payload") from None
     return process_heartbeat(db, device.id, beat)

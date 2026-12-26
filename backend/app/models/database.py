@@ -212,6 +212,14 @@ class DetectorSession(Base):
         UniqueConstraint(
             "device_id", "detector_session_id", name="uq_detector_sessions_device_session"
         ),
+        Index(
+            "uq_detector_sessions_device_generation",
+            "device_id",
+            "session_generation",
+            unique=True,
+            sqlite_where=text("session_generation IS NOT NULL"),
+            postgresql_where=text("session_generation IS NOT NULL"),
+        ),
     )
     id: Mapped[str] = mapped_column(String(36), primary_key=True)
     device_id: Mapped[str] = mapped_column(
@@ -232,6 +240,12 @@ class DetectorSession(Base):
     )
     heartbeat_state: Mapped[str | None] = mapped_column(String(10), nullable=True)
     frames_processed_last: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # Server-issued generation (session registration, migration 0006):
+    # unique per device among non-NULL values; NULL until registered.
+    session_generation: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    heartbeat_sequence_last: Mapped[int | None] = mapped_column(
+        Integer, nullable=True
+    )
     first_seen_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=now, nullable=False
     )

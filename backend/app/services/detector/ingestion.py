@@ -2,9 +2,11 @@
 
 One transaction per accepted event writes, atomically: the
 ``match_events`` row, both ``dedup_keys`` rows, the detector-session
-ordering advance, and (for a genuinely new ``match_found``) the in-app
-``Notification``. Validation order (first failure wins, no state change
-on any 4xx):
+ordering advance, and (for a genuinely new ``match_found`` with
+confirmed live presence -- inside the 120 s validity window with a
+fresh running heartbeat from its own session; see
+``_presence_confirmed``) the in-app ``Notification``. Validation order
+(first failure wins, no state change on any 4xx):
 
 0. Device authentication + payload ``device_id`` match (API layer).
 1. Exact-replay dedup -- by ``Idempotency-Key``, then by
@@ -37,7 +39,7 @@ import uuid
 from datetime import datetime, timedelta, timezone
 
 from fastapi import HTTPException
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.orm import Session as DBSession
 
@@ -222,6 +224,73 @@ def ensure_session(db, device_id, session_id, now, *, dialect,
     return session, True
 
 
+def _register_txn(db, device_id, session_id, now):
+    dialect = begin_write_transaction(db)
+    try:
+        purge_expired_detector_data(db, now=now)
+        device = _lock_device(db, device_id, dialect)
+        session, _created = ensure_session(
+            db, device.id, session_id, now, dialect=dialect,
+            supersede_existing=False,
+        )
+        if session.ended_at is not None:
+            # Ended sessions cannot regain control via re-registration;
+            # a detector run must use a fresh session id.
+            raise HTTPException(409, "stale_session: detector session superseded")
+        if session.session_generation is None:
+            current_max = db.scalar(
+                select(func.max(DetectorSession.session_generation)).where(
+                    DetectorSession.device_id == device.id
+                )
+            )
+            session.session_generation = (current_max or 0) + 1
+        session.last_seen_at = now
+        db.commit()
+        return {
+            "device_id": device.id,
+            "detector_session_id": session_id,
+            "session_generation": session.session_generation,
+            "server_time": now.astimezone(timezone.utc).isoformat(),
+        }
+    except HTTPException:
+        db.rollback()
+        raise
+
+
+def register_detector_session(db, device_id, session_id, *, now=None):
+    """Register a detector session and return its server-issued generation.
+
+    Idempotent per ``(device, detector_session_id)``: an already
+    registered session returns its existing generation unchanged; a
+    session row previously created by event ingestion (generation NULL)
+    is assigned the device's next generation here, so its first
+    heartbeat can correctly establish it. Registration alone ends no
+    session — establishment (ending predecessors) happens on the first
+    accepted heartbeat carrying the current generation. Concurrent
+    registrations serialize on the device row lock; unique constraints
+    are the backstop with deterministic loser retry.
+    """
+    now = now or datetime.now(timezone.utc)
+    last_error = None
+    for attempt in range(_MAX_ATTEMPTS):
+        try:
+            return _register_txn(db, device_id, session_id, now)
+        except IntegrityError as exc:
+            db.rollback()
+            last_error = exc
+            continue
+        except OperationalError as exc:
+            db.rollback()
+            if not is_lock_contention(exc):
+                raise
+            last_error = exc
+            time_module.sleep(0.02 * (attempt + 1))
+            continue
+    raise HTTPException(
+        409, "concurrent session registration conflict"
+    ) from last_error
+
+
 def _lock_device(db, device_id, dialect):
     stmt = select(Device).where(Device.id == device_id)
     if dialect == "postgresql":
@@ -301,6 +370,32 @@ def _new_event_row(*, device, event, kind, status, related_event_id, phash,
         related_event_id=related_event_id,
         last_seen_at=now,
     )
+
+
+def _presence_confirmed(latest_hb, event, now) -> bool:
+    """F1: may this arrival raise a fresh Match Found notification?
+
+    Requires confirmed live prompt presence at creation time: the
+    arrival is inside the 120 s actionable validity window (a
+    validity-elapsed arrival is retained as a non-actionable audit
+    record only), and the device's latest heartbeat is a *fresh,
+    running* beat from the event's own session. Missing, stale,
+    paused, or mismatched-session heartbeat evidence never counts as
+    confirmed live presence. Historical notifications already sent
+    are unaffected; this gate only governs creation.
+    """
+    if now > actionable_valid_until(event.occurred_at_utc):
+        return False
+    if latest_hb is None:
+        return False
+    if latest_hb.detector_session_id != event.detector_session_id:
+        return False
+    if latest_hb.heartbeat_state != "running":
+        return False
+    if latest_hb.last_heartbeat_at is None:
+        return False
+    return (now - utc(latest_hb.last_heartbeat_at)).total_seconds() \
+        <= HEARTBEAT_FRESHNESS_SECONDS
 
 
 def _create_found(db, *, device, event, orphan, phash, idempotency_key, now,
@@ -389,11 +484,12 @@ def _create_found(db, *, device, event, orphan, phash, idempotency_key, now,
     )
     db.add(row)
     db.flush()
-    db.add(Notification(
-        user_id=device.user_id,
-        event_id=f"detector:{row.id}",
-        title=f"Match found on {device.name}"[:200],
-    ))
+    if _presence_confirmed(latest_hb, event, now):
+        db.add(Notification(
+            user_id=device.user_id,
+            event_id=f"detector:{row.id}",
+            title=f"Match found on {device.name}"[:200],
+        ))
     _add_dedup_keys(
         db, device_id=device.id, idempotency_key=idempotency_key,
         session_id=event.detector_session_id, kind=event.event_type, event_id=event.event_id,
@@ -509,6 +605,15 @@ def _ingest_txn(db, device_id, event, idempotency_key, now):
         )
         session.last_seen_at = now
         session_ended = session.ended_at is not None
+        if (
+            event.session_generation is not None
+            and session.session_generation is not None
+            and event.session_generation != session.session_generation
+        ):
+            # Claimed generation disagrees with the server-issued one
+            # for this session: the envelope cannot be correlated with
+            # the registered session identity.
+            raise HTTPException(409, "stale_session: session_generation mismatch")
         orphan = _find_orphan(rows, event.detector_session_id)
         last = session.last_sequence_number or 0
         if event.sequence_number < last:

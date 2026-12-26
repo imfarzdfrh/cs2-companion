@@ -5,6 +5,7 @@ Synthetic detector events only, SQLite-backed. Real PostgreSQL
 concurrency lives in test_detector_ingestion_pg.py.
 """
 
+import itertools
 import threading
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -15,7 +16,12 @@ from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, select, update
 from sqlalchemy.orm import sessionmaker
 
-from app.api.detector_events import event_buckets, heartbeat_buckets, replay_buckets
+from app.api.detector_events import (
+    event_buckets,
+    heartbeat_buckets,
+    replay_buckets,
+    session_buckets,
+)
 from app.api.devices import enrollment_buckets, pairing_buckets, refresh_buckets
 from app.api.security import digest, utc
 from app.core.config import settings
@@ -75,8 +81,9 @@ def env(tmp_path, monkeypatch):
 
     app.dependency_overrides[db_session] = override
     for b in (buckets, pairing_buckets, refresh_buckets, enrollment_buckets,
-              event_buckets, heartbeat_buckets, replay_buckets):
+              event_buckets, heartbeat_buckets, replay_buckets, session_buckets):
         b.clear()
+    _registered_sessions.clear()
     with TestClient(app) as client:
         yield client, factory, engine
     app.dependency_overrides.clear()
@@ -149,11 +156,19 @@ def expired_payload(device_id, *, seq=2, event_id="match_found_1", session=SESSI
     return payload
 
 
+_heartbeat_sequence_counter = itertools.count(1)
+_registered_sessions: dict[tuple[str, str], int] = {}
+
+
 def heartbeat_payload(*, session=SESSION, active_event_id=None, frames=100,
-                      state="running"):
+                      state="running", sequence=None, generation=1):
     return {
-        "schema_version": 1,
+        "schema_version": 2,
         "detector_session_id": session,
+        "heartbeat_sequence": (
+            sequence if sequence is not None else next(_heartbeat_sequence_counter)
+        ),
+        "session_generation": generation,
         "state": state,
         "detector_version": "0.2.0",
         "capture_backend": "wayland",
@@ -174,6 +189,23 @@ def post_event(client, access, payload, key=None):
 
 
 def post_heartbeat(client, access, payload):
+    """Post a v2 heartbeat, registering its session first (once per
+    access token + session) and stamping the server-issued generation.
+    Exact copies of a payload keep their sequence (retransmission)."""
+    session_id = payload.get("detector_session_id")
+    key = (access, session_id)
+    generation = _registered_sessions.get(key)
+    if generation is None and session_id is not None:
+        resp = client.post(
+            "/v1/devices/sessions",
+            json={"schema_version": 1, "detector_session_id": session_id},
+            headers={"Authorization": f"Bearer {access}"},
+        )
+        if resp.status_code == 200:
+            generation = resp.json()["session_generation"]
+            _registered_sessions[key] = generation
+    if generation is not None:
+        payload = {**payload, "session_generation": generation}
     return client.post(
         "/v1/devices/heartbeat", json=payload,
         headers={"Authorization": f"Bearer {access}"},
@@ -250,6 +282,10 @@ def test_successful_found_ingestion_and_reads(env):
 def test_duplicate_replays_create_nothing_new(env):
     client, factory, _e = env
     device_id, access = pair_and_access(client, factory)
+    # Confirmed presence (fresh running heartbeat) so the first new
+    # found raises its notification (F1 gating).
+    assert post_heartbeat(client, access, heartbeat_payload(
+        active_event_id="match_found_1")).status_code == 200
     payload = found_payload(device_id)
     key = uuid.uuid4().hex
     first = post_event(client, access, payload, key=key)
@@ -663,8 +699,27 @@ def test_revocation_expires_alerts_and_blocks_ingestion(env):
 def test_concurrent_duplicate_ingestion_service_level(env):
     client, factory, _e = env
     device_id, _access = pair_and_access(client, factory)
+    # Establish confirmed presence (F1 notification gating) before the
+    # concurrent ingestion race.
+    from app.services.detector.contracts import HeartbeatV2
+    from app.services.detector.heartbeat import process_heartbeat
+    from app.services.detector.ingestion import register_detector_session
+
     with factory() as db:
-        device = db.get(Device, device_id)
+        generation = register_detector_session(
+            db, device_id, SESSION)["session_generation"]
+        process_heartbeat(db, device_id, HeartbeatV2.model_validate({
+            "schema_version": 2,
+            "detector_session_id": SESSION,
+            "heartbeat_sequence": 1,
+            "session_generation": generation,
+            "state": "running",
+            "detector_version": "0.2.0",
+            "capture_backend": "wayland",
+            "fps": 5.0,
+            "active_event_id": "match_found_1",
+            "frames_processed": 100,
+        }))
     model = DetectorEventV1.model_validate(found_payload(device_id))
     key = uuid.uuid4().hex
     outcomes = []
@@ -907,39 +962,55 @@ def test_restart_heartbeat_absent_closes_previous_session_alert(env):
     assert detail["expiry_reason"] == "heartbeat_absent"
 
 
-def test_equal_frames_conflicting_heartbeat_rejected(env):
+def test_equal_frames_newer_sequence_snapshot_wins(env):
+    """F2: with sequences, equal frames no longer conflicts -- the
+    newer sequence's snapshot is truth; a same-sequence conflicting
+    copy is a no-op retransmission and overwrites nothing."""
     client, factory, _e = env
     device_id, access = pair_and_access(client, factory)
-    assert post_event(client, access, found_payload(device_id)).status_code == 202
+    found = post_event(client, access, found_payload(device_id))
+    assert found.status_code == 202
     beat = heartbeat_payload(active_event_id="match_found_1", frames=100)
     assert post_heartbeat(client, access, beat).status_code == 200
-    # Exact re-delivery stays accepted...
+    # Exact re-delivery stays accepted (no-op)...
     assert post_heartbeat(client, access, dict(beat)).status_code == 200
-    # ...but the same frame count with a different snapshot conflicts.
-    conflict = post_heartbeat(client, access, heartbeat_payload(
-        active_event_id=None, frames=100))
-    assert conflict.status_code == 409
+    # ...and so does a same-sequence conflicting copy (still no-op).
+    conflict_copy = {**beat, "active_event_id": None}
+    assert post_heartbeat(client, access, conflict_copy).status_code == 200
     assert current(client)["current"] is not None
+    # A new sequence at the same frame count is ordered truth: its
+    # snapshot applies and closes the alert (heartbeat_absent).
+    newer = post_heartbeat(client, access, heartbeat_payload(
+        active_event_id=None, frames=100))
+    assert newer.status_code == 200
+    assert current(client)["current"] is None
 
 
-def test_framesless_beat_is_liveness_only_with_baseline(env):
+def test_framesless_beat_applies_snapshot_when_sequence_newer(env):
+    """F2: ordering comes from heartbeat_sequence. A frames-less beat
+    carrying a new sequence is ordered truth -- its snapshot applies
+    (running + no active event closes the alert, heartbeat_absent).
+    Pre-v2 frames-less beats were unordered and liveness-only."""
     client, factory, _e = env
     device_id, access = pair_and_access(client, factory)
     assert post_heartbeat(client, access, heartbeat_payload(frames=500)).status_code == 200
-    assert post_event(client, access, found_payload(device_id)).status_code == 202
+    found = post_event(client, access, found_payload(device_id))
+    assert found.status_code == 202
     resp = post_heartbeat(client, access, heartbeat_payload(
         active_event_id=None, frames=None))
     assert resp.status_code == 200
-    # Unordered beat must not overwrite the snapshot or close the alert.
-    assert current(client)["current"] is not None
+    assert current(client)["current"] is None
+    detail = client.get(
+        f"/v1/match-alerts/{found.json()['match_event_id']}",
+        headers=as_user(client)).json()
+    assert detail["expiry_reason"] == "heartbeat_absent"
 
 
 # ---------------------------------------------------------------- final-gate regressions (M2 Focused Final Gate)
 
 def test_exact_heartbeat_replay_does_not_revive_stale_alert(env):
-    """Gate 1: retransmitting an already-seen frames generation
-    (identical payload; also with a fresh idempotency key, which the
-    heartbeat route ignores) must not extend receipt freshness, keep
+    """Gate 1 / F2: retransmitting an already-seen heartbeat sequence
+    (identical payload copy) must not extend receipt freshness, keep
     a disconnected detector online, or restore actionability to a
     stale alert. ``heartbeat_stale`` is a read-time-only status, so
     the detail endpoint shows it while ``/current`` omits the alert."""
@@ -967,17 +1038,16 @@ def test_exact_heartbeat_replay_does_not_revive_stale_alert(env):
     assert stale["expiry_reason"] == "heartbeat_stale"
     assert stale["stored_status"] == "active"
     assert current(client)["current"] is None
-    # Exact retransmission and fresh-key replay: accepted, no effect.
+    # Exact retransmissions (same sequence): accepted, no effect.
     assert post_heartbeat(client, access, dict(beat)).status_code == 200
-    assert post_heartbeat(client, access, heartbeat_payload(
-        active_event_id="match_found_1", frames=100)).status_code == 200
+    assert post_heartbeat(client, access, dict(beat)).status_code == 200
     with factory() as db:
         assert utc(db.get(Device, device_id).last_heartbeat_at) == aged
     assert detail()["actionable"] is False
     assert current(client)["current"] is None
 
-    # A genuine new generation (counter advanced) refreshes presence
-    # and legitimately restores actionability (read-time status only).
+    # A genuine new beat (next sequence, counter advanced) refreshes
+    # presence and legitimately restores actionability (read-time only).
     assert post_heartbeat(client, access, heartbeat_payload(
         active_event_id="match_found_1", frames=101)).status_code == 200
     assert detail()["actionable"] is True
@@ -985,26 +1055,28 @@ def test_exact_heartbeat_replay_does_not_revive_stale_alert(env):
 
 
 def test_paused_beats_still_refresh_receipt(env):
-    """Gate 1 boundary: a genuinely paused detector (counter static by
-    definition) keeps refreshing presence across repeated identical
-    beats; paused beats never close alerts, and alert validity /
-    ceiling still apply independently of presence."""
+    """Gate 1 / F2 boundary: genuine paused beats (fresh sequences,
+    static frame counter by definition) keep refreshing connectivity;
+    paused beats never close alerts. Identical retransmissions are
+    covered by test_paused_retransmission_does_not_refresh."""
     client, factory, _e = env
     device_id, access = pair_and_access(client, factory)
     found = post_event(client, access, found_payload(device_id))
     assert found.status_code == 202
     match_event_id = found.json()["match_event_id"]
-    beat = heartbeat_payload(state="paused", active_event_id="match_found_1",
-                             frames=100)
-    assert post_heartbeat(client, access, beat).status_code == 200
+    assert post_heartbeat(client, access, heartbeat_payload(
+        state="paused", active_event_id="match_found_1",
+        frames=100)).status_code == 200
     with factory() as db:
         device = db.get(Device, device_id)
         aged = utc(device.last_heartbeat_at) - timedelta(seconds=100)
         device.last_heartbeat_at = aged
         db.commit()
-    # Identical paused beats are indistinguishable from genuine ones
-    # (documented residual ambiguity) and must keep working.
-    assert post_heartbeat(client, access, dict(beat)).status_code == 200
+    # A genuinely new paused beat (next sequence, same frame counter)
+    # refreshes connectivity again.
+    assert post_heartbeat(client, access, heartbeat_payload(
+        state="paused", active_event_id="match_found_1",
+        frames=100)).status_code == 200
     with factory() as db:
         assert utc(db.get(Device, device_id).last_heartbeat_at) > aged
     detail = client.get(f"/v1/match-alerts/{match_event_id}",
@@ -1013,22 +1085,28 @@ def test_paused_beats_still_refresh_receipt(env):
     assert current(client)["current"] is not None
 
 
-def test_framesless_replay_does_not_extend_with_baseline(env):
-    """Gate 1 boundary: frames-less running beats refresh nothing once
-    a baseline exists, first sight included in the replay sense."""
+def test_framesless_beat_sequence_ordered_retransmission_noop(env):
+    """F2: a frames-less beat with a *new* sequence is ordered truth
+    and refreshes; its identical retransmission does not."""
     client, factory, _e = env
     device_id, access = pair_and_access(client, factory)
     assert post_heartbeat(client, access, heartbeat_payload(frames=500)).status_code == 200
     with factory() as db:
         device = db.get(Device, device_id)
-        receipt_before = utc(device.last_heartbeat_at)
-        device.last_heartbeat_at -= timedelta(seconds=100)
+        aged = utc(device.last_heartbeat_at) - timedelta(seconds=100)
+        device.last_heartbeat_at = aged
         db.commit()
     beat = heartbeat_payload(active_event_id=None, frames=None)
     assert post_heartbeat(client, access, beat).status_code == 200
     with factory() as db:
-        assert utc(db.get(Device, device_id).last_heartbeat_at) == \
-            receipt_before - timedelta(seconds=100)
+        assert utc(db.get(Device, device_id).last_heartbeat_at) > aged
+        device = db.get(Device, device_id)
+        aged = utc(device.last_heartbeat_at) - timedelta(seconds=100)
+        device.last_heartbeat_at = aged
+        db.commit()
+    assert post_heartbeat(client, access, dict(beat)).status_code == 200
+    with factory() as db:
+        assert utc(db.get(Device, device_id).last_heartbeat_at) == aged
 
 
 def test_legitimate_restart_establishes_new_session_immediately(env):
@@ -1123,6 +1201,331 @@ def test_delayed_never_seen_event_does_not_supersede_live_session(env):
         session=SESSION2, frames=101,
         active_event_id="match_found_2")).status_code == 200
     assert current(client)["current"]["event_id"] == "match_found_2"
+
+
+# ---------------------------------------------------------------- targeted completion (F1-F3)
+
+def _notification_count(factory):
+    with factory() as db:
+        return len(db.scalars(select(Notification)).all())
+
+
+def _age_receipts(factory, device_id, seconds=100):
+    """Deterministically age device + session heartbeat receipts."""
+    with factory() as db:
+        aged = datetime.now(timezone.utc) - timedelta(seconds=seconds)
+        db.execute(update(Device).where(Device.id == device_id)
+                   .values(last_heartbeat_at=aged))
+        db.execute(update(DetectorSession)
+                   .where(DetectorSession.device_id == device_id)
+                   .values(last_heartbeat_at=aged))
+        db.commit()
+        return aged
+
+
+def _raw_beat(client, access, payload):
+    return client.post(
+        "/v1/devices/heartbeat", json=payload,
+        headers={"Authorization": f"Bearer {access}"},
+    )
+
+
+def _raw_register(client, access, session_id):
+    return client.post(
+        "/v1/devices/sessions",
+        json={"schema_version": 1, "detector_session_id": session_id},
+        headers={"Authorization": f"Bearer {access}"},
+    )
+
+
+def test_validity_elapsed_found_is_audit_only_no_notification(env):
+    """F1: a found older than the 120 s actionable validity (inside the
+    300 s ceiling) is retained as a non-actionable audit record and
+    must never create a fresh Match Found notification -- even with
+    confirmed live presence."""
+    client, factory, _e = env
+    device_id, access = pair_and_access(client, factory)
+    assert post_heartbeat(client, access, heartbeat_payload(
+        active_event_id="match_found_1")).status_code == 200
+    occurred = datetime.now(timezone.utc) - timedelta(seconds=150)
+    resp = post_event(client, access, found_payload(device_id, occurred=occurred))
+    assert resp.status_code == 202
+    detail = client.get(f"/v1/match-alerts/{resp.json()['match_event_id']}",
+                        headers=as_user(client)).json()
+    assert detail["actionable"] is False
+    assert detail["expiry_reason"] == "validity_elapsed"
+    assert _notification_count(factory) == 0
+
+
+def test_fresh_found_within_validity_notifies(env):
+    """F1 boundary: inside the validity window with confirmed presence
+    still notifies exactly once and reads actionable."""
+    client, factory, _e = env
+    device_id, access = pair_and_access(client, factory)
+    assert post_heartbeat(client, access, heartbeat_payload(
+        active_event_id="match_found_1")).status_code == 200
+    occurred = datetime.now(timezone.utc) - timedelta(seconds=119)
+    resp = post_event(client, access, found_payload(device_id, occurred=occurred))
+    assert resp.status_code == 202
+    detail = client.get(f"/v1/match-alerts/{resp.json()['match_event_id']}",
+                        headers=as_user(client)).json()
+    assert detail["actionable"] is True
+    assert _notification_count(factory) == 1
+
+
+def test_fresh_found_without_heartbeat_evidence_no_notification(env):
+    """F1: missing heartbeat evidence is not confirmed live presence.
+    The alert is still created (actionable via the receipt fallback)
+    but no notification is raised."""
+    client, factory, _e = env
+    device_id, access = pair_and_access(client, factory)
+    resp = post_event(client, access, found_payload(device_id))
+    assert resp.status_code == 202
+    assert current(client)["current"] is not None
+    assert _notification_count(factory) == 0
+
+
+def test_fresh_found_paused_evidence_no_notification(env):
+    """F1: paused heartbeat evidence confirms connectivity only, never
+    live prompt presence -- no notification."""
+    client, factory, _e = env
+    device_id, access = pair_and_access(client, factory)
+    assert post_heartbeat(client, access, heartbeat_payload(
+        state="paused", active_event_id="match_found_1")).status_code == 200
+    resp = post_event(client, access, found_payload(device_id))
+    assert resp.status_code == 202
+    assert _notification_count(factory) == 0
+
+
+def test_fresh_found_mismatched_session_evidence_no_notification(env):
+    """F1: heartbeat evidence from a different session does not confirm
+    presence for this event -- alert retained, no notification."""
+    client, factory, _e = env
+    device_id, access = pair_and_access(client, factory)
+    assert post_heartbeat(client, access, heartbeat_payload(
+        session=SESSION)).status_code == 200
+    _age_receipts(factory, device_id, 100)  # SESSION no longer fresh
+    resp = post_event(client, access, found_payload(
+        device_id, session=SESSION2, seq=1, event_id="match_found_2",
+        mono=100.0))
+    assert resp.status_code == 202
+    assert _notification_count(factory) == 0
+
+
+def test_paused_retransmission_does_not_refresh(env):
+    """F2: an identical paused retransmission (same sequence) must not
+    extend freshness. Deterministic: receipts aged in DB first."""
+    client, factory, _e = env
+    device_id, access = pair_and_access(client, factory)
+    found = post_event(client, access, found_payload(device_id))
+    assert found.status_code == 202
+    match_event_id = found.json()["match_event_id"]
+    beat = heartbeat_payload(state="paused", active_event_id="match_found_1",
+                             frames=100)
+    assert post_heartbeat(client, access, beat).status_code == 200
+    aged = _age_receipts(factory, device_id, 100)
+    assert post_heartbeat(client, access, dict(beat)).status_code == 200
+    with factory() as db:
+        from app.api.security import utc as _utc
+        assert _utc(db.get(Device, device_id).last_heartbeat_at) == aged
+    detail = client.get(f"/v1/match-alerts/{match_event_id}",
+                        headers=as_user(client)).json()
+    assert detail["actionable"] is False
+
+
+def test_out_of_order_beat_does_not_overwrite_snapshot(env):
+    """F2: a lower-sequence beat arriving late changes nothing -- not
+    the snapshot, not the frames baseline, not the sequence."""
+    client, factory, _e = env
+    device_id, access = pair_and_access(client, factory)
+    assert post_heartbeat(client, access, heartbeat_payload(
+        sequence=10, active_event_id="match_found_1",
+        frames=100)).status_code == 200
+    assert post_heartbeat(client, access, heartbeat_payload(
+        sequence=9, active_event_id=None, frames=999)).status_code == 200
+    with factory() as db:
+        row = db.scalars(select(DetectorSession).where(
+            DetectorSession.device_id == device_id,
+            DetectorSession.detector_session_id == SESSION)).one()
+        assert row.heartbeat_sequence_last == 10
+        assert row.frames_processed_last == 100
+        assert row.last_active_event_id == "match_found_1"
+        assert row.heartbeat_state == "running"
+
+
+def test_pause_resume_preserved(env):
+    """F2: pause -> resume with advancing sequences applies normally;
+    paused beats never close the alert."""
+    client, factory, _e = env
+    device_id, access = pair_and_access(client, factory)
+    assert post_event(client, access, found_payload(device_id)).status_code == 202
+    assert post_heartbeat(client, access, heartbeat_payload(
+        active_event_id="match_found_1", frames=100)).status_code == 200
+    assert post_heartbeat(client, access, heartbeat_payload(
+        state="paused", active_event_id="match_found_1",
+        frames=100)).status_code == 200
+    assert current(client)["current"] is not None
+    assert post_heartbeat(client, access, heartbeat_payload(
+        active_event_id="match_found_1", frames=100)).status_code == 200
+    assert current(client)["current"] is not None
+    with factory() as db:
+        row = db.scalars(select(DetectorSession).where(
+            DetectorSession.device_id == device_id,
+            DetectorSession.detector_session_id == SESSION)).one()
+        assert row.heartbeat_state == "running"
+
+
+def test_unregistered_heartbeat_rejected(env):
+    """F3: a heartbeat for a never-registered session cannot establish
+    anything -- 409, and no receipt is recorded."""
+    client, factory, _e = env
+    device_id, access = pair_and_access(client, factory)
+    resp = _raw_beat(client, access, heartbeat_payload())
+    assert resp.status_code == 409
+    assert "session_not_registered" in resp.text
+    with factory() as db:
+        assert db.get(Device, device_id).last_heartbeat_at is None
+
+
+def test_delayed_first_seen_heartbeat_cannot_supersede(env):
+    """F3: a delayed never-seen heartbeat (unregistered session)
+    arriving after a newer session established is rejected and the
+    live session keeps beating."""
+    client, factory, _e = env
+    device_id, access = pair_and_access(client, factory)
+    assert post_heartbeat(client, access, heartbeat_payload(
+        session=SESSION2, frames=100)).status_code == 200
+    delayed = _raw_beat(client, access, heartbeat_payload(
+        session=SESSION0, frames=50))
+    assert delayed.status_code == 409
+    assert "session_not_registered" in delayed.text
+    with factory() as db:
+        live = db.scalars(select(DetectorSession).where(
+            DetectorSession.device_id == device_id,
+            DetectorSession.detector_session_id == SESSION2)).one()
+        assert live.ended_at is None
+    assert post_heartbeat(client, access, heartbeat_payload(
+        session=SESSION2, frames=101)).status_code == 200
+
+
+def test_older_generation_rejected_after_newer_registration(env):
+    """F3: once a newer generation is registered, beats from the older
+    generation are stale -- even before the newer session's first beat."""
+    client, factory, _e = env
+    device_id, access = pair_and_access(client, factory)
+    assert post_heartbeat(client, access, heartbeat_payload(
+        session=SESSION, frames=100)).status_code == 200
+    with factory() as db:
+        receipt_before = db.get(Device, device_id).last_heartbeat_at
+    reg = _raw_register(client, access, SESSION2)
+    assert reg.status_code == 200
+    assert reg.json()["session_generation"] == 2
+    stale = post_heartbeat(client, access, heartbeat_payload(
+        session=SESSION, frames=101))
+    assert stale.status_code == 409
+    assert "newer session registration" in stale.text
+    with factory() as db:
+        assert db.get(Device, device_id).last_heartbeat_at == receipt_before
+
+
+def test_ended_session_cannot_reregister_or_beat(env):
+    """F3: ended sessions cannot regain control -- re-registration and
+    heartbeats are both 409."""
+    client, factory, _e = env
+    device_id, access = pair_and_access(client, factory)
+    assert post_heartbeat(client, access, heartbeat_payload(
+        session=SESSION, frames=100)).status_code == 200
+    assert post_heartbeat(client, access, heartbeat_payload(
+        session=SESSION2, frames=100)).status_code == 200
+    reg = _raw_register(client, access, SESSION)
+    assert reg.status_code == 409
+    assert "stale_session" in reg.text
+    assert post_heartbeat(client, access, heartbeat_payload(
+        session=SESSION, frames=101)).status_code == 409
+
+
+def test_generation_mismatch_beat_rejected(env):
+    """F3: a beat claiming a generation other than the server-issued
+    one for its session is rejected."""
+    client, factory, _e = env
+    device_id, access = pair_and_access(client, factory)
+    assert post_heartbeat(client, access, heartbeat_payload(
+        session=SESSION, frames=100)).status_code == 200
+    resp = _raw_beat(client, access, heartbeat_payload(
+        session=SESSION, frames=101, sequence=999, generation=7))
+    assert resp.status_code == 409
+    assert "session_generation mismatch" in resp.text
+
+
+def test_event_created_row_first_heartbeat_establishes(env):
+    """F3: a session row created by event ingestion (generation NULL)
+    is assigned its generation at registration and correctly
+    established by its first heartbeat -- ending the predecessor."""
+    client, factory, _e = env
+    device_id, access = pair_and_access(client, factory)
+    assert post_heartbeat(client, access, heartbeat_payload(
+        session=SESSION2, frames=100,
+        active_event_id="match_found_2")).status_code == 200
+    assert post_event(client, access, found_payload(
+        device_id, session=SESSION2, event_id="match_found_2",
+        seq=1, mono=100.0)).status_code == 202
+    # Delayed never-seen event creates SESSION0's row (coalesce).
+    assert post_event(client, access, found_payload(
+        device_id, session=SESSION0, event_id="match_found_0",
+        seq=1, mono=90.0)).status_code == 200
+    reg = _raw_register(client, access, SESSION0)
+    assert reg.status_code == 200
+    assert reg.json()["session_generation"] == 2
+    # First heartbeat establishes SESSION0 and ends SESSION2.
+    assert post_heartbeat(client, access, heartbeat_payload(
+        session=SESSION0, frames=100,
+        active_event_id="match_found_2")).status_code == 200
+    with factory() as db:
+        rows = {r.detector_session_id: r for r in db.scalars(
+            select(DetectorSession).where(
+                DetectorSession.device_id == device_id)).all()}
+        assert rows[SESSION2].ended_at is not None
+        assert rows[SESSION0].ended_at is None
+    assert post_heartbeat(client, access, heartbeat_payload(
+        session=SESSION2, frames=101,
+        active_event_id="match_found_2")).status_code == 409
+    presence = client.get("/v1/devices/presence",
+                          headers=as_user(client)).json()
+    assert presence["items"][0]["detector_session_id"] == SESSION0
+
+
+def test_registration_idempotent_and_sequential(env):
+    """F3: registration is idempotent per session and generations are
+    assigned sequentially per device."""
+    client, factory, _e = env
+    device_id, access = pair_and_access(client, factory)
+    first = _raw_register(client, access, SESSION)
+    assert first.status_code == 200
+    assert first.json()["session_generation"] == 1
+    again = _raw_register(client, access, SESSION)
+    assert again.status_code == 200
+    assert again.json()["session_generation"] == 1
+    second = _raw_register(client, access, SESSION2)
+    assert second.status_code == 200
+    assert second.json()["session_generation"] == 2
+
+
+def test_event_generation_mismatch_rejected(env):
+    """F3: event session correlation -- a claimed generation that
+    disagrees with the registered one is 409; the correct one passes."""
+    client, factory, _e = env
+    device_id, access = pair_and_access(client, factory)
+    assert post_heartbeat(client, access, heartbeat_payload(
+        session=SESSION, frames=100)).status_code == 200
+    bad = post_event(client, access, found_payload(
+        device_id, seq=1, event_id="match_found_bad", mono=100.0,
+        session_generation=2))
+    assert bad.status_code == 409
+    assert "session_generation mismatch" in bad.text
+    good = post_event(client, access, found_payload(
+        device_id, seq=2, event_id="match_found_good", mono=110.0,
+        session_generation=1))
+    assert good.status_code == 202
 
 
 def test_payload_hash_timezone_representation_is_duplicate(env):

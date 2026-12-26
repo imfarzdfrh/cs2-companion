@@ -1133,7 +1133,8 @@ shared M1 token validation in `tokens.authenticate_device_token`):
 | Route | Auth | Notes |
 |---|---|---|
 | `POST /v1/devices/events` | device bearer | `match_found`/`match_expired`; `Idempotency-Key` required; 16 KiB; 10/min/device. `202` new, `200` duplicate. |
-| `POST /v1/devices/heartbeat` | device bearer | 30 s cadence; 4 KiB; ~4/min/device; returns `server_time` + derived presence. |
+| `POST /v1/devices/sessions` | device bearer | Register a detector session; returns server-issued `session_generation` (idempotent; 10/min/device). Required before heartbeating (see completion addendum #12). |
+| `POST /v1/devices/heartbeat` | device bearer | 30 s cadence; 4 KiB; ~4/min/device; schema v2 (`heartbeat_sequence` + `session_generation`); returns `server_time` + derived presence. |
 | `GET /v1/match-alerts/current` | Steam session | Effectively-active alerts (`current` + `active[]`). |
 | `GET /v1/match-alerts` | Steam session | Bounded history (`status`, `limit`, `offset`; newest first). |
 | `GET /v1/match-alerts/{match_event_id}` | Steam session | Owner-scoped (`404` cross-account). |
@@ -1303,3 +1304,66 @@ snapshot; frontend typecheck/lint/test (24)/build green locally
 (node 22; CI node 24 authoritative). Six targeted gate regressions in
 `test_detector_ingestion.py` cover #7–#9 above. M3 not started; PR
 #16 untouched; no merge.
+
+**Targeted Completion addendum (F1–F3; extends #2/#5/#7–#9):**
+
+10. *Notifications require confirmed presence at creation* (F1). A
+    genuinely new `match_found` writes its audit row as before, but
+    the in-app `Notification` is created only when the arrival is
+    inside the 120 s actionable validity window **and** the device's
+    latest heartbeat is fresh (<=90 s), `running`, and from the
+    event's own session (`_presence_confirmed`). Validity-elapsed
+    arrivals (120–300 s) and arrivals with missing/stale/paused/
+    mismatched heartbeat evidence are retained as audit records with
+    **no** fresh Match Found notification. Probe-confirmed pre-fix
+    defect: a 150 s-old found created a notification while reading
+    `actionable: false` (`validity_elapsed`). Historical notifications
+    are never rewritten; no countdown is exposed.
+11. *Heartbeat schema v2: sequence + generation* (F2; supersedes the
+    paused ambiguity accepted in #7). Every beat carries
+    `heartbeat_sequence` (strictly increasing per session) and
+    `session_generation`. Sequence-new beats apply their snapshot and
+    refresh receipts; `sequence <= last` is an accepted no-op for
+    running **and** paused beats — identical paused retransmissions
+    no longer extend freshness, while genuine new paused beats (fresh
+    sequences) still refresh connectivity (never detection; paused
+    beats never close alerts). Frames-less beats are ordered by
+    sequence like any other beat; equal-frames snapshot conflicts are
+    subsumed by sequencing (newer sequence wins, same-sequence copies
+    no-op); `frames_processed` regression on a sequence-new beat still
+    `409`s. Schema-v1 heartbeats are rejected (`422`).
+12. *Session registration and establishment* (F3; extends #8 without
+    relying on client promises). `POST /v1/devices/sessions` (device
+    bearer, 10/min/device) idempotently assigns the device's next
+    `session_generation`; migration `0006` adds `session_generation`
+    (partial-unique per device) and `heartbeat_sequence_last` to
+    `detector_sessions` (`0004`/`0005` untouched). Only the current
+    (highest) generation's beats are accepted: unregistered sessions
+    `409 session_not_registered`; generation mismatch (beat or event
+    claim) `409 stale_session`; older-generation beats `409` once a
+    newer generation registers. The first accepted beat from the
+    current generation ends all predecessors — including
+    NULL-generation rows previously created by event ingestion — so
+    delayed first-seen traffic cannot supersede a newer established
+    session, and ended sessions can neither re-register nor beat.
+    Event envelopes may claim `session_generation` (optional additive
+    v1 field); absence remains guarded by the freshest-heartbeat rule
+    from #5. Probe-confirmed pre-fix defects: a delayed never-seen
+    heartbeat ended the live session (its next beat `409`), and an
+    event-created row's first heartbeat left two live sessions.
+
+**Completion verification:** backend SQLite suite 256 passed,
+16 skipped (PG-gated); real-PostgreSQL suite 272 passed, 0 skipped
+(`PG_TEST_DATABASE_URL` + `SEEDED_PG_DATABASE_URL`, ephemeral local
+server; includes concurrency races and migration `0005`/`0006`
+roundtrips on SQLite and PostgreSQL); OpenAPI snapshot regenerated
+(new sessions path; heartbeat/event bodies are raw-Request parsed, so
+no component-schema change); frontend typecheck/lint/test (24)/build
+green locally (node 22; CI node 24 + Playwright authoritative). 17
+new targeted regressions (F1 x5, F2 x3, F3 x8, contracts x1) plus
+v2-semantics rewrites of the frames-less/equal-frames tests.
+Contract changes: `HeartbeatV1` -> `HeartbeatV2` (schema_version 2,
++`heartbeat_sequence`, +`session_generation`); `DetectorEventV1`
++optional `session_generation`; new `SessionRegistrationV1` +
+`POST /v1/devices/sessions`. Feature flags remain default-off; M3 not
+started; PR #16 untouched; no merge.
