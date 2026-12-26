@@ -1,0 +1,386 @@
+/*
+ * Profile page — transferred faithfully from the Pro Max design
+ * (arena/4dfc82ec-cs2-companion, design-system.css + typography.css).
+ * Scoped to `.profile-page` so shared classes (.panel, .button, .segmented,
+ * .settings-row) keep their approved appearance on every other page.
+ */
+.profile-page {
+  --profile-surface: #161d29;
+  --profile-surface-2: #1e2737;
+  --profile-line: #2a3549;
+  --profile-line-strong: #3d4a63;
+  --profile-text: #eef2f7;
+  --profile-text-2: #c2cbd9;
+  --profile-muted: #96a3b8;
+  --profile-gold: #f2b35d;
+  --profile-gold-fill: #f2b35d;
+  --profile-on-gold: #191206;
+  --profile-loss: #f4827a;
+  --profile-faceit: #ff6a13;
+  --profile-btn-text: #dbe2ec;
+  --profile-radius-sm: 4px;
+  --profile-radius-md: 6px;
+  --profile-radius-lg: 10px;
+  --profile-dur-ui: 180ms;
+  --profile-dur-press: 100ms;
+  --profile-ease: cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+:root[data-theme='light'] .profile-page {
+  --profile-surface: #ffffff;
+  --profile-surface-2: #f4f6f9;
+  --profile-line: #d6dbe4;
+  --profile-line-strong: #b6bfce;
+  --profile-text: #131a27;
+  --profile-text-2: #333f55;
+  --profile-muted: #556178;
+  --profile-gold: #855000;
+  --profile-loss: #a9332a;
+  --profile-btn-text: #131a27;
+}
+.profile-page > h1 {
+  margin: 4px 0 12px;
+  color: var(--profile-text);
+}
+.profile-page .panel {
+  padding: 16px;
+  margin: 12px 0;
+  border: 1px solid var(--profile-line);
+  border-radius: var(--profile-radius-lg);
+  background: var(--profile-surface);
+  box-shadow: none;
+}
+.profile-page .panel.error {
+  border-color: var(--profile-loss);
+}
+
+/* ---------- Identity card ---------- */
+.profile-page .profile-card.identity {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 14px 16px;
+  text-align: left;
+  border-top: 2px solid var(--profile-gold);
+  background: var(--profile-surface);
+}
+.profile-page .identity .avatar.large {
+  flex: none;
+  width: 64px;
+  height: 64px;
+  margin: 0;
+  border-radius: var(--profile-radius-md);
+  border: 1px solid var(--profile-line-strong);
+  background: var(--profile-surface-2);
+  color: var(--profile-gold);
+}
+.profile-page .identity .avatar .avatar-fallback-icon {
+  color: var(--profile-gold);
+  opacity: 1;
+}
+.profile-page .identity > div:last-child {
+  min-width: 0;
+}
+.profile-page .identity h2 {
+  font-size: 22px;
+  overflow-wrap: anywhere;
+}
+/* Target identity error state stays compact inside the 22px heading. */
+.profile-page .profile-card .player-name-error {
+  font-size: 14px;
+}
+.profile-page .identity p {
+  margin: 2px 0 8px;
+  color: var(--profile-muted);
+  font-size: 13px;
+  line-height: 1.5;
+}
+.profile-page .identity .profile-retry {
+  margin-top: 8px;
+}
+.profile-page .identity .profile-refresh {
+  margin-top: 10px;
+}
+.profile-page .pill {
+  border-radius: var(--profile-radius-sm);
+  background: var(--profile-surface-2);
+  border: 1px solid var(--profile-line-strong);
+  color: var(--profile-text-2);
+  font-size: 12px;
+  font-weight: var(--cs2-weight-navigation);
+}
+
+/* ---------- Section headings ---------- */
+.profile-page .section-title {
+  flex-wrap: wrap; /* large text: a pill or link moves down, never off-screen */
+  margin: 20px 0 8px;
+}
+.profile-page .section-title h2,
+.profile-page .panel-heading h2 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--profile-text);
+  font-size: 16px;
+  font-weight: var(--cs2-weight-section);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+/* Signature motif: one slanted amber tick in front of section headings. */
+.profile-page .section-title h2::before,
+.profile-page .panel-heading h2::before {
+  content: '';
+  flex: none;
+  width: 3px;
+  height: 14px;
+  background: var(--profile-gold);
+  transform: skewX(-14deg);
+}
+.profile-page .panel-heading {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+}
+
+/* ---------- Connected accounts ---------- */
+.profile-page .accounts {
+  padding: 4px 16px;
+}
+.profile-page .accounts > * + * {
+  border-top: 1px solid var(--profile-line);
+}
+.profile-page .settings-row {
+  display: flex;
+  align-items: center;
+  gap: 13px;
+  min-height: 58px;
+  color: var(--profile-text);
+  font-size: 15px;
+}
+.profile-page .settings-row > div,
+.profile-page .settings-row > span:first-child {
+  flex: 1;
+  min-width: 0;
+}
+.profile-page .settings-row small {
+  display: block;
+  margin-top: 5px;
+  color: var(--profile-muted);
+  font-size: 13px;
+  line-height: 1.4;
+}
+.profile-page .settings-row input {
+  flex: none;
+  accent-color: #f2a633;
+  width: 20px;
+  height: 20px;
+}
+.profile-page .accounts .settings-row {
+  min-height: 64px;
+}
+.profile-page .accounts .settings-row > svg,
+.profile-page .accounts .settings-row > .faceit-mark {
+  flex: none;
+  width: 28px;
+  height: 28px;
+}
+.profile-page .accounts .settings-row > svg {
+  padding: 2px;
+  color: var(--profile-gold);
+}
+.profile-page .faceit-mark {
+  display: grid;
+  place-items: center;
+  border-radius: var(--profile-radius-sm);
+  background: var(--profile-faceit);
+  color: #190a02;
+  font-size: 15px;
+  font-weight: 800;
+}
+.profile-page .accounts .settings-row .row-action {
+  min-width: 88px;
+  min-height: 44px;
+  padding: 0 12px;
+  border: 1px solid var(--profile-line-strong);
+  border-radius: var(--profile-radius-md);
+  background: var(--profile-surface-2);
+  color: var(--profile-text);
+  transition:
+    transform var(--profile-dur-press) var(--profile-ease),
+    background-color var(--profile-dur-ui) var(--profile-ease),
+    border-color var(--profile-dur-ui) var(--profile-ease);
+}
+.profile-page .accounts .settings-row .row-action.connect {
+  border-color: var(--profile-gold-fill);
+  background: var(--profile-gold-fill);
+  color: var(--profile-on-gold);
+}
+.profile-page .faceit-identity {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  padding: 10px 0;
+}
+.profile-page .faceit-identity > div {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.profile-page .faceit-identity small {
+  display: block;
+  color: var(--profile-muted);
+  font-size: 13px;
+  line-height: 1.4;
+}
+.profile-page .faceit-identity strong {
+  display: block;
+  color: var(--profile-text);
+  font-size: 15px;
+}
+.profile-page .faceit-identity a {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  min-height: 44px;
+  padding: 0 4px;
+  color: var(--profile-gold);
+  font-weight: 600;
+}
+.profile-page .confirm-unlink {
+  padding: 12px 0;
+}
+.profile-page .confirm-unlink p {
+  color: var(--profile-text-2);
+  font-size: 15px;
+}
+.profile-page .confirm-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin-top: 12px;
+}
+.profile-page .account-hint {
+  margin: -5px 2px 20px;
+  color: var(--profile-muted);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+/* ---------- Appearance segmented control ---------- */
+.profile-page .segmented {
+  display: flex;
+  flex-wrap: wrap; /* large text wraps the row instead of overlapping */
+  gap: 4px;
+  margin: 0 0 12px;
+  padding: 4px;
+  background: var(--profile-surface);
+  border: 1px solid var(--profile-line);
+  border-radius: var(--profile-radius-lg);
+}
+.profile-page .segmented button {
+  flex: 1;
+  min-width: max-content;
+  min-height: 44px;
+  border: 0;
+  border-radius: var(--profile-radius-md);
+  background: transparent;
+  color: var(--profile-text-2);
+  font-size: 14px;
+  font-weight: var(--cs2-weight-navigation);
+  text-transform: capitalize;
+  box-shadow: none;
+}
+.profile-page .segmented button.active {
+  background: var(--profile-gold-fill);
+  color: var(--profile-on-gold);
+  box-shadow: none; /* main.css adds an amber glow */
+}
+
+/* ---------- Buttons ---------- */
+.profile-page .button {
+  min-height: 48px;
+  border-radius: var(--profile-radius-md);
+  transition:
+    transform var(--profile-dur-press) var(--profile-ease),
+    background-color var(--profile-dur-ui) var(--profile-ease),
+    border-color var(--profile-dur-ui) var(--profile-ease);
+}
+.profile-page .button.secondary {
+  background: var(--profile-surface-2);
+  border: 1px solid var(--profile-line-strong);
+  color: var(--profile-btn-text);
+}
+.profile-page .button.danger {
+  border: 1px solid var(--profile-loss);
+  background: color-mix(in srgb, var(--profile-loss) 14%, transparent);
+  color: var(--profile-text);
+}
+/* Same look as `button:disabled`, for a button that has to keep focus. */
+.profile-page .button[aria-disabled='true'] {
+  opacity: 0.5;
+  cursor: wait;
+}
+@media (hover: hover) and (pointer: fine) {
+  .profile-page .button:hover,
+  .profile-page .row-action:hover {
+    transform: none;
+    filter: brightness(1.08);
+  }
+}
+.profile-page .fine-print {
+  color: var(--profile-muted);
+  font-size: 12px;
+  line-height: 1.45;
+}
+.profile-page .panel .fine-print {
+  margin: 4px 0 10px;
+}
+.profile-page .sign-out {
+  margin-top: 20px;
+}
+.profile-page .sign-out + .fine-print {
+  margin-top: 8px;
+}
+
+/* ---------- Match companion link card ---------- */
+.profile-page .link-list {
+  display: grid;
+  margin-top: 20px;
+  border: 1px solid var(--profile-line);
+  border-radius: var(--profile-radius-lg);
+  background: var(--profile-surface);
+  overflow: hidden;
+}
+.profile-page .link-list a {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 56px;
+  padding: 8px 12px;
+  color: var(--profile-text);
+}
+.profile-page .link-list a > svg {
+  flex: none;
+  color: var(--profile-muted);
+}
+.profile-page .link-list a > svg:first-child {
+  color: var(--profile-gold);
+}
+.profile-page .link-list span {
+  flex: 1;
+  min-width: 0;
+}
+.profile-page .link-list strong {
+  display: block;
+  font-size: 15px;
+  font-weight: var(--cs2-weight-navigation);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .profile-page .button,
+  .profile-page .row-action {
+    transition: none;
+  }
+}
