@@ -1,13 +1,26 @@
 # Match Detector → Backend Integration — Phase 02-B Architecture Plan
 
 - **Status:** M0 (backend-independent foundations) and M1 (device pairing
-  and authentication) are implemented on the session branch per owner
-  authorization; Option A for D-1–D-10 was approved for this scope.
-  Later milestones remain provisional. Detector-specific M0 work requiring
-  PR #16 or Windows is explicitly pending (see §12, M0/M1).
+  and authentication) are **merged into `main`** via PR #18 (approved
+  HEAD `934428c73661846d9cd1b5b5f32ba807cb458706`, merge commit
+  `c2dd4506783dbdc9426ff78303b2a4d65dea212c`). `DETECTOR_DEVICES_ENABLED`
+  remains **disabled by default**; Alembic head was `0004` at that merge.
+  Option A for D-1–D-10 was approved for this scope. Later milestones
+  remain provisional. **Remaining detector-side M0 blockers:** PR #16
+  merge (still OPEN/DRAFT, unmodified by M2), owner real-game validation,
+  and Windows DPAPI / Linux Secret Service evidence — persistent desktop
+  credentials stay disabled until proven (see §12, M0/M1 and
+  `docs/DETECTOR_SECURE_STORAGE_EVALUATION.md`).
+  **M2 (event ingestion) is implemented** on the M2 session branch per
+  owner authorization (synthetic events only; no Windows/CS2 access);
+  see §15 for the implementation record, contract resolutions, and test
+  evidence. `DETECTOR_INGESTION_ENABLED` is disabled by default and M3
+  (SSE) has **not** been started.
 - **Base commit (recorded):** `08256a35f06c90ff5e82dacae5846d40de5ea9e1`
   (`feat(branding): replace legacy marks with new CS2 logo`). Verified again
   for this revision: `main` is still at this commit, Alembic head is `0003`.
+  *(Superseded for M2: verified base `c2dd4506783dbdc9426ff78303b2a4d65dea212c`
+  = `origin/main` at M2 start, Alembic head `0004`; see §15.)*
 - **Date:** 2026-12-23 · **Revision:** second-pass architecture review,
   superseding the first draft (commit `fc391c3`).
 - **Previous phase:** PR #16 — Phase 02-A Match Detector POC
@@ -1095,3 +1108,262 @@ branch.
 - Merge into `main`: not performed. ✓
 - New dependencies: none required for M1–M3; the push plugin is evaluated
   in M4. ✓
+
+---
+
+## 15. M2 implementation record (event ingestion)
+
+Implemented per owner authorization on the M2 session branch (draft PR
+targeting `main`; not merged). Verified base:
+`c2dd4506783dbdc9426ff78303b2a4d65dea212c` (= `origin/main`, Alembic
+head `0004` — re-verified at M2 start; no open PR adds a migration:
+#16 detector-only, #17/#15 touch `main.py`/`config.py` only, #19
+frontend-only). PR #16 was inspected read-only: its
+`MatchEvent(event_id=match_found_{monotonic_ms}_{counter}, type,
+confidence, …, started_at/last_seen_at/expired_at monotonic floats)`
+maps onto the §4.2 envelope exactly as §1.5/§4.2 describe; M0 detector
+changes remain pending that PR's merge. The M1 status follow-up commit
+`d49ed72…` (docs-only, unmerged) was incorporated into the header above
+without cherry-picking.
+
+**Endpoints** (all `404` while `DETECTOR_INGESTION_ENABLED=false`;
+device routes also require `DETECTOR_DEVICES_ENABLED=true` via the
+shared M1 token validation in `tokens.authenticate_device_token`):
+
+| Route | Auth | Notes |
+|---|---|---|
+| `POST /v1/devices/events` | device bearer | `match_found`/`match_expired`; `Idempotency-Key` required; 16 KiB; 10/min/device. `202` new, `200` duplicate. |
+| `POST /v1/devices/sessions` | device bearer | Register a detector session; returns server-issued `session_generation` (idempotent; 10/min/device). Required before heartbeating (see completion addendum #12). |
+| `POST /v1/devices/heartbeat` | device bearer | 30 s cadence; 4 KiB; ~4/min/device; schema v2 (`heartbeat_sequence` + `session_generation`); returns `server_time` + derived presence. |
+| `GET /v1/match-alerts/current` | Steam session | Effectively-active alerts (`current` + `active[]`). |
+| `GET /v1/match-alerts` | Steam session | Bounded history (`status`, `limit`, `offset`; newest first). |
+| `GET /v1/match-alerts/{match_event_id}` | Steam session | Owner-scoped (`404` cross-account). |
+| `GET /v1/devices/presence` | Steam session | Per-device derived presence + active alert. |
+
+**Contract resolutions** (ambiguities fixed explicitly, covered by tests):
+
+1. *Heartbeat is the third event type, on its own endpoint.* §4.2's
+   `event_type` stays `match_found | match_expired`; `heartbeat` uses
+   `POST /v1/devices/heartbeat` with the `HeartbeatV1` shape (§5.1).
+   `event_type: "heartbeat"` on `/v1/devices/events` → `422`.
+2. *Exact-replay dedup precedes freshness/ordering.* A byte-identical
+   replay (same `Idempotency-Key` or same `(device, session, kind,
+   event_id)` with equal canonical payload hash) returns `200
+   duplicate` at any age inside retention, so network retries can never
+   turn into `409 stale_event`. Freshness (future >60 s → `422`;
+   found >300 s → `409`; expired >24 h → `409`) applies to genuinely
+   new events only. Same key/identity with a *different* payload →
+   `409`, except a further expiry envelope for an already-closed match,
+   which is a safe `200` duplicate (first closure wins).
+3. *Ordering exceptions cannot resurrect.* `sequence_number` must
+   advance per `(device, detector_session)` for new alerts; gaps OK;
+   `== last` → `409`; `< last` → `409` **except** (a) a late
+   `match_expired` closing a known still-closable found, and (b) a
+   `match_found` whose expiry was already stored as orphan (inserted
+   already-`expired`, no notification). Monotonic timestamps are only
+   compared within a session (or against the found they expire).
+4. *120 s actionable vs 300 s ceiling.* `valid_until = occurred + 120 s`
+   (merged M0 policy default) gates actionability; `occurred + 300 s`
+   is the absolute ceiling after which nothing reads active. Both are
+   recomputed at read time; the sweep persists only `server_timeout`
+   (ceiling) and `heartbeat_absent` closures.
+5. *Correlation is session-scoped for expiry* (revised in the M2
+   security review): a `match_expired` closes only a `match_found`
+   from the **same** `detector_session_id`. The detector emits expiry
+   in the session that detected the prompt (its shutdown expiry fires
+   in-process before any restart), and event IDs can collide across
+   sessions after a counter reset, so device-wide correlation could
+   let one session's expiry close another session's match. A
+   cross-session expiry is stored as an orphan (audit only) and closes
+   nothing. Found identity is likewise
+   `(device_id, detector_session_id, event_id)` (partial unique index).
+   Superseded (ended) sessions additionally cannot create new alerts
+   (`409 stale_session`): neither can delayed pre-restart traffic from
+   a never-seen session while another session's heartbeat is fresh.
+   Coalescing and same-session closure from an ended session remain
+   allowed because neither can resurrect or duplicate an alert.
+6. *Heartbeat staleness:* `frames_processed` regression → `409`
+   (no state change); equal counts are idempotent liveness, but equal
+   counts with a *different* snapshot are a conflicting replay (`409`)
+   *(liveness half revised by the Final Gate addendum #7 below)*.
+   Beats from superseded sessions → `409 stale_session` (no liveness
+   extension, no closure). Beats without `frames_processed` carry no
+   ordering evidence: once a session has a frames baseline they are
+   liveness-only (no snapshot overwrite, no closure). A running
+   heartbeat reporting a different/no `active_event_id` closes
+   stored-active alerts (`heartbeat_absent`); paused heartbeats never
+   close alerts. Presence is server-receipt derived (`online` <90 s,
+   `degraded` <300 s, else `offline`; revoked devices never online;
+   a heartbeat is inferred freshness -- only the detector's own
+   `match_found` confirms prompt presence).
+
+**Schema (revision `0005`, additive; `0004` untouched):**
+`detector_sessions` (per-session sequence/monotonic/heartbeat state,
+`UNIQUE(device_id, detector_session_id)`), `match_events` (found =
+alert; partial unique indexes per kind; `payload_hash` retained for
+post-dedup-TTL replay recognition; check constraints), `dedup_keys`
+(`UNIQUE(device_id, key_type, key_value)`, 30 d `expires_at`).
+`delivery_outbox` is **deferred to M3**: §7.1's reservation is
+renumbered (M3 takes the next revision; push follows). One in-app
+`Notification` (`detector:<match_event_id>`) is written in the same
+transaction as a genuinely new found; duplicates/coalesced/orphaned
+found arrivals never notify. Retention runs opportunistically on the
+ingestion/heartbeat hot paths (dedup >30 d, events >90 d deleted);
+inside the window a purged dedup row still cannot resurrect an alert
+(event-row payload hash recognises the replay; beyond 90 d freshness
+rejects it).
+
+**Concurrency:** PostgreSQL `SELECT … FOR UPDATE` on device → session
+rows (bounded `lock_timeout`); SQLite `BEGIN IMMEDIATE`; unique
+constraints as backstop with deterministic loser handling (duplicate /
+conflict). Exactly one creator commits per (device, session, event).
+
+**Verification (synthetic fixtures only; no Windows/CS2):** backend
+suite + PostgreSQL suite green locally (see PR description for exact
+commands/counts); `alembic heads` = `0005`; upgrade from empty and from
+`0004`, downgrade/re-upgrade on SQLite **and** PostgreSQL (CI + local
+ephemeral PG); frontend unit/typecheck/lint/build unaffected (no
+frontend changes). Known limitations: in-process per-device rate
+buckets (single worker, as today); read endpoints sweep-persist on GET (bounded stored-active set);
+no SSE/push (M3/M4); detector-side M0 items (outbox, keystore,
+real-game validation) remain blocked on PR #16 + owner hardware.
+
+**Focused Final Gate addendum (post-review; revises #5/#6):**
+
+7. *Heartbeat freshness is generation-based* (revises #6). Receipt
+   times (`Device.last_heartbeat_at`, session snapshot receipt) advance
+   only on a new `frames_processed` generation or a paused beat. An
+   exact retransmission of an already-seen generation (equal count,
+   identical snapshot — with or without a fresh `Idempotency-Key`,
+   which the heartbeat route does not use) is accepted `200` but
+   refreshes nothing, closes nothing, and cannot keep a disconnected
+   detector online or revive a stale alert (probe-confirmed defect:
+   pre-fix, replaying the last beat after receipts aged 100 s restored
+   `actionable`). Paused beats are the explicit exception: a paused
+   detector's counter is static by definition, so paused beats keep
+   refreshing receipts as before. Residual ambiguity, accepted: an
+   exact *paused* retransmission is indistinguishable from a genuine
+   paused beat with schema-v1 fields; it requires a valid device
+   token, paused beats never close alerts, and alert
+   validity/ceiling still bound actionability independently.
+   Frames-less running beats refresh only on first sight when no
+   frames baseline exists; with a baseline they refresh nothing.
+   Conflicting-snapshot detection at equal counts applies between two
+   running beats (pause/resume transitions apply normally).
+8. *Only heartbeats establish/supersede sessions* (extends #5). Event
+   first-sight never ends other sessions (`ensure_session(...,
+   supersede_existing=False)` on the ingestion path): events are
+   queued and flushed late by design, and a delayed never-seen
+   session's event previously ended the live session row when it
+   coalesced, bricking the running detector's heartbeats with `409
+   stale_session` (probe-confirmed defect). A legitimate restart
+   establishes its session immediately via its first heartbeat (even
+   while the previous session's receipt is fresh); delayed
+   pre-restart *events* from a never-seen session still cannot create
+   alerts while another session's heartbeat is fresh (`409`), and
+   coalescing into a live alert / recording an already-expired found
+   remain allowed for outbox flushes because neither can close or
+   resurrect an alert. Heartbeat first-sight supersession remains
+   trusted-as-restart: the contract cannot distinguish a genuine
+   restart beat from a first-ever beat delivered late after a restart
+   (documented residual ambiguity; heartbeats are never queued by the
+   client, so under the flush contract below first-sight heartbeat =
+   restart).
+9. *Replay traffic is bounded per device* (extends #2). Exact event
+   replays draw from a separate 120/min/device replay bucket instead
+   of the 10/min new-event bucket: lost-response retries can never
+   starve a later legitimate `match_expired`, while each replay still
+   costs authentication plus locked-transaction revalidation under a
+   hard per-device bound independent of source IP (the global
+   120/min/IP middleware limiter remains as backstop). Pre-fix,
+   replays were bounded only by that shared IP limiter.
+
+**Desktop client flush-order contract (binding for the M3 client):**
+
+1. On (re)connect/restart, send a fresh heartbeat for the *current*
+   `detector_session_id` **before** flushing queued events. The
+   heartbeat establishes the session server-side; events sent first
+   from a new session are rejected `409 stale_session` while the
+   previous session's heartbeat is fresh, and the client must then
+   heartbeat and retry.
+2. Heartbeats are never queued for later replay; each beat is sent
+   live with a strictly advancing `frames_processed` while running.
+3. Queued events flush after the establishing heartbeat, in sequence
+   order, each with its original `Idempotency-Key` (exact replays are
+   safe `200` duplicates inside retention).
+4. Include `frames_processed` in every running heartbeat; a beat
+   without it proves liveness only on first sight (no baseline) and
+   cannot sustain presence afterwards.
+
+**Gate verification:** backend SQLite suite 239 passed, 16 skipped
+(all PG-gated); real-PostgreSQL suite (`PG_TEST_DATABASE_URL` +
+`SEEDED_PG_DATABASE_URL`, ephemeral local server) 255 passed,
+0 skipped, including migration `0005` roundtrips and the seeded-data
+upgrade tests; OpenAPI contract test green against the committed
+snapshot; frontend typecheck/lint/test (24)/build green locally
+(node 22; CI node 24 authoritative). Six targeted gate regressions in
+`test_detector_ingestion.py` cover #7–#9 above. M3 not started; PR
+#16 untouched; no merge.
+
+**Targeted Completion addendum (F1–F3; extends #2/#5/#7–#9):**
+
+10. *Notifications require confirmed presence at creation* (F1). A
+    genuinely new `match_found` writes its audit row as before, but
+    the in-app `Notification` is created only when the arrival is
+    inside the 120 s actionable validity window **and** the device's
+    latest heartbeat is fresh (<=90 s), `running`, and from the
+    event's own session (`_presence_confirmed`). Validity-elapsed
+    arrivals (120–300 s) and arrivals with missing/stale/paused/
+    mismatched heartbeat evidence are retained as audit records with
+    **no** fresh Match Found notification. Probe-confirmed pre-fix
+    defect: a 150 s-old found created a notification while reading
+    `actionable: false` (`validity_elapsed`). Historical notifications
+    are never rewritten; no countdown is exposed.
+11. *Heartbeat schema v2: sequence + generation* (F2; supersedes the
+    paused ambiguity accepted in #7). Every beat carries
+    `heartbeat_sequence` (strictly increasing per session) and
+    `session_generation`. Sequence-new beats apply their snapshot and
+    refresh receipts; `sequence <= last` is an accepted no-op for
+    running **and** paused beats — identical paused retransmissions
+    no longer extend freshness, while genuine new paused beats (fresh
+    sequences) still refresh connectivity (never detection; paused
+    beats never close alerts). Frames-less beats are ordered by
+    sequence like any other beat; equal-frames snapshot conflicts are
+    subsumed by sequencing (newer sequence wins, same-sequence copies
+    no-op); `frames_processed` regression on a sequence-new beat still
+    `409`s. Schema-v1 heartbeats are rejected (`422`).
+12. *Session registration and establishment* (F3; extends #8 without
+    relying on client promises). `POST /v1/devices/sessions` (device
+    bearer, 10/min/device) idempotently assigns the device's next
+    `session_generation`; migration `0006` adds `session_generation`
+    (partial-unique per device) and `heartbeat_sequence_last` to
+    `detector_sessions` (`0004`/`0005` untouched). Only the current
+    (highest) generation's beats are accepted: unregistered sessions
+    `409 session_not_registered`; generation mismatch (beat or event
+    claim) `409 stale_session`; older-generation beats `409` once a
+    newer generation registers. The first accepted beat from the
+    current generation ends all predecessors — including
+    NULL-generation rows previously created by event ingestion — so
+    delayed first-seen traffic cannot supersede a newer established
+    session, and ended sessions can neither re-register nor beat.
+    Event envelopes may claim `session_generation` (optional additive
+    v1 field); absence remains guarded by the freshest-heartbeat rule
+    from #5. Probe-confirmed pre-fix defects: a delayed never-seen
+    heartbeat ended the live session (its next beat `409`), and an
+    event-created row's first heartbeat left two live sessions.
+
+**Completion verification:** backend SQLite suite 256 passed,
+16 skipped (PG-gated); real-PostgreSQL suite 272 passed, 0 skipped
+(`PG_TEST_DATABASE_URL` + `SEEDED_PG_DATABASE_URL`, ephemeral local
+server; includes concurrency races and migration `0005`/`0006`
+roundtrips on SQLite and PostgreSQL); OpenAPI snapshot regenerated
+(new sessions path; heartbeat/event bodies are raw-Request parsed, so
+no component-schema change); frontend typecheck/lint/test (24)/build
+green locally (node 22; CI node 24 + Playwright authoritative). 17
+new targeted regressions (F1 x5, F2 x3, F3 x8, contracts x1) plus
+v2-semantics rewrites of the frames-less/equal-frames tests.
+Contract changes: `HeartbeatV1` -> `HeartbeatV2` (schema_version 2,
++`heartbeat_sequence`, +`session_generation`); `DetectorEventV1`
++optional `session_generation`; new `SessionRegistrationV1` +
+`POST /v1/devices/sessions`. Feature flags remain default-off; M3 not
+started; PR #16 untouched; no merge.

@@ -20,7 +20,7 @@ from sqlalchemy.orm import Session as DBSession
 
 from app.api.security import current_user
 from app.core.config import settings
-from app.models.database import Device, User, db_session
+from app.models.database import Device, MatchEvent, User, db_session
 from app.services.detector import pairing as pairing_service
 from app.services.detector import tokens as token_service
 from app.services.detector.contracts import CAPTURE_BACKENDS, PLATFORMS
@@ -285,6 +285,22 @@ def revoke_device(
         # Deleting token rows invalidates previously issued access tokens
         # immediately (no grace period) and blocks any refresh.
         token_service.revoke_device_tokens(db, device.id)
+        # M2: revocation expires the device's stored-active alerts in
+        # the same transaction (they also read back as expired at read
+        # time, so this is persistence, not the only safeguard).
+        db.execute(
+            update(MatchEvent)
+            .where(
+                MatchEvent.device_id == device.id,
+                MatchEvent.kind == "match_found",
+                MatchEvent.status == "active",
+            )
+            .values(
+                status="expired",
+                expiry_reason="device_revoked",
+                expired_at=datetime.now(timezone.utc),
+            )
+        )
         db.commit()
     return {"ok": True, "device_id": device.id, "status": "revoked"}
 
