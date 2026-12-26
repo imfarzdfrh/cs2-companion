@@ -7,6 +7,7 @@ confirmation signal. No screenshots are saved or transmitted.
 
 from __future__ import annotations
 
+import math
 import os
 from dataclasses import dataclass
 from typing import Optional
@@ -114,23 +115,90 @@ class TemplateMatcher:
         return bool(score >= self.threshold), score, loc
 
 
+def _normalize_token(text: object) -> list[str]:
+    """Lower-case, punctuation-stripped OCR token split into words.
+
+    Tesseract commonly returns tokens such as ``"MATCH"``, ``"Found!"``,
+    ``"found:"`` or ``"«match»"``. Confidence must be computed over the
+    words that actually form the keyword, so surrounding punctuation is
+    stripped from each token instead of breaking the match. Tokens that
+    carry no alphanumeric content (pure punctuation, whitespace, ``None``)
+    normalize to an empty list and are ignored.
+    """
+    if not isinstance(text, str):
+        return []
+    cleaned = " ".join(text.split()).lower()
+    if not cleaned:
+        return []
+    words: list[str] = []
+    for raw in cleaned.split(" "):
+        start, end = 0, len(raw)
+        while start < end and not raw[start].isalnum():
+            start += 1
+        while end > start and not raw[end - 1].isalnum():
+            end -= 1
+        word = raw[start:end]
+        if word:
+            words.append(word)
+    return words
+
+
+def _parse_confidence(raw: object) -> Optional[float]:
+    """Parse a tesseract confidence into ``0..1``, or ``None`` if unusable.
+
+    Tesseract reports ``-1`` for non-word boxes and may hand back strings,
+    ``None``, NaN or infinities when OCR output is malformed. Anything
+    unusable is excluded from the score rather than silently counted as a
+    zero-scoring token (which used to drag the phrase confidence down).
+    """
+    if isinstance(raw, bool):  # bool is an int subclass; never a confidence
+        return None
+    try:
+        value = float(raw)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(value) or value < 0:
+        return None
+    return min(max(value / 100.0, 0.0), 1.0)
+
+
 class OCRMatcher:
     """Optional OCR-based confirmation using pytesseract.
 
-    Looks for a keyword (e.g. "Match Found") in the captured frame. Returns a
-    confidence based on OCR word confidence for the matched region.
+    Looks for a keyword (e.g. "Match Found") in the captured frame and
+    reports the confidence of the words that form that keyword. Confidence
+    is computed **only** from the matched phrase's tokens:
+
+    - unrelated tokens (however confident or unconfident) never influence
+      the score,
+    - every occurrence of a repeated phrase contributes,
+    - a phrase that is absent yields ``None`` (no confirmation signal),
+    - punctuation around tokens is ignored,
+    - malformed OCR output degrades to ``None`` instead of raising or
+      scoring unrelated content.
     """
 
-    def __init__(self, keyword: str = "Match Found", lang: str = "eng"):
+    def __init__(
+        self,
+        keyword: str = "Match Found",
+        lang: str = "eng",
+        *,
+        tesseract: object = None,
+    ):
         self.keyword = keyword.lower()
         self.lang = lang
+        # Injectable for tests: the module is referenced (not re-imported)
+        # so a stubbed tesseract can be exercised without the binary.
+        self._pt = pytesseract if tesseract is None else tesseract
         self._available = False
-        if pytesseract is not None:
+        # Diagnostics: what the last detect() call actually matched on.
+        self.last_match: Optional[dict] = None
+        if self._pt is not None:
             # The Python package alone does not mean the tesseract binary
             # exists; verify it so status() never reports OCR as available
             # when every call will fail.
             try:
-                pytesseract.get_tesseract_version()
+                self._pt.get_tesseract_version()  # type: ignore[attr-defined]
                 self._available = True
             except Exception:
                 self._available = False
@@ -138,45 +206,122 @@ class OCRMatcher:
     def is_available(self) -> bool:
         return self._available
 
+    def _keyword_words(self) -> list[str]:
+        words: list[str] = []
+        for token in self.keyword.split():
+            words.extend(_normalize_token(token))
+        return words
+
+    def _extract_tokens(self, data: object) -> list[tuple[str, Optional[float]]]:
+        """Flatten tesseract's ``image_to_data`` dict into (word, conf) pairs."""
+        if not isinstance(data, dict):
+            return []
+        texts = data.get("text", [])
+        confs = data.get("conf", [])
+        if isinstance(texts, str):
+            texts = [texts]
+        elif not isinstance(texts, (list, tuple)):
+            return []
+        if not isinstance(confs, (list, tuple)):
+            confs = [confs]
+        tokens: list[tuple[str, Optional[float]]] = []
+        for index, raw_text in enumerate(texts):
+            words = _normalize_token(raw_text)
+            if not words:
+                continue
+            raw_conf = confs[index] if index < len(confs) else None
+            conf = _parse_confidence(raw_conf)
+            for word in words:
+                tokens.append((word, conf))
+        return tokens
+
+    def _find_occurrences(
+        self, tokens: list[tuple[str, Optional[float]]], words: list[str]
+    ) -> list[list[int]]:
+        """Return index lists for every occurrence of the keyword's words."""
+        if not words or not tokens:
+            return []
+        occurrences: list[list[int]] = []
+        if len(words) == 1:
+            target = words[0]
+            # Single-word keywords stay substring-based ("match" inside
+            # "matchfound") so glued OCR words still confirm the phrase.
+            for index, (word, _conf) in enumerate(tokens):
+                if target in word:
+                    occurrences.append([index])
+            return occurrences
+
+        span = len(words)
+        for start in range(0, len(tokens) - span + 1):
+            window = [tokens[start + offset][0] for offset in range(span)]
+            if window == words:
+                occurrences.append(list(range(start, start + span)))
+        if occurrences:
+            return occurrences
+        # Fallback: OCR sometimes returns the phrase as fewer glued words
+        # ("matchfound", "matchfoundprompt"). Compare joined spans.
+        joined_keyword = "".join(words)
+        for start in range(0, len(tokens)):
+            for width in range(1, span + 1):
+                if start + width > len(tokens):
+                    break
+                joined = "".join(tokens[start + offset][0] for offset in range(width))
+                if joined == joined_keyword:
+                    occurrences.append(list(range(start, start + width)))
+        return occurrences
+
     def detect(self, frame_rgb: np.ndarray) -> Optional[float]:
         """Return OCR confidence (0..1) or None if OCR unavailable/no match."""
+        self.last_match = None
         if not self._available:
             return None
         try:
-            import pytesseract as _pt
-
-            data = _pt.image_to_data(
-                frame_rgb, lang=self.lang, output_type=_pt.Output.DICT
+            data = self._pt.image_to_data(  # type: ignore[attr-defined]
+                frame_rgb, lang=self.lang, output_type=self._pt.Output.DICT  # type: ignore[attr-defined]
             )
-            texts = data.get("text", [])
-            confs_raw = data.get("conf", [])
-
-            def _conf(index: int) -> float:
-                if index >= len(confs_raw):
-                    return 0.0
-                try:
-                    return float(confs_raw[index])
-                except (TypeError, ValueError):
-                    return 0.0
-
-            # Multi-word keywords (the default "Match Found") can never be
-            # a substring of a single OCR token, so check the joined text
-            # first and report the mean confidence of the tokens forming
-            # the match. Single-word keywords still take the best token.
-            full_text = " ".join(t for t in texts if t).lower()
-            if self.keyword in full_text:
-                matched = [
-                    _conf(i)
-                    for i, word in enumerate(texts)
-                    if word and _conf(i) >= 0
-                ]
-                return min(max((sum(matched) / len(matched)) / 100.0, 0.0), 1.0)
-            for i, word in enumerate(texts):
-                if word and self.keyword in word.lower():
-                    return min(max(_conf(i) / 100.0, 0.0), 1.0)
-            return None
         except Exception:
             return None
+        try:
+            return self._score(data)
+        except Exception:  # pragma: no cover - malformed OCR output is defensive
+            return None
+
+    def _score(self, data: object) -> Optional[float]:
+        words = self._keyword_words()
+        if not words:
+            return None
+        tokens = self._extract_tokens(data)
+        occurrences = self._find_occurrences(tokens, words)
+        if not occurrences:
+            return None
+        matched_indices: set[int] = set()
+        for occurrence in occurrences:
+            matched_indices.update(occurrence)
+        matched_confs = [
+            tokens[index][1]
+            for index in sorted(matched_indices)
+            if tokens[index][1] is not None
+        ]
+        if not matched_confs:
+            # The phrase is present but tesseract gave no usable confidence
+            # for any of its words: no confirmation signal.
+            return None
+        if len(words) == 1:
+            # A single-word keyword is satisfied by its strongest occurrence;
+            # averaging repeated occurrences would let unrelated uses of the
+            # same word dilute the evidence.
+            confidence = max(matched_confs)
+        else:
+            confidence = sum(matched_confs) / len(matched_confs)
+        confidence = min(max(confidence, 0.0), 1.0)
+        self.last_match = {
+            "confidence": confidence,
+            "matched_words": [tokens[index][0] for index in sorted(matched_indices)],
+            "matched_token_count": len(matched_indices),
+            "occurrences": len(occurrences),
+            "ignored_token_count": len(tokens) - len(matched_indices),
+        }
+        return confidence
 
 
 def combine_confidence(
