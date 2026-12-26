@@ -87,6 +87,9 @@ jobs:
       - name: "Tests: resource monitor"
         working-directory: tools/cs2-match-detector
         run: python -m pytest tests/test_resource_monitor.py -q
+      - name: "Tests: resource monitor (psutil, Windows + Linux)"
+        working-directory: tools/cs2-match-detector
+        run: python -m pytest tests/test_resource_monitor_psutil.py -q
       - name: "Tests: lifecycle regression"
         working-directory: tools/cs2-match-detector
         run: python -m pytest tests/test_lifecycle_regression.py -q
@@ -96,6 +99,18 @@ jobs:
       - name: "Tests: capture screen diagnostic"
         working-directory: tools/cs2-match-detector
         run: python -m pytest tests/test_capture_screen.py -q
+      - name: "Tests: OCR matched-token confidence"
+        working-directory: tools/cs2-match-detector
+        run: python -m pytest tests/test_ocr_confidence.py -q
+      - name: "Tests: CLI/environment precedence"
+        working-directory: tools/cs2-match-detector
+        run: python -m pytest tests/test_config_precedence.py -q
+      - name: "Tests: black-frame diagnostics"
+        working-directory: tools/cs2-match-detector
+        run: python -m pytest tests/test_black_frame_diagnostics.py -q
+      - name: "Tests: session summary and logging"
+        working-directory: tools/cs2-match-detector
+        run: python -m pytest tests/test_session_summary.py -q
 
       # Windows: an explicit --backend wayland must fail cleanly (exit 2),
       # never silently fall back to synthetic stub frames.
