@@ -124,7 +124,6 @@
 .nav-icon { display: grid; place-items: center; width: 28px; height: 26px; transition: transform 250ms cubic-bezier(.2,.8,.2,1); }
 .bottom-nav a.selected .nav-icon { transform: translateY(-2px); }
 .bottom-nav a:active .nav-icon { transform: scale(.85); }
-.bottom-nav a.selected > span:last-child { color: var(--gold); }
 .splash-mark { width: 192px; height: 96px; }
 .brand-splash { background: #0c111b; }
 .login-screen { background: radial-gradient(ellipse 100% 50% at 50% 28%, #28364b 0%, #141e2c 42%, #0c111b 100%); }

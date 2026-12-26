@@ -2,7 +2,7 @@ import { mkdir } from 'node:fs/promises'
 import { test, expect, type Page } from '@playwright/test'
 import { aliceProfile, fulfillJson, mockAppData, mockSessionUser, sampleStats } from './support/mocks'
 
-const widths = [320, 360, 375, 390, 430, 768, 1280]
+const widths = [320, 360, 375, 390, 414, 430, 480, 768, 1280]
 const root = 'artifacts/ui-audit'
 
 async function fixture(page: Page, level: number | null = 7) {
@@ -105,6 +105,20 @@ test('capture UI audit screenshots (fixture data only)', async ({ browser }) => 
         await refreshBadge(page)
         await expect(page.locator('.rank-level strong')).toHaveText(level === null ? '—' : String(level))
         await page.locator('.rank-display').screenshot({ path: `${directory}/badge-${level ?? 'unavailable'}.png`, animations: 'disabled' })
+      }
+      if (stage === 'final') {
+        await page.route((url) => url.pathname === '/v1/stats', (route) =>
+          fulfillJson(route, 200, { ...sampleStats, level: 7 })
+        )
+        await navigate(page, '/profile', '.profile-card')
+        await page.getByRole('button', { name: 'light', exact: true }).click()
+        await expect(page.locator('html')).toHaveAttribute('data-theme', 'light')
+        await navigate(page, '/', '.rank-level strong')
+        await expect(page.locator('.rank-level strong')).toHaveText('7')
+        await capture(page, `${directory}/light-homepage.png`)
+        await page.locator('.app-header').screenshot({ path: `${directory}/light-header.png`, animations: 'disabled' })
+        await page.locator('.rank-display').screenshot({ path: `${directory}/light-faceit-badge.png`, animations: 'disabled' })
+        await page.locator('.bottom-nav').screenshot({ path: `${directory}/light-navigation.png`, animations: 'disabled' })
       }
     }
     expect(errors).toEqual([])
@@ -279,4 +293,40 @@ test('Pro Max mobile navigation preserves routes, indicator, targets and accessi
   const hiddenLabels = await nav.locator('.nav-label').evaluateAll((labels) => labels.every((el) => getComputedStyle(el).position === 'absolute' && getComputedStyle(el).clipPath === 'inset(50%)'))
   expect(hiddenLabels).toBe(true)
   for (const label of tabs) await expect(nav.getByRole('link', { name: label })).toBeVisible()
+})
+
+test('approved navigation honors light theme and mobile safe-area insets', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await fixture(page)
+  await ready(page, '/', '.rank-level strong')
+  const nav = page.locator('.bottom-nav')
+  await expect(nav).toHaveCSS('bottom', '8px')
+  await expect(page.locator('.page')).toHaveCSS('padding-bottom', '112px')
+  await expect(page.locator('.app-header')).toHaveCSS('padding-top', '6px')
+
+  const cdp = await page.context().newCDPSession(page)
+  await cdp.send('Emulation.setSafeAreaInsetsOverride', { insets: { top: 24, bottom: 34 } })
+  await expect(nav).toHaveCSS('bottom', '42px')
+  await expect(page.locator('.page')).toHaveCSS('padding-bottom', '146px')
+  await expect(page.locator('.app-header')).toHaveCSS('padding-top', '30px')
+  const bounds = await nav.boundingBox()
+  expect(844 - bounds!.y - bounds!.height).toBeCloseTo(42, 0)
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+
+  await navigate(page, '/profile', '.profile-card')
+  await page.getByRole('button', { name: 'light', exact: true }).click()
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'light')
+  await navigate(page, '/', '.rank-level strong')
+  await expect(nav).toHaveCSS('bottom', '42px')
+  await expect(nav).toHaveCSS('--nav-surface', '#ffffff')
+  await expect(nav).toHaveCSS('border-color', 'rgb(182, 191, 206)')
+  await expect(nav.locator('a.selected')).toHaveCSS('color', 'rgb(133, 80, 0)')
+  await expect(nav.locator('a.selected .nav-label')).toHaveCSS('color', 'rgb(133, 80, 0)')
+  await expect(nav.locator('a.selected .nav-icon')).toHaveCSS('color', 'rgb(133, 80, 0)')
+  expect(await nav.locator('.nav-indicator').evaluate((el) => getComputedStyle(el, '::after').backgroundColor)).toBe('rgb(133, 80, 0)')
+  await expect(nav.locator('a:not(.selected)').first()).toHaveCSS('color', 'rgb(85, 97, 120)')
+  await expect(page.locator('.rank-level strong')).toHaveCSS('color', 'rgb(234, 195, 76)')
+  await expect(page.locator('.app-header').getByRole('link', { name: 'Notifications' })).toBeVisible()
+  await expect(page.locator('.app-header .header-identity, .app-header .header-avatar, .app-header .header-name')).toHaveCount(0)
+  await cdp.send('Emulation.setSafeAreaInsetsOverride', { insets: {} })
 })
