@@ -191,6 +191,14 @@ python -m detector \
 | `CS2_DETECT_OCR_KEYWORD` | `Match Found` | OCR keyword |
 | `CS2_DETECT_OCR_LANG` | `eng` | OCR language |
 
+Precedence for every setting is **explicit CLI flag > `CS2_DETECT_*`
+environment variable > application default**. A flag that is not passed
+never overrides the environment: `--ocr-keyword`, `--ocr-lang` and
+`--log-dir` all fall back to `CS2_DETECT_OCR_KEYWORD`,
+`CS2_DETECT_OCR_LANG` and `CS2_DETECT_LOG_DIR` respectively. Passing an
+empty `--ocr-keyword` is rejected as invalid configuration rather than
+silently ignored.
+
 ## Creating a reference template
 
 The detector needs a reference image of the CS2 "Match Found" prompt as it
@@ -219,7 +227,7 @@ pip install pytest
 pytest tests/ -v
 ```
 
-Tests cover (84 tests; synthetic frames only — not real-game evidence):
+Tests cover (151 tests; synthetic frames only — not real-game evidence):
 - Positive detection (banner present → event)
 - One event per pending prompt (dedup), including a prompt that stays
   visible past the max event age and flicker reappearances
@@ -230,7 +238,24 @@ Tests cover (84 tests; synthetic frames only — not real-game evidence):
   zero false positives — a synthetic benchmark, not a real CS2 session)
 - Event processor: timestamps, dedup window, disappearance, max age
 - Capture-failure recovery, backend routing, config validation
-- Resource monitor: valid RSS/CPU ranges
+- Resource monitor: valid RSS/CPU ranges (psutil on Windows and Linux,
+  `/proc` fallback on Linux without psutil)
+- OCR matched-token confidence (`tests/test_ocr_confidence.py`): only the
+  tokens forming the configured keyword are scored, so unrelated
+  low-confidence noise cannot dilute a real "MATCH FOUND" and unrelated
+  high-confidence UI text cannot inflate it; repeated phrases, missing
+  phrases, punctuation, glued OCR words, single-word keywords, truncated
+  confidence lists and malformed OCR output are all covered
+- Configuration precedence (`tests/test_config_precedence.py`):
+  explicit CLI flag > `CS2_DETECT_*` environment variable > application
+  default, for OCR keyword/language and the log directory (an omitted
+  flag must never override the environment), plus rejection of an
+  explicitly empty keyword
+- Persistent black-frame diagnostics (`tests/test_black_frame_diagnostics.py`):
+  dark gameplay is never treated as a capture failure, one warning per
+  incident with the remaining frames suppressed, recovery reporting,
+  `mss` frames still returned unchanged (no synthetic substitution), and
+  a shared heuristic with the Wayland backend
 - Wayland backend: portal lifecycle, permission denial/cancellation,
   BGRA→RGB conversion, persistent black-frame detection, stream
   disconnect, cleanup, and `capture_screen.py` diagnostics — all against
@@ -248,11 +273,59 @@ See [docs/manual_verification.md](docs/manual_verification.md) for the
 reproducible procedure to test genuine CS2 matchmaking prompts (owner testing
 only — this sandbox cannot run CS2).
 
+## Capture-health diagnostics (`mss` backend)
+
+`mss` (Windows / Linux X11 / macOS) reports *persistently black* frames as a
+capture failure, because a display server can grant capture and still hand
+back empty frames (exclusive fullscreen, HDR composition, a capture blocking
+overlay, the wrong monitor index, or a capture region outside the display):
+
+- After 10 consecutive black frames (≈2 s at the default 5 fps) one warning
+  goes to stderr with the sampled brightness statistics and troubleshooting
+  steps.
+- The warning is **not** repeated while the stream stays black; those frames
+  are counted and the count is reported when real frames resume
+  (`RECOVERED: real frames resumed after N black frame(s)`).
+- The heuristic is deliberately conservative: a frame counts as black only
+  when its sampled mean is ≈0 **and** essentially none of its pixels carry
+  any brightness. Ordinary dark gameplay, dark menus, the buy menu and
+  loading screens are never classified as capture failures.
+- Capture behaviour is unchanged: frames are still returned, no detection
+  threshold or event lifecycle is altered, and the detector **never**
+  substitutes synthetic frames for a broken capture stream.
+- Counters (`black_frames`, `incidents`, `recoveries`, `suppressed_warnings`,
+  `persistent`) appear in the `[SUMMARY]` line and in
+  `session-<id>.json` under `capture_diagnostics`; a capture incident is also
+  written to `session.log`.
+
+## Validation status (read this before trusting a detection)
+
+- **No real-game validation has been performed.** Every automated test in
+  this directory runs on synthetic frames, `capture_screen.py` output, or
+  fake portal/mss modules. The two `replay.py` positives come from the
+  owner's own captured screenshots — a replay benchmark, not a live CS2
+  session.
+- Consequently the template thresholds, the OCR contribution and the
+  negative-detection claims are **uncalibrated for real gameplay**. They
+  must be confirmed on the owner's PC using
+  [docs/manual_verification.md](docs/manual_verification.md) before any
+  claim about detection accuracy is made.
+- Capture support differs by platform and display mode; see
+  [docs/compatibility.md](docs/compatibility.md). Windows CI covers the
+  Python code paths against fake `mss` objects, not a live Windows desktop.
+- **This is not production ready.** It is a detection-only proof of concept
+  with no backend, no transport, no credential storage and no mobile
+  integration. Nothing here has been validated against a live CS2 client,
+  and no VAC safety is claimed or implied.
+
 ## Known limitations
 
 - Templates are resolution-sensitive.
 - Fullscreen exclusive mode may block screen capture on some configurations.
 - Borderless windowed is the most capture-friendly display mode.
+- The `mss` black-frame diagnostics are advisory: they warn about a dead
+  capture stream but deliberately do not stop the detector or switch
+  backends (see above).
 - Wayland capture depends on the compositor and portal support, and
   requires the user to approve the screen-sharing picker at startup.
   DMA-BUF-only streams and negative-stride buffers are not supported by

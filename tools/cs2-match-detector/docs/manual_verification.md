@@ -182,14 +182,39 @@ While the detector runs during normal gameplay (idle or in-match, not queuing):
 
 1. Let it run for at least 5 minutes.
 2. Review the `[detector] resource …` stderr lines printed by
-   `--resource-interval 60` (Linux only; `ResourceMonitor` reads `/proc`
-   and reports zeros on Windows) or `detector_logs/events.jsonl` (if
-   `--log-dir` used).
-3. On Windows, record CPU/RAM from Task Manager / Resource Monitor.
+   `--resource-interval 60`. Monitoring is cross-platform (`psutil` on
+   Windows and Linux; `/proc` fallback on Linux without psutil), and any
+   unavailable metric is printed as `n/a` — never as a fabricated zero.
+3. With `--log-dir`, read `session-<id>.json`: it contains the
+   average/peak CPU and RSS for the whole session plus the
+   `capture_diagnostics` block (black-frame counters). Cross-check the
+   live figures against Task Manager (Windows) or `top`/`htop` (Linux).
 
 **Target:** CPU under ~10% of one core, RSS under ~100 MB at 5 fps on a
 1920x1080 capture region. Record actual measured values — the numbers in
 `docs/compatibility.md` are estimates, not measurements.
+
+## Step 5a — Capture-health diagnostics (black frames)
+
+`mss` reports a capture failure when the display server keeps handing back
+empty frames. Check that the heuristic stays conservative and the reporting
+stays quiet:
+
+1. Run the detector normally during live gameplay for at least 5 minutes.
+2. Confirm **no** `[capture:mss] WARNING: … consecutive black frames` line
+   appears — dark maps, buy menus, the scoreboard and loading screens must
+   not be reported as capture failures.
+3. Confirm the shutdown `[SUMMARY]` line shows `black_frames=0` (or a small
+   number with `black_frame_incidents=0`) and that `session-<id>.json`
+   contains `capture_diagnostics`.
+4. Optionally force one incident: minimize CS2 / switch to an empty virtual
+   desktop so the captured region is truly empty. Expect exactly one
+   warning, then a single `RECOVERED: real frames resumed after N black
+   frame(s)` line when the game returns — and confirm the detector keeps
+   running and never switches to synthetic frames.
+
+This is a diagnostics check, not detection evidence: it says nothing about
+whether the prompt is detected.
 
 ## Step 5b — Capture-failure behaviour (synthetic only)
 
@@ -249,6 +274,27 @@ After owner testing, record:
 - [ ] Explicitly state whether each result came from a real CS2 session or
       from synthetic frames — synthetic results must never be reported
       as real-game validation
+
+## Outstanding real-game validation (must be reported as pending until done)
+
+Nothing in this repository has been validated against a live CS2 client.
+Before any claim about detection accuracy, the owner must record:
+
+- [ ] A real queue → "Match Found" detection on the owner's PC (at least
+      5 prompts), with the template used, resolution, UI scale, display
+      mode and capture backend
+- [ ] False-positive rate over a 15-minute negative run **in real gameplay**
+      (the automated 4500-frame run is synthetic and is not this)
+- [ ] Confirmation of the chosen `--threshold` / `--confidence-min` against
+      real captures (the shipped defaults are uncalibrated guesses)
+- [ ] Confirmation that no `[capture:mss]` black-frame warning appears
+      during ordinary play (Step 5a)
+- [ ] The measured CPU/RAM from Step 5 (synthetic estimates are not
+      measurements)
+
+Until those boxes are ticked, the detector must be described as an
+uncalibrated proof of concept — **not** as production ready, and not as
+validated for real matchmaking.
 
 ## Known limitations (manual testing)
 
