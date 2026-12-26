@@ -437,6 +437,21 @@ class MatchDetector:
             else None,
         }
 
+    def _capture_diagnostics(self) -> Optional[dict]:
+        """Capture-health counters (black frames), or None if unsupported.
+
+        Read-only: a backend that cannot report diagnostics simply returns
+        None, and a broken diagnostics implementation never disturbs the
+        summary or the shutdown path.
+        """
+        try:
+            getter = getattr(self._capture, "diagnostics", None)
+            if getter is None:
+                return None
+            return getter()
+        except Exception:  # noqa: BLE001 - diagnostics must never break shutdown
+            return None
+
     def _build_summary(self) -> dict:
         ended = time.monotonic()
         elapsed = max(0.0, ended - self._session_started_at)
@@ -465,6 +480,7 @@ class MatchDetector:
             ),
             "capture_errors": self._capture_errors,
             "processing_errors": self._processing_errors,
+            "capture_diagnostics": self._capture_diagnostics(),
             "resource": {
                 "backend": self._resource_samples[0].backend
                 if self._resource_samples
@@ -487,6 +503,9 @@ class MatchDetector:
         """Print the session summary and persist it as JSON when configured."""
         summary = self._build_summary()
         resource = summary["resource"]
+        capture_diagnostics = summary.get("capture_diagnostics") or {}
+        black_frames = capture_diagnostics.get("black_frames", "n/a")
+        black_incidents = capture_diagnostics.get("incidents", "n/a")
 
         def _num(value: Optional[float]) -> str:
             return f"{value:.2f}" if value is not None else "n/a"
@@ -508,6 +527,8 @@ class MatchDetector:
             f"peak_cpu={_num(resource['peak_cpu_percent'])} "
             f"avg_rss={_num(resource['avg_rss_mb'])}MB "
             f"peak_rss={_num(resource['peak_rss_mb'])}MB "
+            f"black_frames={black_frames} "
+            f"black_frame_incidents={black_incidents} "
             f"shutdown={summary['shutdown_reason']}"
         )
         if self.config.event_log_dir and self._log_available:
@@ -525,6 +546,19 @@ class MatchDetector:
                     f"({exc}); summary was printed to the terminal only.",
                     file=sys.stderr,
                 )
+        if capture_diagnostics.get("incidents"):
+            # Durable record of a capture-health incident: the console warning
+            # is one-shot and can scroll away, session.log is not.
+            self._append_session_log(
+                "WARNING capture black frames: "
+                f"black_frames={capture_diagnostics.get('black_frames')} "
+                f"incidents={capture_diagnostics.get('incidents')} "
+                f"recoveries={capture_diagnostics.get('recoveries')} "
+                f"suppressed_warning_frames="
+                f"{capture_diagnostics.get('suppressed_warnings')} "
+                "persistent="
+                f"{capture_diagnostics.get('persistent')}"
+            )
         self._append_session_log(
             f"SESSION END elapsed={summary['elapsed_seconds']:.3f}s "
             f"processed={summary['frames_processed']} "
@@ -556,8 +590,21 @@ def build_arg_parser() -> argparse.ArgumentParser:
         help="Capture region as left,top,right,bottom (e.g. 0,0,1920,1080)",
     )
     p.add_argument("--log-dir", type=str, default=None, help="Directory to write event JSON lines")
-    p.add_argument("--ocr-keyword", type=str, default="Match Found", help="OCR keyword to confirm")
-    p.add_argument("--ocr-lang", type=str, default="eng", help="OCR language")
+    # Same rule as every other flag: no hard-coded default here, otherwise
+    # an omitted flag would silently override CS2_DETECT_OCR_KEYWORD /
+    # CS2_DETECT_OCR_LANG. Precedence is CLI > environment > default.
+    p.add_argument(
+        "--ocr-keyword",
+        type=str,
+        default=None,
+        help="OCR keyword to confirm (default: CS2_DETECT_OCR_KEYWORD or 'Match Found')",
+    )
+    p.add_argument(
+        "--ocr-lang",
+        type=str,
+        default=None,
+        help="OCR language (default: CS2_DETECT_OCR_LANG or 'eng')",
+    )
     p.add_argument("--list-monitors", action="store_true", help="List available monitors and exit")
     p.add_argument("--frames", type=int, default=0, help="Run N frames then exit (0 = forever)")
     return p
@@ -614,9 +661,15 @@ def main(argv: Optional[list[str]] = None) -> int:
     if args.monitor is not None:
         overrides["monitor"] = args.monitor
     overrides["capture_region"] = region
-    overrides["ocr_keyword"] = args.ocr_keyword
-    overrides["ocr_lang"] = args.ocr_lang
-    overrides["event_log_dir"] = args.log_dir
+    # Precedence: explicit CLI argument > environment variable > application
+    # default. Only flags the user actually passed may override DetectorConfig,
+    # which is the layer that reads CS2_DETECT_* environment variables.
+    if args.ocr_keyword is not None:
+        overrides["ocr_keyword"] = args.ocr_keyword
+    if args.ocr_lang is not None:
+        overrides["ocr_lang"] = args.ocr_lang
+    if args.log_dir is not None:
+        overrides["event_log_dir"] = args.log_dir
     try:
         config = DetectorConfig(**{**config.__dict__, **overrides})
     except ValueError as exc:
