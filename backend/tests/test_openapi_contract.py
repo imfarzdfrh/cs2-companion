@@ -44,6 +44,13 @@ def test_expected_api_surface_and_public_capabilities_contract():
         "/v1/devices/{device_id}/enrollment-status",
         "/v1/devices/refresh",
         "/v1/devices/me",
+        "/v1/devices/events",
+        "/v1/devices/heartbeat",
+        "/v1/devices/presence",
+        "/v1/devices/sessions",
+        "/v1/match-alerts",
+        "/v1/match-alerts/current",
+        "/v1/match-alerts/{match_event_id}",
     }
     caps = capabilities()
     assert "demo" not in caps and set(caps) == {
@@ -52,5 +59,6 @@ def test_expected_api_surface_and_public_capabilities_contract():
         "inventory",
         "push",
         "detectorDevices",
+        "detectorIngestion",
         "matchCompanion",
     }

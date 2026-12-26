@@ -280,6 +280,211 @@
         }
       }
     },
+    "/v1/devices/events": {
+      "post": {
+        "tags": [
+          "detector-events"
+        ],
+        "summary": "Post Device Event",
+        "operationId": "post_device_event_v1_devices_events_post",
+        "responses": {
+          "202": {
+            "description": "Accepted: new event recorded",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "200": {
+            "description": "Duplicate: exact replay of an accepted event"
+          }
+        }
+      }
+    },
+    "/v1/devices/sessions": {
+      "post": {
+        "tags": [
+          "detector-events"
+        ],
+        "summary": "Post Device Session",
+        "description": "Register a detector session; returns its server-issued generation.\n\nIdempotent per (device, detector_session_id). Registering an ended\nsession is ``409 stale_session`` (ended sessions cannot regain\ncontrol; use a fresh session id per detector run).",
+        "operationId": "post_device_session_v1_devices_sessions_post",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/devices/heartbeat": {
+      "post": {
+        "tags": [
+          "detector-events"
+        ],
+        "summary": "Post Heartbeat",
+        "operationId": "post_heartbeat_v1_devices_heartbeat_post",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/match-alerts/current": {
+      "get": {
+        "tags": [
+          "detector-events"
+        ],
+        "summary": "Current Alerts",
+        "operationId": "current_alerts_v1_match_alerts_current_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/match-alerts": {
+      "get": {
+        "tags": [
+          "detector-events"
+        ],
+        "summary": "List Alerts",
+        "operationId": "list_alerts_v1_match_alerts_get",
+        "parameters": [
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^(all|active|expired)$",
+              "default": "all",
+              "title": "Status"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 100,
+              "minimum": 1,
+              "default": 20,
+              "title": "Limit"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 100000,
+              "minimum": 0,
+              "default": 0,
+              "title": "Offset"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/match-alerts/{match_event_id}": {
+      "get": {
+        "tags": [
+          "detector-events"
+        ],
+        "summary": "Get Alert",
+        "operationId": "get_alert_v1_match_alerts__match_event_id__get",
+        "parameters": [
+          {
+            "name": "match_event_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Match Event Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/devices/presence": {
+      "get": {
+        "tags": [
+          "detector-events"
+        ],
+        "summary": "Device Presence",
+        "operationId": "device_presence_v1_devices_presence_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
     "/health": {
       "get": {
         "summary": "Health",

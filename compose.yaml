@@ -21,6 +21,8 @@ services:
       APP_BASE_URL: ${APP_BASE_URL:-http://localhost:8000}
       MOBILE_URL: ${MOBILE_URL:-http://localhost:3000}
       SECURE_COOKIES: ${SECURE_COOKIES:-false}
+      DETECTOR_DEVICES_ENABLED: ${DETECTOR_DEVICES_ENABLED:-false}
+      DETECTOR_INGESTION_ENABLED: ${DETECTOR_INGESTION_ENABLED:-false}
     ports: ["127.0.0.1:8000:8000"]
     depends_on:
       db: {condition: service_healthy}

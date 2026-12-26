@@ -1,6 +1,9 @@
 import logging
 from datetime import datetime, timezone
 from sqlalchemy import (
+    CheckConstraint,
+    Float,
+    Index,
     create_engine,
     event,
     String,
@@ -10,6 +13,7 @@ from sqlalchemy import (
     ForeignKey,
     UniqueConstraint,
     JSON,
+    text,
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, sessionmaker
 from app.core.config import settings
@@ -192,6 +196,217 @@ class DevicePairingChallenge(Base):
         ForeignKey("devices.id", ondelete="SET NULL"), nullable=True
     )
     failed_attempts: Mapped[int] = mapped_column(Integer, default=0)
+
+
+class DetectorSession(Base):
+    """Per-(device, detector session) ordering and heartbeat state (M2).
+
+    ``last_sequence_number`` / ``last_monotonic_timestamp`` advance only
+    inside the ingestion transaction that accepts an event. Heartbeat
+    fields are server-receipt facts (``last_heartbeat_at`` is when the
+    server received the beat, never a client clock).
+    """
+
+    __tablename__ = "detector_sessions"
+    __table_args__ = (
+        UniqueConstraint(
+            "device_id", "detector_session_id", name="uq_detector_sessions_device_session"
+        ),
+        Index(
+            "uq_detector_sessions_device_generation",
+            "device_id",
+            "session_generation",
+            unique=True,
+            sqlite_where=text("session_generation IS NOT NULL"),
+            postgresql_where=text("session_generation IS NOT NULL"),
+        ),
+    )
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    device_id: Mapped[str] = mapped_column(
+        ForeignKey("devices.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    detector_session_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    last_sequence_number: Mapped[int] = mapped_column(
+        Integer, default=0, nullable=False
+    )
+    last_monotonic_timestamp: Mapped[float | None] = mapped_column(
+        Float, nullable=True
+    )
+    last_heartbeat_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    last_active_event_id: Mapped[str | None] = mapped_column(
+        String(128), nullable=True
+    )
+    heartbeat_state: Mapped[str | None] = mapped_column(String(10), nullable=True)
+    frames_processed_last: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # Server-issued generation (session registration, migration 0006):
+    # unique per device among non-NULL values; NULL until registered.
+    session_generation: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    heartbeat_sequence_last: Mapped[int | None] = mapped_column(
+        Integer, nullable=True
+    )
+    first_seen_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=now, nullable=False
+    )
+    last_seen_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=now, nullable=False
+    )
+    ended_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+
+
+class MatchEvent(Base):
+    """One accepted detector event (M2). ``match_found`` rows are the
+    durable alert/match record; ``match_expired`` rows close a found row
+    (or are stored ``orphan`` when no found exists yet).
+
+    Session ordering and the partial unique indexes below are the
+    database-level backstops for the ingestion transaction: at most one
+    found row (and at most one expired row) per
+    ``(device_id, detector_session_id, event_id)``.
+    """
+
+    __tablename__ = "match_events"
+    __table_args__ = (
+        CheckConstraint(
+            "kind IN ('match_found', 'match_expired')", name="ck_match_events_kind"
+        ),
+        CheckConstraint(
+            "status IN ('active', 'expired', 'orphan')",
+            name="ck_match_events_status",
+        ),
+        CheckConstraint(
+            "expiry_reason IS NULL OR expiry_reason IN "
+            "('disappearance', 'age', 'shutdown', 'invalidated', "
+            "'heartbeat_absent', 'server_timeout', 'device_revoked', "
+            "'heartbeat_stale', 'validity_elapsed')",
+            name="ck_match_events_expiry_reason",
+        ),
+        CheckConstraint(
+            "confidence IS NULL OR (confidence >= 0 AND confidence <= 1)",
+            name="ck_match_events_confidence",
+        ),
+        CheckConstraint(
+            "template_confidence IS NULL OR "
+            "(template_confidence >= 0 AND template_confidence <= 1)",
+            name="ck_match_events_template_confidence",
+        ),
+        CheckConstraint(
+            "ocr_confidence IS NULL OR (ocr_confidence >= 0 AND ocr_confidence <= 1)",
+            name="ck_match_events_ocr_confidence",
+        ),
+        CheckConstraint(
+            "sequence_number >= 1", name="ck_match_events_sequence"
+        ),
+        CheckConstraint(
+            "frame_width IS NULL OR frame_width > 0",
+            name="ck_match_events_frame_width",
+        ),
+        CheckConstraint(
+            "frame_height IS NULL OR frame_height > 0",
+            name="ck_match_events_frame_height",
+        ),
+        Index(
+            "uq_match_events_found_event",
+            "device_id",
+            "detector_session_id",
+            "event_id",
+            unique=True,
+            sqlite_where=text("kind = 'match_found'"),
+            postgresql_where=text("kind = 'match_found'"),
+        ),
+        Index(
+            "uq_match_events_expired_event",
+            "device_id",
+            "detector_session_id",
+            "event_id",
+            unique=True,
+            sqlite_where=text("kind = 'match_expired'"),
+            postgresql_where=text("kind = 'match_expired'"),
+        ),
+        Index(
+            "ix_match_events_user_received", "user_id", "received_at"
+        ),
+        Index(
+            "ix_match_events_device_status", "device_id", "status"
+        ),
+        Index("ix_match_events_device_event", "device_id", "event_id"),
+    )
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    user_id: Mapped[int] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    device_id: Mapped[str] = mapped_column(
+        ForeignKey("devices.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    kind: Mapped[str] = mapped_column(String(16), nullable=False)
+    event_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    detector_session_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    sequence_number: Mapped[int] = mapped_column(Integer, nullable=False)
+    occurred_at_utc: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False
+    )
+    monotonic_timestamp: Mapped[float] = mapped_column(Float, nullable=False)
+    confidence: Mapped[float | None] = mapped_column(Float, nullable=True)
+    template_confidence: Mapped[float | None] = mapped_column(Float, nullable=True)
+    ocr_confidence: Mapped[float | None] = mapped_column(Float, nullable=True)
+    frame_width: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    frame_height: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    schema_version: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+    expiry_reason: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    idempotency_key: Mapped[str] = mapped_column(String(256), nullable=False)
+    payload_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    received_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=now, nullable=False
+    )
+    status: Mapped[str] = mapped_column(String(12), nullable=False, default="active")
+    valid_until: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    expired_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    related_event_id: Mapped[str | None] = mapped_column(
+        String(36),
+        ForeignKey("match_events.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    last_seen_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=now, nullable=False
+    )
+
+
+class DedupKey(Base):
+    """Durable idempotency record (30-day TTL, independent of the
+    90-day ``match_events`` retention). ``payload_hash`` distinguishes an
+    exact replay from conflicting reuse of the same key."""
+
+    __tablename__ = "dedup_keys"
+    __table_args__ = (
+        UniqueConstraint(
+            "device_id", "key_type", "key_value", name="uq_dedup_keys_scope"
+        ),
+    )
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    device_id: Mapped[str] = mapped_column(
+        ForeignKey("devices.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    key_type: Mapped[str] = mapped_column(String(16), nullable=False)
+    key_value: Mapped[str] = mapped_column(String(256), nullable=False)
+    match_event_id: Mapped[str | None] = mapped_column(
+        String(36),
+        ForeignKey("match_events.id", ondelete="CASCADE"),
+        nullable=True,
+    )
+    payload_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=now, nullable=False
+    )
+    expires_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), index=True, nullable=False
+    )
 
 
 class Notification(Base):

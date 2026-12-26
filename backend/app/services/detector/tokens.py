@@ -222,17 +222,18 @@ def rotate_refresh(db: DBSession, presented: str) -> tuple[str, str]:
     return access_plain, refresh_plain
 
 
-def current_device(
-    request: Request, db: DBSession = Depends(db_session)
+def authenticate_device_token(
+    request: Request, db: DBSession
 ) -> tuple[Device, DeviceToken]:
-    """Authenticate a device access token (M1/M2 device endpoints).
+    """Validate a device access token without any feature-flag check.
 
+    Shared by ``current_device`` (M1, gated on ``detector_devices_enabled``)
+    and the M2 ingestion endpoints (gated on
+    ``detector_ingestion_enabled``), so both use identical validation.
     Identity is resolved solely from the token hash -> device row; no
     body-supplied identity is ever trusted. Revocation deletes token rows,
     so a previously issued access token is invalidated immediately.
     """
-    if not settings.detector_devices_enabled:
-        raise HTTPException(404, "Not found")
     scheme, _, token = request.headers.get("authorization", "").partition(" ")
     if scheme.lower() != "bearer" or not token or len(token) > 256:
         raise HTTPException(401, "Device authentication required")
@@ -252,6 +253,15 @@ def current_device(
     device.last_seen_at = now
     db.commit()
     return device, row
+
+
+def current_device(
+    request: Request, db: DBSession = Depends(db_session)
+) -> tuple[Device, DeviceToken]:
+    """M1 device authentication (``detector_devices_enabled`` gate)."""
+    if not settings.detector_devices_enabled:
+        raise HTTPException(404, "Not found")
+    return authenticate_device_token(request, db)
 
 
 def derived_device_status(device: Device, *, now: datetime | None = None) -> str:

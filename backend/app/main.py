@@ -24,6 +24,7 @@ from app.models.database import (
     Notification,
     db_session,
 )
+from app.api.detector_events import router as detector_events_router
 from app.api.devices import router as devices_router
 from app.api.security import current_user, digest, utc
 from app.services.steam import auth, profiles
@@ -125,6 +126,7 @@ async def guards(request, call_next):
 
 
 app.include_router(devices_router)
+app.include_router(detector_events_router)
 
 
 @app.get("/health")
@@ -141,6 +143,7 @@ def capabilities():
         "inventory": "catalog-only",
         "push": False,
         "detectorDevices": settings.detector_devices_enabled,
+        "detectorIngestion": settings.detector_ingestion_enabled,
         "matchCompanion": matchmaking.capability(),
     }
 
