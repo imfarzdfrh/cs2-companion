@@ -1,0 +1,786 @@
+/*
+ * redesign.css — visual-quality layer guided by three UI Skills:
+ *
+ *   ibelick/baseline-ui           one accent per view, concentric radii
+ *                                 (outer = inner + padding), state feedback
+ *                                 beside the action that caused it,
+ *                                 transform/opacity motion only
+ *   jakubkrehel/better-ui         hairline shadow rings instead of heavy
+ *                                 drop shadows, 1px inset image outlines,
+ *                                 concentric radius recipe on nested cards
+ *   emilkowalski/emil-design-eng  press feedback scale(0.97), entrances from
+ *                                 scale(0.95) + opacity, everything under
+ *                                 300 ms, cubic-bezier(0.23, 1, 0.32, 1),
+ *                                 reduced motion keeps the final state
+ *
+ * Supporting references: pbakaus/adapt (44px targets, thumb reach),
+ * ibelick/fixing-accessibility (focus management in the render modal),
+ * vercel-labs/web-design-guidelines (touch-action, theme-color alignment),
+ * dammyjay93/interface-design (4/8px spacing rhythm, single focal accent).
+ *
+ * Load order: packages/ui/typography.css → main.css → tactical.css →
+ * this file → app/assets/typography.css. The shared typography layer is
+ * pushed last and keeps the final say on every type property, so the
+ * pinned type hierarchy (Barlow Condensed weights 700/700/800/800/800/600)
+ * is preserved by construction. This file only touches surface, depth,
+ * radius, spacing, color and motion — never font families or weights.
+ */
+
+/* ------------------------------------------------------------------ *
+ * 1. Tokens: one accent (--gold), a 4/8px radius scale, shadow rings,
+ *    and a single easing curve for all motion.
+ * ------------------------------------------------------------------ */
+:root {
+  --r-1: 6px;
+  --r-2: 10px;
+  --r-3: 14px;
+  --r-4: 18px;
+  --r-5: 22px;
+
+  /* better-ui: dark surfaces get a hairline light ring, not a fat shadow */
+  --ring: 0 0 0 1px rgba(255, 255, 255, 0.07);
+  --ring-strong: 0 0 0 1px rgba(255, 255, 255, 0.12);
+  --ring-accent: 0 0 0 1px color-mix(in srgb, var(--gold) 38%, transparent);
+  --img-ring: inset 0 0 0 1px rgba(255, 255, 255, 0.1);
+  --lift-1: 0 1px 2px rgba(4, 8, 15, 0.32);
+  --lift-2: 0 8px 20px -8px rgba(4, 8, 15, 0.55), 0 2px 6px rgba(4, 8, 15, 0.3);
+  --lift-3: 0 18px 40px -14px rgba(4, 8, 15, 0.7), 0 4px 12px rgba(4, 8, 15, 0.38);
+
+  /* emil-design-eng: one curve, three durations, all under 300ms */
+  --e-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --d-1: 110ms;
+  --d-2: 190ms;
+  --d-3: 260ms;
+
+  /* Retuned surfaces: deeper navy stack so panels lift cleanly off the bg */
+  --bg: #0b111c;
+  --surface: #131c2b;
+  --panel: #1b2739;
+  --text: #f2f4f8;
+  --muted: #a4b2c6;
+  --border: rgba(157, 177, 201, 0.14);
+  --gold: #f2b35d;
+  --shadow: var(--lift-2);
+}
+
+:root[data-theme='light'] {
+  --ring: 0 0 0 1px rgba(18, 32, 51, 0.08);
+  --ring-strong: 0 0 0 1px rgba(18, 32, 51, 0.13);
+  --ring-accent: 0 0 0 1px color-mix(in srgb, var(--gold) 32%, transparent);
+  --img-ring: inset 0 0 0 1px rgba(18, 32, 51, 0.08);
+  --lift-1: 0 1px 2px rgba(22, 32, 49, 0.08);
+  --lift-2: 0 6px 18px -8px rgba(22, 32, 49, 0.16), 0 1px 4px rgba(22, 32, 49, 0.07);
+  --lift-3: 0 16px 36px -14px rgba(22, 32, 49, 0.22), 0 3px 10px rgba(22, 32, 49, 0.08);
+
+  --bg: #eaeef4;
+  --surface: #ffffff;
+  --panel: #e4eaf3;
+  --text: #162031;
+  --muted: #55647a;
+  --border: rgba(52, 73, 94, 0.16);
+  --gold: #945407;
+  --shadow: var(--lift-2);
+}
+
+/* ------------------------------------------------------------------ *
+ * 2. Global feedback: instant press scale, visible focus ring,
+ *    manipulation touch targets (adapt + emil + accessibility).
+ * ------------------------------------------------------------------ */
+a,
+button,
+input,
+select,
+label.search {
+  touch-action: manipulation;
+}
+
+.button,
+.icon-button,
+.segmented button,
+.catalog-row,
+.match-row,
+.notice,
+.settings-row.panel,
+.companion-callout,
+.catalog-promo,
+.skin-thumbnails button,
+.bottom-nav a,
+.rank-link {
+  transition:
+    transform var(--d-1) var(--e-out),
+    background-color var(--d-2) var(--e-out),
+    border-color var(--d-2) var(--e-out),
+    box-shadow var(--d-2) var(--e-out),
+    color var(--d-2) var(--e-out);
+}
+
+.button:active,
+.icon-button:active,
+.segmented button:active,
+.catalog-row:active,
+.match-row:active,
+.notice:active,
+.settings-row.panel:active,
+.companion-callout:active,
+.catalog-promo:active,
+.skin-thumbnails button:active {
+  transform: scale(0.97);
+}
+
+:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--gold) 75%, #fff 25%);
+  outline-offset: 2px;
+}
+
+/* ------------------------------------------------------------------ *
+ * 3. Surfaces: hairline rings + soft lift, concentric radii.
+ * ------------------------------------------------------------------ */
+.panel {
+  border-radius: var(--r-3);
+  border-color: var(--border);
+  background: linear-gradient(180deg, color-mix(in srgb, var(--panel) 55%, var(--surface)), var(--surface));
+  box-shadow: var(--ring), var(--lift-2);
+}
+
+.stat-card {
+  border-radius: var(--r-2);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  box-shadow: var(--ring), var(--lift-1);
+}
+
+.stat-card::before {
+  width: 28px;
+  height: 3px;
+  border-radius: 0 0 3px 3px;
+  background: var(--gold);
+  opacity: 1;
+}
+
+/* Signature rating card: keep the banner identity, tighten the depth */
+.rank-link {
+  border-radius: var(--r-4);
+}
+
+.rank-display {
+  border-radius: var(--r-4);
+  border-color: color-mix(in srgb, var(--gold) 30%, transparent);
+  box-shadow: var(--ring-strong), var(--lift-3);
+}
+
+.rank-ring {
+  box-shadow: 0 0 22px color-mix(in srgb, var(--gold) 18%, transparent);
+}
+
+.rank-plate {
+  filter: saturate(1.05);
+}
+
+.rank-segments i.filled {
+  box-shadow: 0 0 8px color-mix(in srgb, var(--gold) 30%, transparent);
+}
+
+.rank-segments i.current {
+  box-shadow: 0 0 10px color-mix(in srgb, var(--gold) 55%, transparent);
+}
+
+/* Dashboard cards */
+.dashboard-metrics .stat-card {
+  border-radius: var(--r-2);
+  gap: 8px;
+  min-height: 104px;
+  padding: 13px 12px;
+}
+
+.dashboard-metrics .stat-card svg {
+  color: var(--gold);
+  opacity: 0.95;
+}
+
+.match-row.match-card {
+  border-radius: var(--r-2);
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--border);
+  background: var(--surface);
+  box-shadow: var(--ring), var(--lift-1);
+}
+
+.match-row.match-card:has(.win) {
+  border-left-color: color-mix(in srgb, var(--gold) 72%, transparent);
+}
+
+.match-row.match-card:has(.loss) {
+  border-left-color: color-mix(in srgb, #e5887e 72%, transparent);
+}
+
+.match-row.match-card .map-icon {
+  border-radius: var(--r-1);
+  box-shadow: var(--img-ring);
+}
+
+.companion-callout {
+  border-radius: var(--r-3);
+  border-color: var(--border);
+  background: var(--surface);
+  box-shadow: var(--ring), var(--lift-1);
+}
+
+.companion-callout .status-dot.muted {
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--muted) 18%, transparent);
+}
+
+/* Catalog promo: one focal image, accent kicker (keep honest copy) */
+.catalog-promo {
+  border-radius: var(--r-3);
+  border-color: color-mix(in srgb, var(--gold) 26%, transparent);
+  box-shadow: var(--ring), var(--lift-2);
+}
+
+.catalog-promo img {
+  filter: drop-shadow(0 12px 14px rgba(4, 8, 15, 0.55));
+}
+
+/* ------------------------------------------------------------------ *
+ * 4. Chrome: header + bottom navigation.
+ * ------------------------------------------------------------------ */
+.app-header {
+  border-bottom-color: var(--border);
+  background: color-mix(in srgb, var(--bg) 88%, transparent);
+  backdrop-filter: blur(16px);
+}
+
+.app-header .icon-button {
+  width: 44px;
+  height: 44px;
+  border-radius: var(--r-2);
+  background: var(--surface);
+  border-color: var(--border);
+  box-shadow: var(--ring), var(--lift-1);
+}
+
+.header-back {
+  width: 44px;
+  height: 44px;
+  display: grid;
+  place-items: center;
+  border-radius: var(--r-2);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: var(--ring), var(--lift-1);
+}
+
+.player-intro {
+  gap: 12px;
+  margin-bottom: 20px;
+}
+
+.player-intro .player-avatar {
+  border-radius: var(--r-2);
+  box-shadow: var(--ring-strong), var(--lift-1);
+}
+
+.player-profile-link {
+  width: 44px;
+  height: 44px;
+  border-radius: var(--r-2);
+  border-color: var(--border);
+  background: var(--surface);
+  box-shadow: var(--ring), var(--lift-1);
+}
+
+.bottom-nav {
+  border-radius: var(--r-4);
+  border-color: var(--border);
+  background: color-mix(in srgb, var(--surface) 94%, transparent);
+  box-shadow: var(--ring-strong), var(--lift-3);
+}
+
+.bottom-nav .nav-indicator {
+  border-radius: var(--r-2);
+  transition: transform var(--d-3) var(--e-out);
+}
+
+.bottom-nav a {
+  border-radius: var(--r-2);
+}
+
+.bottom-nav a.selected .nav-icon {
+  transform: translateY(-2px) scale(1.06);
+}
+
+.bottom-nav a.selected:active .nav-icon {
+  transform: scale(0.85);
+}
+
+/* ------------------------------------------------------------------ *
+ * 5. Controls: buttons, segmented control, search, pills.
+ * ------------------------------------------------------------------ */
+.button {
+  border-radius: var(--r-2);
+  min-height: 44px;
+}
+
+.button.primary {
+  border-color: color-mix(in srgb, var(--gold) 55%, transparent);
+  box-shadow: var(--ring), var(--lift-1);
+  color: #1a1206;
+}
+
+.button.secondary {
+  border-color: var(--border);
+  background: var(--surface);
+  box-shadow: var(--ring), var(--lift-1);
+}
+
+.segmented {
+  gap: 4px;
+  padding: 4px;
+  border-radius: var(--r-2);
+  background: color-mix(in srgb, var(--panel) 60%, transparent);
+  border: 1px solid var(--border);
+  box-shadow: var(--ring);
+}
+
+.segmented button {
+  min-height: 40px;
+  border-radius: var(--r-1);
+  border-color: transparent;
+}
+
+.segmented .active {
+  background: color-mix(in srgb, var(--gold) 92%, #fff 8%);
+  border-color: color-mix(in srgb, var(--gold) 60%, transparent);
+  color: #1a1206;
+  box-shadow: var(--lift-1);
+}
+
+.search {
+  border-radius: var(--r-2);
+  border-color: var(--border);
+  background: var(--surface);
+  box-shadow: var(--ring), var(--lift-1);
+  min-height: 46px;
+}
+
+.search:focus-within {
+  border-color: color-mix(in srgb, var(--gold) 55%, transparent);
+  box-shadow: var(--ring-accent), var(--lift-1);
+}
+
+.search input {
+  min-height: 42px;
+}
+
+.pill {
+  border-radius: var(--r-1);
+  border-color: var(--border);
+  letter-spacing: 0.06em;
+}
+
+.icon-button {
+  width: 44px;
+  height: 44px;
+  border-radius: var(--r-2);
+}
+
+/* ------------------------------------------------------------------ *
+ * 6. Inventory: showcase, thumbnails, catalog rows, price, modal.
+ * ------------------------------------------------------------------ */
+.skin-showcase {
+  border-radius: var(--r-3);
+  border-color: var(--border);
+  box-shadow: var(--ring), var(--lift-2);
+  background: radial-gradient(ellipse at 75% 28%, color-mix(in srgb, var(--gold) 12%, transparent), transparent 62%), var(--surface);
+}
+
+.skin-showcase > img {
+  border-radius: var(--r-2);
+  box-shadow: var(--img-ring), var(--lift-2);
+}
+
+.skin-thumbnails {
+  gap: 8px;
+}
+
+.skin-thumbnails button {
+  border-radius: var(--r-2);
+  border-color: var(--border);
+  overflow: hidden;
+  box-shadow: var(--ring);
+}
+
+.skin-thumbnails button.active {
+  border-color: color-mix(in srgb, var(--gold) 65%, transparent);
+  box-shadow: var(--ring-accent), var(--lift-1);
+}
+
+.skin-thumbnails img {
+  box-shadow: var(--img-ring);
+}
+
+.catalog-row {
+  border-radius: var(--r-2);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  box-shadow: var(--ring), var(--lift-1);
+  min-height: 64px;
+}
+
+.catalog-row img {
+  border-radius: var(--r-1);
+  box-shadow: var(--img-ring);
+}
+
+.price-panel {
+  border-radius: var(--r-3);
+  border-color: var(--border);
+}
+
+.modal-backdrop {
+  background: rgba(6, 10, 17, 0.72);
+  padding: 20px;
+}
+
+.modal {
+  border-radius: var(--r-5);
+  border-color: var(--border);
+  background: var(--surface);
+  box-shadow: var(--ring-strong), var(--lift-3);
+  padding: 22px;
+}
+
+.modal img {
+  border-radius: var(--r-3);
+  box-shadow: var(--img-ring), var(--lift-2);
+}
+
+.modal > .icon-button {
+  width: 44px;
+  height: 44px;
+}
+
+/* ------------------------------------------------------------------ *
+ * 7. Stats, profile, notifications, companion.
+ * ------------------------------------------------------------------ */
+.chart-panel {
+  border-radius: var(--r-3);
+}
+
+.stats-six {
+  gap: 8px;
+}
+
+.profile-card {
+  border-radius: var(--r-3);
+  border-top: 2px solid var(--gold);
+  box-shadow: var(--ring), var(--lift-2);
+  background: radial-gradient(ellipse at 50% 0, color-mix(in srgb, var(--gold) 12%, transparent), transparent 62%), var(--surface);
+}
+
+/* Data-driven text must wrap even mid font-swap: an unbroken long name or
+   title can never widen the page (long-content regression test). */
+.profile-card h2,
+.skin-showcase h2,
+.modal h2,
+.notice strong,
+.settings-row strong {
+  overflow-wrap: anywhere;
+}
+
+.profile-card .avatar {
+  box-shadow: var(--ring-strong), var(--lift-1);
+}
+
+.settings-row.panel {
+  border-radius: var(--r-3);
+}
+
+.settings-row input {
+  width: 22px;
+  height: 22px;
+  accent-color: var(--gold);
+}
+
+.faceit-logo {
+  box-shadow: var(--ring);
+  border-radius: var(--r-1);
+}
+
+.notice {
+  border-radius: var(--r-3);
+  border-color: var(--border);
+  background: var(--surface);
+  box-shadow: var(--ring), var(--lift-1);
+  text-align: left;
+}
+
+.notice.unread {
+  border-color: color-mix(in srgb, var(--gold) 45%, transparent);
+  background: color-mix(in srgb, var(--gold) 7%, var(--surface));
+  box-shadow: var(--ring-accent), var(--lift-1);
+}
+
+.companion-status {
+  border-radius: var(--r-3);
+}
+
+.match-hero {
+  border-radius: var(--r-3);
+  box-shadow: var(--ring), var(--lift-2);
+  overflow: hidden;
+}
+
+.match-hero .scoreboard {
+  border-radius: var(--r-2);
+}
+
+/* ------------------------------------------------------------------ *
+ * 8. States: skeleton, errors, empties, splash, sign-in, toast.
+ * ------------------------------------------------------------------ */
+.skeleton {
+  border-radius: var(--r-3);
+  border: 1px solid var(--border);
+  box-shadow: var(--ring);
+}
+
+.panel.error {
+  border-color: color-mix(in srgb, #e06c5d 45%, transparent);
+  box-shadow: var(--ring), var(--lift-1);
+}
+
+.empty {
+  border-radius: var(--r-2);
+}
+
+.faceit-empty {
+  border-radius: var(--r-3);
+  border-color: color-mix(in srgb, var(--gold) 26%, transparent);
+}
+
+.login-error {
+  border-radius: var(--r-2);
+  border-color: color-mix(in srgb, #e06c5d 50%, transparent);
+}
+
+.steam-button {
+  min-height: 52px;
+  border-radius: var(--r-2);
+  box-shadow: var(--ring-strong), var(--lift-2);
+}
+
+.steam-button:active {
+  transform: scale(0.97);
+}
+
+.session-error {
+  border-radius: var(--r-4);
+  box-shadow: var(--ring-strong), var(--lift-3);
+}
+
+.toast {
+  border-radius: var(--r-3);
+  border-color: var(--border);
+  background: var(--panel);
+  box-shadow: var(--ring-strong), var(--lift-3);
+}
+
+/* .brand-splash stays on main.css's fixed dark backdrop: its labels use
+   hardcoded light-on-dark colors, so a theme-aware background here would
+   regress contrast in the light theme. */
+
+.login-screen {
+  background: radial-gradient(ellipse 100% 52% at 50% 26%, #223146 0%, #121c2c 45%, var(--bg) 100%);
+}
+
+/* ------------------------------------------------------------------ *
+ * 9. Motion: entrance choreography and modal pop. Transform/opacity
+ *    only, under 300ms, entirely off under reduced motion (the shared
+ *    reduced-motion guards in tactical.css keep .rank-ring static).
+ * ------------------------------------------------------------------ */
+@keyframes rd-rise {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes rd-fade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes rd-pop {
+  from {
+    opacity: 0;
+    transform: scale(0.95);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes rd-toast {
+  from {
+    opacity: 0;
+    transform: translateX(-50%) translateY(12px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(-50%) translateY(0) scale(1);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  /* Entrances run on leaf items only (emil): an animated element never
+     wraps other animated elements, so transforms never compound. Panels
+     holding stat cards defer to their cards. main.css's legacy `.dashboard`
+     content-rise choreography is superseded here (same specificity, later
+     sheet) so one system owns entrance motion everywhere. */
+  .player-intro,
+  .stat-card,
+  .match-row,
+  .catalog-row,
+  .catalog-promo,
+  .companion-callout,
+  .segmented,
+  .search,
+  .skin-showcase,
+  .match-hero,
+  .panel:not(:has(.stat-card)) {
+    animation: rd-rise var(--d-3) var(--e-out) both;
+    animation-delay: 0ms;
+  }
+
+  .dashboard .stat-grid .stat-card:nth-child(n),
+  .dashboard .match-row:nth-child(n) {
+    animation: rd-rise var(--d-3) var(--e-out) both;
+    animation-delay: 0ms;
+  }
+
+  /* Small stagger across list rows (emil: 30–80ms steps, capped) */
+  .match-row:nth-child(2),
+  .catalog-row:nth-child(2),
+  .dashboard .stat-grid .stat-card:nth-child(2),
+  .dashboard .match-row:nth-child(2) {
+    animation-delay: 35ms;
+  }
+
+  .match-row:nth-child(3),
+  .catalog-row:nth-child(3),
+  .dashboard .stat-grid .stat-card:nth-child(3),
+  .dashboard .match-row:nth-child(3) {
+    animation-delay: 70ms;
+  }
+
+  .match-row:nth-child(4),
+  .catalog-row:nth-child(4) {
+    animation-delay: 105ms;
+  }
+
+  .match-row:nth-child(5),
+  .catalog-row:nth-child(5) {
+    animation-delay: 140ms;
+  }
+
+  .match-row:nth-child(n + 6),
+  .catalog-row:nth-child(n + 6) {
+    animation-delay: 175ms;
+  }
+
+  /* Modals stay centered (emil): scale+opacity, never a slide.
+     The backdrop fades only — tests read its fixed bounds at once. */
+  .modal-backdrop {
+    animation: rd-fade var(--d-2) var(--e-out) both;
+  }
+
+  .modal {
+    animation: rd-pop var(--d-2) var(--e-out) both;
+  }
+
+  .toast {
+    animation: rd-toast var(--d-2) var(--e-out) both;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  /* main.css ships a blanket `* { animation/transition: none !important }`
+     guard under reduce; these selectors restate it for the redesign layer so
+     the contract survives any future change to that guard. */
+  .modal-backdrop,
+  .modal,
+  .toast,
+  .player-intro,
+  .stat-card,
+  .match-row,
+  .catalog-row,
+  .catalog-promo,
+  .companion-callout,
+  .segmented,
+  .search,
+  .skin-showcase,
+  .match-hero,
+  .panel:not(:has(.stat-card)),
+  .dashboard .stat-grid .stat-card:nth-child(n),
+  .dashboard .match-row:nth-child(n) {
+    animation: none;
+  }
+
+  .button:active,
+  .icon-button:active,
+  .segmented button:active,
+  .catalog-row:active,
+  .match-row:active,
+  .notice:active,
+  .settings-row.panel:active,
+  .companion-callout:active,
+  .catalog-promo:active,
+  .skin-thumbnails button:active,
+  .steam-button:active {
+    transform: none;
+  }
+
+  .bottom-nav .nav-indicator,
+  .button,
+  .icon-button,
+  .segmented button,
+  .catalog-row,
+  .match-row,
+  .notice,
+  .settings-row.panel,
+  .companion-callout,
+  .catalog-promo,
+  .skin-thumbnails button,
+  .bottom-nav a,
+  .rank-link {
+    transition: none;
+  }
+}
+
+/* ------------------------------------------------------------------ *
+ * 10. Small screens: keep the 320px floor clean (no overflow 320–430).
+ * ------------------------------------------------------------------ */
+@media (max-width: 355px) {
+  .dashboard-metrics .stat-card {
+    padding: 11px 10px;
+    min-height: 96px;
+  }
+
+  .catalog-promo img {
+    width: 58%;
+    right: -19%;
+  }
+
+  .bottom-nav a {
+    gap: 3px;
+  }
+}
