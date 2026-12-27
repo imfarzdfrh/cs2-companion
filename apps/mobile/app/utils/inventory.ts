@@ -261,9 +261,17 @@ export interface InventoryFailure {
 }
 
 const FAILURES: Readonly<Record<string, [title: string, text: string]>> = {
+  provider_disabled: [
+    'Inventory is turned off on this server',
+    'The owner has not authorized inventory retrieval here, so no inventory can be shown. Ask the server owner to enable it.',
+  ],
   inventory_private: [
     'Steam didn’t share your inventory',
     'It is most likely not set to Public in your Steam privacy settings.',
+  ],
+  inventory_refused_unknown: [
+    'Steam refused the request',
+    'Steam did not say why. This is usually temporary — try again later.',
   ],
   steam_rate_limited: [
     'Steam is limiting requests',
@@ -272,6 +280,14 @@ const FAILURES: Readonly<Record<string, [title: string, text: string]>> = {
   steam_unavailable: ['Steam is not available', 'Steam’s inventory service is not answering right now.'],
   steam_timeout: ['Steam is too slow', 'Steam did not answer in time.'],
   steam_invalid_response: ['Steam sent an unreadable answer', 'This is usually temporary.'],
+  steam_payload_too_large: [
+    'Steam sent an oversized answer',
+    'One page of the inventory was too large to accept, so it was skipped. Refresh to try again.',
+  ],
+  daily_budget_exhausted: [
+    'The daily request budget is used up',
+    'This server reads inventories within a self-set daily ceiling to stay polite to Steam. It resets at midnight UTC.',
+  ],
   inventory_incomplete: [
     'Steam sent only part of your inventory',
     'The last complete version is shown instead.',
@@ -286,6 +302,52 @@ export function describeFailure(code: string): InventoryFailure {
   const known = Object.hasOwn(FAILURES, code) ? code : 'unknown'
   const [title, text] = FAILURES[known]!
   return { code: known, title, text }
+}
+
+/** Reasons where this server itself capped a complete upstream inventory. */
+const CAP_REASONS = new Set(['item_limit', 'page_limit'])
+
+export interface InventoryCaveat {
+  kind: 'truncated' | 'partial' | 'hidden'
+  title: string
+  text: string
+}
+
+/**
+ * Why the list may not be everything Steam has, in the owner's words:
+ * a deliberate cap of this server (truncated), a stoppage Steam caused
+ * (partial), or items Steam counts but does not list publicly (hidden).
+ */
+export function describeCaveat(data: {
+  status: 'complete' | 'partial'
+  partialReason: string | null
+  reportedCount: number | null
+  hiddenCount: number
+  summary: { uniqueAssets: number }
+}): InventoryCaveat | null {
+  if (data.status !== 'partial') {
+    return data.hiddenCount
+      ? {
+          kind: 'hidden',
+          title: `${data.hiddenCount} ${data.hiddenCount === 1 ? 'item is' : 'items are'} not listed`,
+          text: 'Steam’s own count is higher than the list it sent: it keeps unlisted items out of the public view entirely.',
+        }
+      : null
+  }
+  const arrived = data.summary.uniqueAssets
+  const of = data.reportedCount ? ` of ${data.reportedCount.toLocaleString('en')}` : ''
+  if (data.partialReason && CAP_REASONS.has(data.partialReason)) {
+    return {
+      kind: 'truncated',
+      title: 'Capped at this server’s limit',
+      text: `Your full inventory is larger than this server lists: ${arrived.toLocaleString('en')}${of} items arrived. Everything beyond the cap stays out of the list, and Steam’s own total is unchanged.`,
+    }
+  }
+  return {
+    kind: 'partial',
+    title: 'This list is incomplete',
+    text: `Not every page could be read: ${arrived.toLocaleString('en')}${of} items arrived. Refresh to try again.`,
+  }
 }
 
 export function formatAgo(from: number, now: number): string {

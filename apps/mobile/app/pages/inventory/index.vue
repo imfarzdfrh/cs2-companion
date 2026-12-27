@@ -1,9 +1,18 @@
 <script setup lang="ts">
-import { ChevronRight, RefreshCw, Search, SlidersHorizontal } from 'lucide-vue-next'
+import {
+  ChevronDown,
+  ChevronRight,
+  LayoutGrid,
+  List,
+  RefreshCw,
+  Search,
+  SlidersHorizontal,
+} from 'lucide-vue-next'
 import {
   SORTS,
   activeFilterCount,
   defaultFilters,
+  describeCaveat,
   filterEntries,
   filterOptions,
   formatAgo,
@@ -15,16 +24,28 @@ import {
 } from '../../utils/inventory'
 
 const PAGE = 60
+// Collapsed chip row: the first chips plus an operable "+n" disclosure, so
+// every category stays reachable without a clipped horizontal strip (U-1).
+const CHIP_LIMIT = 7
+const DEBOUNCE = 250
+
 const store = useInventory()
 const filters = ref(defaultFilters())
 const filtersOpen = ref(false)
+const chipsOpen = ref(false)
+const view = ref<'grid' | 'list'>('grid')
 const selected = shallowRef<InventoryEntry | null>(null)
 const shown = ref(PAGE)
 const now = ref(Date.now())
 const sentinel = ref<HTMLElement | null>(null)
+const searchTerm = ref('')
 
 const entries = computed(() => stackItems(store.data?.items ?? []))
 const chips = computed(() => groupChips(entries.value))
+const hiddenChips = computed(() => Math.max(0, chips.value.length - CHIP_LIMIT))
+const shownChips = computed(() =>
+  chipsOpen.value || !hiddenChips.value ? chips.value : chips.value.slice(0, CHIP_LIMIT)
+)
 const options = computed(() => filterOptions(entries.value))
 const results = computed(() =>
   sortEntries(filterEntries(entries.value, filters.value), filters.value.sort)
@@ -37,6 +58,7 @@ const filtering = computed(
 )
 
 const summary = computed(() => store.data?.summary)
+const caveat = computed(() => (store.data ? describeCaveat(store.data) : null))
 const syncedAgo = computed(() =>
   store.data ? formatAgo(Date.parse(store.data.syncedAt), now.value) : ''
 )
@@ -44,23 +66,39 @@ const wait = computed(() => {
   const seconds = (store.refreshAt - now.value) / 1000
   return seconds > 0 ? formatWait(seconds) : ''
 })
+const providerOff = computed(() => store.failure?.code === 'provider_disabled')
 const status = computed(() => {
   if (store.loading) return { text: store.data ? 'Updating' : 'Loading', tone: '' }
   if (store.failure) return { text: store.data ? 'Not updated' : 'Unavailable', tone: 'warn' }
   if (store.data?.status === 'partial') return { text: 'Incomplete', tone: 'warn' }
+  if (store.data?.stale) return { text: 'Refresh due', tone: 'warn' }
   return { text: 'Up to date', tone: 'good' }
 })
 
 function clearFilters() {
   filters.value = { ...defaultFilters(), sort: filters.value.sort }
+  searchTerm.value = ''
 }
 
 watch(filters, () => (shown.value = PAGE))
-// Another account or a sign-out must not leave an item of the old one open.
-watch(() => store.data?.steamId, () => {
-  selected.value = null
-  filters.value = defaultFilters()
+// Typed keys wait a beat before the list re-filters, so phones stay smooth.
+let debounceTimer: ReturnType<typeof setTimeout> | undefined
+watch(searchTerm, (value) => {
+  clearTimeout(debounceTimer)
+  debounceTimer = setTimeout(() => {
+    filters.value = { ...filters.value, query: value }
+  }, DEBOUNCE)
 })
+onUnmounted(() => clearTimeout(debounceTimer))
+// Another account or a sign-out must not leave an item of the old one open.
+watch(
+  () => store.data?.steamId,
+  () => {
+    selected.value = null
+    filters.value = defaultFilters()
+    searchTerm.value = ''
+  }
+)
 
 let clock: ReturnType<typeof setInterval> | undefined
 let observer: IntersectionObserver | undefined
@@ -97,16 +135,18 @@ onUnmounted(() => {
       <div>
         <h1>Inventory</h1>
         <p v-if="summary">
-          <b>{{ summary.totalQuantity }}</b> {{ summary.totalQuantity === 1 ? 'item' : 'items' }}
+          <b>{{ summary.totalQuantity.toLocaleString('en') }}</b>
+          {{ summary.totalQuantity === 1 ? 'item' : 'items' }}
           <template v-if="summary.uniqueAssets !== summary.totalQuantity">
-            in {{ summary.uniqueAssets }} assets
+            in {{ summary.uniqueAssets.toLocaleString('en') }} assets
           </template>
           · Synced {{ syncedAgo }}
         </p>
         <p v-else>Your CS2 items from Steam</p>
       </div>
-      <span class="inventory-status" :class="status.tone" role="status">{{ status.text }}</span>
+      <span class="inventory-status" :class="status.tone">{{ status.text }}</span>
       <button
+        v-if="!providerOff"
         type="button"
         class="icon-button"
         aria-label="Refresh inventory"
@@ -118,7 +158,7 @@ onUnmounted(() => {
       </button>
     </header>
 
-    <p v-if="store.slow" class="inventory-note" role="status">
+    <p v-if="store.slow" class="inventory-note">
       Steam is answering slowly. This can take up to a minute.
     </p>
 
@@ -131,27 +171,30 @@ onUnmounted(() => {
         @retry="store.refresh()"
       />
       <div v-else class="inventory-grid" role="status" aria-label="Loading your Steam inventory">
-        <div v-for="n in 8" :key="n" class="inventory-card inventory-skeleton" aria-hidden="true">
-          <span /><i /><i />
+        <div v-for="n in 8" :key="n" class="inventory-card inventory-skeleton is-grid" aria-hidden="true">
+          <span class="inventory-card-image"><span class="inventory-card-stage" /><i /></span>
+          <span class="inventory-card-copy"><i /><i /></span>
         </div>
       </div>
     </template>
 
     <template v-else>
-      <p v-if="store.failure" class="inventory-note warn" role="status">
+      <p v-if="store.failure" class="inventory-note warn">
         <b>{{ store.failure.title }}.</b> {{ store.failure.text }} You see your items from
         {{ syncedAgo }}.<template v-if="wait"> Next try in {{ wait }}.</template>
       </p>
-      <p v-if="store.data.status === 'partial'" class="inventory-note warn" role="status">
-        <b>This list is incomplete.</b> Not every page could be read<template
-          v-if="store.data.reportedCount"
-          >: {{ store.data.summary.uniqueAssets }} of
-          {{ store.data.reportedCount }} items arrived</template
-        >. Refresh to try again.
-      </p>
-      <p v-else-if="store.data.hiddenCount" class="inventory-note">
-        Steam’s own count is {{ store.data.hiddenCount }} higher than the list it sent.
-      </p>
+      <div v-if="caveat" class="inventory-caveat" :class="caveat.kind">
+        <b>{{ caveat.title }}.</b> {{ caveat.text }}
+        <button
+          v-if="caveat.kind === 'partial'"
+          type="button"
+          class="inventory-caveat-retry"
+          :disabled="store.loading || !!wait"
+          @click="store.refresh()"
+        >
+          Refresh to try again
+        </button>
+      </div>
 
       <div v-if="!entries.length && store.data.status === 'complete'" class="panel empty">
         <h2>No CS2 items</h2>
@@ -160,26 +203,36 @@ onUnmounted(() => {
       <template v-else>
         <div class="inventory-chips" role="group" aria-label="Item category">
           <button
-            v-for="chip in chips"
+            v-for="chip in shownChips"
             :key="chip.id"
             type="button"
             :aria-pressed="filters.group === chip.id"
             :disabled="!chip.count && filters.group !== chip.id"
             @click="filters = { ...filters, group: chip.id }"
           >
-            {{ chip.label }} <span>{{ chip.count }}</span>
+            {{ chip.label }} <span>{{ chip.count.toLocaleString('en') }}</span>
+          </button>
+          <button
+            v-if="hiddenChips"
+            type="button"
+            class="inventory-chips-more"
+            :aria-expanded="chipsOpen"
+            @click="chipsOpen = !chipsOpen"
+          >
+            {{ chipsOpen ? 'Fewer' : `+${hiddenChips} more` }}
+            <component :is="chipsOpen ? ChevronDown : ChevronRight" :size="15" aria-hidden="true" />
           </button>
         </div>
         <div class="inventory-tools">
           <label class="search">
             <Search :size="18" aria-hidden="true" />
             <input
-              :value="filters.query"
+              :value="searchTerm"
               type="search"
               aria-label="Search inventory"
               placeholder="Search your items"
               autocomplete="off"
-              @input="filters = { ...filters, query: ($event.target as HTMLInputElement).value }"
+              @input="searchTerm = ($event.target as HTMLInputElement).value"
             />
           </label>
           <button
@@ -196,24 +249,56 @@ onUnmounted(() => {
         <InventoryFilterPanel v-show="filtersOpen" v-model="filters" v-bind="options" />
         <div class="inventory-results">
           <p role="status">
-            {{ resultCount }} {{ resultCount === 1 ? 'item' : 'items' }}
-            <button v-if="filtering && results.length" type="button" @click="clearFilters">
-              Clear filters
-            </button>
+            {{ resultCount.toLocaleString('en') }} {{ resultCount === 1 ? 'item' : 'items' }}
+            <template v-if="filtering && results.length">
+              <button type="button" @click="clearFilters">Clear filters</button>
+            </template>
+            <template v-else-if="store.data.truncated">
+              · first {{ results.length.toLocaleString('en') }} of your items
+            </template>
           </p>
+          <span class="inventory-view" role="group" aria-label="Layout">
+            <button
+              type="button"
+              :aria-pressed="view === 'grid'"
+              :aria-label="view === 'grid' ? 'Grid layout, active' : 'Grid layout'"
+              :title="view === 'grid' ? 'Grid layout, active' : 'Grid layout'"
+              @click="view = 'grid'"
+            >
+              <LayoutGrid :size="18" aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              :aria-pressed="view === 'list'"
+              :aria-label="view === 'list' ? 'List layout, active' : 'List layout'"
+              :title="view === 'list' ? 'List layout, active' : 'List layout'"
+              @click="view = 'list'"
+            >
+              <List :size="18" aria-hidden="true" />
+            </button>
+          </span>
           <select v-model="filters.sort" aria-label="Sort items" @change="shown = PAGE">
             <option v-for="sort in SORTS" :key="sort.id" :value="sort.id">{{ sort.label }}</option>
           </select>
         </div>
 
-        <ul v-if="results.length" class="inventory-grid">
-          <li v-for="entry in visible" :key="entry.key">
-            <InventoryCard :entry="entry" @open="selected = entry" />
+        <ul v-if="results.length" class="inventory-grid" :class="`is-${view}`">
+          <li
+            v-for="(entry, index) in visible"
+            :key="entry.key"
+            :style="{ '--i': Math.min(index, 9) }"
+          >
+            <InventoryCard :entry="entry" :view="view" @open="selected = entry" />
           </li>
         </ul>
         <div v-else class="panel empty">
           <h2>No matching items</h2>
           <p>Nothing in your inventory matches this search and these filters.</p>
+          <ul class="inventory-hints">
+            <li>Try a shorter part of the name.</li>
+            <li>Check the category chips above the search field.</li>
+            <li>Clear the filters to see everything again.</li>
+          </ul>
           <button type="button" class="button secondary" @click="clearFilters">Clear filters</button>
         </div>
         <button
@@ -228,7 +313,7 @@ onUnmounted(() => {
       </template>
       <p class="fine-print">
         Steam doesn’t list items inside storage units or items under trade protection, so they are
-        missing here.
+        missing here. Attributes in the details come from Steam only; this app adds nothing.
       </p>
     </template>
 

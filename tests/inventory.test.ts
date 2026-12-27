@@ -104,6 +104,10 @@ test('only complete Steam links reach an href or src', () => {
 test('every failure has its own text and unknown codes fall back', () => {
   assert.match(describeFailure('inventory_private').text, /privacy/)
   assert.match(describeFailure('steam_rate_limited').title, /limiting/)
+  assert.match(describeFailure('provider_disabled').title, /turned off/)
+  assert.match(describeFailure('inventory_refused_unknown').title, /refused/)
+  assert.match(describeFailure('steam_payload_too_large').title, /oversized/)
+  assert.match(describeFailure('daily_budget_exhausted').title, /budget/)
   assert.equal(describeFailure('__proto__').code, 'unknown')
 })
 

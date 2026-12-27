@@ -129,6 +129,7 @@ export function inventoryBody(items: InventoryItem[], extra: Partial<Inventory> 
     steamId: '76561198000000001',
     status: 'complete',
     partialReason: null,
+    truncated: false,
     stale: false,
     syncedAt: new Date().toISOString(),
     refreshAvailableIn: 0,

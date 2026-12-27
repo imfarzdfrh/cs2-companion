@@ -17,6 +17,7 @@ const market = computed(() => safeSteamUrl(item.value.marketUrl, 'market'))
 const inspect = computed(() => safeInspectLink(item.value.inspectLink))
 
 const yesNo = (value: boolean | null) => (value === null ? null : value ? 'Yes' : 'No')
+// Only what Steam actually reported becomes a row: a missing value stays out.
 const facts = computed(() => {
   const { value } = item
   const rows: [label: string, value: string | number | null][] = [
@@ -40,6 +41,15 @@ const facts = computed(() => {
   return rows.filter((row): row is [string, string | number] => row[1] !== null)
 })
 const tags = computed(() => item.value.tags.filter((tag) => tag.name))
+// Steam-reported float/pattern data, for the premium wear strip.
+const wear = computed(() =>
+  item.value.wearRating === null
+    ? null
+    : {
+        value: item.value.wearRating,
+        percent: Math.min(100, Math.round(item.value.wearRating * 1000) / 10),
+      }
+)
 
 onMounted(() => {
   dialog.value?.showModal()
@@ -65,7 +75,21 @@ onUnmounted(() => {
           <X :size="20" />
         </button>
       </header>
-      <InventoryImage :src="item.imageUrlLarge ?? item.imageUrl" :alt="item.name ?? ''" eager />
+      <div class="inventory-sheet-stage">
+        <InventoryImage :src="item.imageUrlLarge ?? item.imageUrl" :alt="item.name ?? ''" eager />
+        <span v-if="item.statTrak || item.souvenir" class="inventory-badges">
+          <b v-if="item.statTrak" class="stattrak">StatTrak™</b>
+          <b v-if="item.souvenir" class="souvenir">Souvenir</b>
+        </span>
+        <b v-if="entry.quantity > 1" class="inventory-quantity">×{{ entry.quantity }}</b>
+      </div>
+      <p class="inventory-sheet-rarity">
+        <span aria-hidden="true" />
+        {{ item.rarity ?? CATEGORY_LABELS[item.category] }} · verified from Steam
+      </p>
+      <div v-if="wear" class="inventory-wear" aria-hidden="true">
+        <span :style="{ inlineSize: `${wear.percent}%` }" />
+      </div>
       <p v-if="item.name === null" class="inventory-note">
         Steam lists this item but sent no description for it. A refresh may fix this.
       </p>

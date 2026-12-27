@@ -120,6 +120,8 @@ export interface Inventory {
   steamId: string
   status: 'complete' | 'partial'
   partialReason: string | null
+  /** True when this server capped a complete upstream inventory on purpose. */
+  truncated: boolean
   stale: boolean
   syncedAt: string
   refreshAvailableIn: number

@@ -53,7 +53,9 @@ test('skeletons turn into the real items with counts, badges and fallbacks', asy
   await expect(chip(page, 'All')).toContainText('8')
   await expect(chip(page, 'Weapons')).toContainText('3')
   await expect(chip(page, 'Knives')).toBeDisabled()
-  await expect(cards(page).filter({ hasText: 'Fracture Case' })).toContainText('Quantity 3')
+  await expect(
+    cards(page).filter({ hasText: 'Fracture Case' }).locator('.inventory-quantity')
+  ).toContainText('3')
   await expect(cards(page).filter({ hasText: 'Printstream' })).toContainText('StatTrak™')
   await expect(cards(page).filter({ hasText: 'Asiimov' }).locator('.souvenir')).toBeVisible()
   await expect(cards(page).filter({ hasText: 'Unknown item' })).toBeVisible()
@@ -112,7 +114,8 @@ test('details are a keyboard-friendly dialog with safe links and text', async ({
   await expect(dialog).toContainText('Pattern template')
   expect(await dialog.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0)
   const image = await dialog.locator('.inventory-image').boundingBox()
-  expect(image!.width / image!.height).toBeCloseTo(4 / 3, 1)
+  expect(image!.width / image!.height).toBeCloseTo(16 / 10, 1)
+  await expect(dialog.locator('.inventory-wear')).toBeVisible()
   await expect(dialog.getByRole('link', { name: 'Steam Market' })).toHaveAttribute(
     'href',
     /^https:\/\/steamcommunity\.com\/market\/listings\/730\//
@@ -215,11 +218,28 @@ test('incomplete and unlisted items are disclosed', async ({ page }) => {
   )
   await page.goto('/inventory')
   await expect(page.locator('.inventory-status')).toHaveText('Incomplete')
-  await expect(page.locator('.inventory-note.warn')).toContainText('1 of 40 items arrived')
+  await expect(page.locator('.inventory-caveat.partial')).toContainText('1 of 40 items arrived')
+  await expect(page.locator('.inventory-caveat.partial')).toContainText('This list is incomplete')
+
+  // A server-side cap is told apart from a stoppage Steam caused.
+  await serve(
+    page,
+    inventoryBody([inventoryItem(1)], {
+      status: 'partial',
+      partialReason: 'item_limit',
+      truncated: true,
+      reportedCount: 40,
+    })
+  )
+  await page.reload()
+  await expect(page.locator('.inventory-caveat.truncated')).toContainText(
+    'Capped at this server’s limit'
+  )
+  await expect(page.locator('.inventory-caveat.truncated')).toContainText('1 of 40 items arrived')
 
   await serve(page, inventoryBody([inventoryItem(1)], { reportedCount: 4, hiddenCount: 3 }))
   await page.reload()
-  await expect(page.locator('.inventory-note')).toContainText('3 higher')
+  await expect(page.locator('.inventory-caveat.hidden')).toContainText('3 items are not listed')
 })
 
 test('an empty inventory is a success, not an error', async ({ page }) => {
@@ -244,10 +264,57 @@ test('a private inventory explains why and how, then recovers', async ({ page })
   await expect(cards(page)).toHaveCount(6)
 })
 
+test('a disabled provider is a configuration state, not a retryable error', async ({ page }) => {
+  await serve(page, { status: 503, code: 'provider_disabled' })
+  await page.goto('/inventory')
+  await expect(page.getByRole('heading', { name: 'Inventory is turned off on this server' })).toBeVisible()
+  await expect(page.getByRole('alert')).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Try again' })).toHaveCount(0)
+  await expect(refreshButton(page)).toHaveCount(0)
+  await page.screenshot({ path: 'artifacts/inventory-provider-disabled.png', animations: 'disabled' })
+})
+
+test('overflow categories stay reachable behind the disclosure and list view works', async ({ page }) => {
+  const categories = [
+    'weapon', 'knife', 'glove', 'agent', 'sticker', 'case', 'capsule', 'key', 'music_kit',
+  ] as const
+  const items = categories.map((category, index) =>
+    inventoryItem(index + 1, {
+      category,
+      name: `Category Item ${index + 1}`,
+      marketHashName: `Category Item ${index + 1}`,
+    })
+  )
+  await serve(page, inventoryBody(items))
+  await page.goto('/inventory')
+  const group = page.getByRole('group', { name: 'Item category' })
+  // Collapsed: the first chips plus the disclosure; nothing is clipped away.
+  await expect(group.getByRole('button', { name: /more$/ })).toHaveCount(1)
+  await group.getByRole('button', { name: /more$/ }).click()
+  await expect(group.getByRole('button', { name: /Music Kits/ })).toBeVisible()
+  await group.getByRole('button', { name: /Music Kits/ }).click()
+  await expect(cards(page)).toHaveCount(1)
+  await expect(cards(page)).toContainText('Category Item 9')
+
+  await chip(page, 'All').click()
+  await expect(cards(page)).toHaveCount(9)
+  await page.getByRole('button', { name: 'List layout' }).click()
+  await expect(page.locator('.inventory-grid.is-list')).toBeVisible()
+  await expect(cards(page)).toHaveCount(9)
+  await expect(cards(page).first()).toHaveClass(/is-list/)
+  await page.screenshot({ path: 'artifacts/inventory-list.png', animations: 'disabled' })
+  await page.getByRole('button', { name: 'Grid layout' }).click()
+  await expect(page.locator('.inventory-grid.is-grid')).toBeVisible()
+})
+
+
 for (const [code, status, title] of [
   ['steam_unavailable', 503, 'Steam is not available'],
   ['steam_timeout', 503, 'Steam is too slow'],
   ['steam_invalid_response', 502, 'Steam sent an unreadable answer'],
+  ['inventory_refused_unknown', 503, 'Steam refused the request'],
+  ['steam_payload_too_large', 502, 'Steam sent an oversized answer'],
+  ['daily_budget_exhausted', 503, 'The daily request budget is used up'],
 ] as const) {
   test(`${code} has its own message and a retry`, async ({ page }) => {
     await serve(page, { status, code }, inventoryBody([inventoryItem(1)]))
@@ -347,7 +414,7 @@ test('thousands of items load in steps and stay searchable', async ({ page }) =>
   )
   await serve(page, inventoryBody(many))
   await page.goto('/inventory')
-  await expect(page.locator('.inventory-results')).toContainText('3000 items')
+  await expect(page.locator('.inventory-results')).toContainText('3,000 items')
   const first = await cards(page).count()
   expect(first).toBeLessThanOrEqual(180)
   await cards(page).last().scrollIntoViewIfNeeded()
@@ -393,7 +460,7 @@ test('reduced motion stops the animations', async ({ page }) => {
   await page.goto('/inventory')
   const names = () =>
     page.evaluate(() =>
-      ['.inventory-skeleton > span', '.inventory-spin', '.inventory-sheet']
+      ['.inventory-skeleton i', '.inventory-spin', '.inventory-sheet', '.inventory-grid li']
         .map((selector) => document.querySelector(selector))
         .filter((element) => element !== null)
         .map((element) => getComputedStyle(element).animationName)
@@ -402,5 +469,5 @@ test('reduced motion stops the animations', async ({ page }) => {
   expect(await names()).toEqual(['none', 'none'])
   gate.resolve(inventoryBody(mixedItems))
   await cards(page).first().click()
-  expect(await names()).toEqual(['none'])
+  expect(await names()).toEqual(['none', 'none'])
 })
