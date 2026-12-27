@@ -48,7 +48,6 @@ def authorized_provider(monkeypatch):
     monkeypatch.setattr(settings, "steam_inventory_provider_enabled", True, raising=False)
     monkeypatch.setattr(settings, "steam_inventory_provider_authorized", True, raising=False)
     monkeypatch.setattr(settings, "steam_inventory_max_workers", 1, raising=False)
-    monkeypatch.setattr(settings, "steam_inventory_require_single_worker", True, raising=False)
 
 
 class Clock:
@@ -312,7 +311,9 @@ async def test_rate_limit_stops_all_requests_and_backs_off():
 
 @pytest.mark.parametrize(
     "header,expected",
-    [("600", 600), ("5", 120), ("nan", 120), ("-4", 120), ("junk", 120), ("999999", 1800)],
+    # Phase 02.1: a valid provider-requested deadline is honoured as-is,
+    # never shortened to the backoff cap (asking early extends Steam's block).
+    [("600", 600), ("5", 120), ("nan", 120), ("-4", 120), ("junk", 120), ("999999", 999999)],
 )
 async def test_retry_after_header(header, expected):
     error, _, _ = await failure(lambda r, n: httpx.Response(429, headers={"Retry-After": header}))
@@ -1031,3 +1032,437 @@ def test_large_inventory_memory_and_response_size():
     body = response.model_dump_json().encode()
     assert len(body) < settings.steam_inventory_cache_max_bytes  # raw response bound
     assert len(gzip.compress(body, 5)) < 1_000_000  # what a phone actually downloads
+
+
+# --- Phase 02.1 independent-review regressions -------------------------------
+# Every test below was written against the reviewed HEAD (8a29221) first and
+# observed failing (or, where noted, passing) before the fixes landed.
+
+
+class _SlowTransport(httpx.AsyncBaseTransport):
+    """Answers after a real delay so concurrent callers truly overlap."""
+
+    def __init__(self, handler, delay=0.05, clock=None):
+        self.handler = handler
+        self.delay = delay
+        self.clock = clock
+        self.starts = []
+        self.requests = []
+
+    async def handle_async_request(self, request):
+        self.requests.append(request)
+        import time as _time
+
+        self.starts.append(_time.monotonic())
+        await asyncio.sleep(self.delay)
+        return self.handler(request)
+
+
+def _sliced_handler(total):
+    """Steam-shaped paging over ``total`` synthetic assets (class 1)."""
+
+    def handler(request, count):
+        params = request.url.params
+        start = int(params.get("start_assetid", "1")) - 1
+        size = int(params.get("count", "2000"))
+        ids = list(range(start + 1, min(total, start + size) + 1))
+        more = start + len(ids) < total
+        return page(
+            [asset(i, 1) for i in ids],
+            [AK],
+            cursor=ids[-1] if more and ids else None,
+            total=total,
+        )
+
+    return handler
+
+
+async def test_daily_budget_reservation_is_atomic_under_concurrency(monkeypatch):
+    """Phase 02.1: simultaneous fetches cannot all pass the budget check."""
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "steam_inventory_daily_request_budget", 1, raising=False)
+    monkeypatch.setattr(settings, "steam_inventory_min_fetch_interval", 0.0, raising=False)
+    clock = Clock()
+    transport = _SlowTransport(lambda r: page([asset(10, 1)], [AK]))
+    client = SteamInventoryClient(transport, clock, clock.sleep)
+    results = await asyncio.gather(
+        client.fetch(ALICE), client.fetch(BOB), client.fetch("76561198000000002"),
+        return_exceptions=True,
+    )
+    assert len(transport.requests) == 1  # exactly one request left the process
+    codes = sorted(
+        r.code if isinstance(r, InventoryError) else "ok" for r in results
+    )
+    assert codes == ["daily_budget_exhausted", "daily_budget_exhausted", "ok"]
+
+
+async def test_timed_out_attempt_counts_toward_daily_budget(monkeypatch):
+    """Phase 02.1: a timeout is an outbound attempt and spends budget."""
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "steam_inventory_daily_request_budget", 1, raising=False)
+    service, calls, _ = make(lambda r, n: httpx.TimeoutException("slow"))
+    with pytest.raises(InventoryError) as error:
+        await service.get(ALICE)
+    assert error.value.code == "daily_budget_exhausted"
+    assert len(calls) == 1
+    assert service.client.requests_today() == 1
+
+
+async def test_transport_failure_counts_toward_daily_budget(monkeypatch):
+    """Phase 02.1: transport failures spend budget exactly like timeouts."""
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "steam_inventory_daily_request_budget", 1, raising=False)
+    service, calls, _ = make(lambda r, n: httpx.ConnectError("refused"))
+    with pytest.raises(InventoryError) as error:
+        await service.get(ALICE)
+    assert error.value.code == "daily_budget_exhausted"
+    assert len(calls) == 1
+    assert service.client.requests_today() == 1
+
+
+async def test_concurrent_fetches_are_paced_from_the_first_request(monkeypatch):
+    """Phase 02.1: pacing slots are reserved, so starters cannot bunch up.
+
+    Real clock, short interval: reservation+sleep guarantees the gaps;
+    the old lock-around-sleep design let simultaneous starters send
+    back-to-back (gaps near zero here).
+    """
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "steam_inventory_min_fetch_interval", 0.25, raising=False)
+    transport = _SlowTransport(lambda r: page([asset(10, 1)], [AK]), delay=0.05)
+    client = SteamInventoryClient(transport)
+    await asyncio.gather(
+        client.fetch(ALICE), client.fetch(BOB), client.fetch("76561198000000002")
+    )
+    assert len(transport.requests) == 3
+    starts = sorted(transport.starts)
+    assert starts[1] - starts[0] >= 0.2
+    assert starts[2] - starts[1] >= 0.2
+
+
+async def test_cooldown_is_rechecked_before_every_outbound_attempt(monkeypatch):
+    """Phase 02.1: a 429 during another fetch's pacing wait stops this send."""
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "steam_inventory_min_fetch_interval", 0.25, raising=False)
+
+    def handler(request):
+        if f"/{ALICE}/" in str(request.url):
+            return httpx.Response(429, headers={"Retry-After": "300"})
+        return page([asset(10, 1)], [AK])
+
+    transport = _SlowTransport(handler, delay=0.05)
+    client = SteamInventoryClient(transport)
+    results = await asyncio.gather(
+        client.fetch(ALICE), client.fetch(BOB), return_exceptions=True
+    )
+    codes = sorted(r.code if isinstance(r, InventoryError) else "ok" for r in results)
+    assert codes == ["steam_rate_limited", "steam_rate_limited"]
+    assert all(f"/{BOB}/" not in str(r.url) for r in transport.requests)
+
+
+async def test_valid_retry_after_is_not_shortened(monkeypatch):
+    """Phase 02.1: a requested cooldown longer than the cap is honoured."""
+    service, _, _ = make(
+        lambda r, n: httpx.Response(429, headers={"Retry-After": "7200"})
+    )
+    with pytest.raises(InventoryError) as error:
+        await service.get(ALICE)
+    assert error.value.code == "steam_rate_limited"
+    assert error.value.retry_after >= 7200
+    assert service.client.cooldown_remaining() > 3600
+
+
+async def test_error_bodies_are_streamed_with_the_same_cap(monkeypatch):
+    """Phase 02.1: the byte cap applies to every HTTP status, not just 200."""
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "steam_inventory_max_page_bytes", 2048, raising=False)
+    clock = Clock()
+    client = SteamInventoryClient(
+        httpx.MockTransport(lambda r: httpx.Response(502, content=b"x" * 5_000_000)),
+        clock,
+        clock.sleep,
+    )
+    async with httpx.AsyncClient(transport=client.transport) as http:
+        status, _headers, content, overflowed = await client._send_bounded(
+            http, http.build_request(method="GET", url="https://example.test/x"), 2048
+        )
+    assert status == 502
+    assert overflowed is True
+    assert len(content) <= 2048
+
+
+async def test_oversized_403_body_is_not_confirmed_private(monkeypatch):
+    """Phase 02.1: a capped 403 body can never look like the ``null`` reply."""
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "steam_inventory_max_page_bytes", 2048, raising=False)
+    error, calls, _ = await failure(
+        lambda r, n: httpx.Response(403, content=b"null" + b" " * 100_000)
+    )
+    assert error.code == "inventory_refused_unknown"
+    assert len(calls) == 1
+
+
+async def test_accumulated_descriptions_and_properties_are_bounded(monkeypatch):
+    """Phase 02.1: hostile pages cannot grow descriptions/properties without bound."""
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "steam_inventory_max_items", 10, raising=False)
+    descriptions = []
+    for i in range(300):
+        entry = description(1000 + i, "Decoy", RIFLE)
+        descriptions.append(entry)
+    properties = [
+        {"assetid": str(5000 + i), "asset_properties": [{"a": "b"}] * 200} for i in range(300)
+    ]
+
+    def handler(request, n):
+        return page([asset(1, 1), asset(2, 1)], [AK, *descriptions], asset_properties=properties)
+
+    service, _, _ = make(handler)
+    raw = await service.client.fetch(ALICE)
+    assert len(raw.descriptions) <= 10
+    assert len(raw.properties) <= 10
+    assert all(len(v) <= 128 for v in raw.properties.values())
+
+
+async def test_total_payload_across_pages_is_bounded(monkeypatch):
+    """Phase 02.1: per-page caps alone let 25 pages accumulate without bound."""
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "steam_inventory_max_total_bytes", 1_000_000, raising=False)
+    pad = "x" * 700_000
+
+    def handler(request, n):
+        body = {
+            "success": 1,
+            "assets": [asset(n, 1)],
+            "descriptions": [AK],
+            "total_inventory_count": 9,
+            "pad": pad,
+        }
+        if n < 3:
+            body |= {"more_items": 1, "last_assetid": str(n)}
+        return httpx.Response(200, json=body)
+
+    service, calls, _ = make(handler)
+    response = await service.get(ALICE)
+    assert (response.status, response.partialReason) == ("partial", "steam_payload_too_large")
+    assert len(calls) == 2
+    assert response.summary.uniqueAssets == 2
+
+
+async def test_single_entry_over_byte_budget_is_not_retained(monkeypatch):
+    """Phase 02.1: strict budgets hold even for a lone oversized entry."""
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "steam_inventory_cache_max_bytes", 100, raising=False)
+    service, _, _ = make(one_item)
+    result = await service.get(ALICE)
+    assert result.status == "complete"  # the caller still gets its answer
+    assert ALICE not in service._entries
+    assert service._cached_bytes == 0
+
+
+async def test_single_entry_over_item_budget_is_not_retained(monkeypatch):
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "steam_inventory_cache_max_items", 1, raising=False)
+    service, _, _ = make(lambda r, n: page([asset(1, 1), asset(2, 1), asset(3, 1)], [AK]))
+    result = await service.get(ALICE)
+    assert len(result.items) == 3
+    assert ALICE not in service._entries
+    assert service._cached_items == 0
+
+
+async def test_cache_eviction_is_access_based_lru(monkeypatch):
+    """Phase 02.1: reading an entry protects it from eviction."""
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "steam_inventory_cache_max_items", 20, raising=False)
+
+    def handler(request, n):
+        return page([asset(i, 1) for i in range(1, 11)], [AK])
+
+    service, _, _ = make(handler)
+    await service.get(ALICE)
+    await service.get(BOB)
+    await service.get(ALICE)  # cache hit: ALICE becomes most recently used
+    await service.get("76561198000000002")
+    assert ALICE in service._entries
+    assert BOB not in service._entries
+    assert "76561198000000002" in service._entries
+
+
+def test_entry_size_counts_utf8_bytes_not_characters():
+    """Phase 02.1: CJK/emoji content must not undercount the byte budget."""
+    item = build_items(ALICE, _raw_with_unicode_name())[0]
+    assert estimate_entry_size([item]) == len(item.model_dump_json().encode("utf-8"))
+    assert estimate_entry_size([item]) > len(item.model_dump_json())
+
+
+def _raw_with_unicode_name():
+    from app.services.steam.inventory_client import RawInventory
+
+    raw = RawInventory()
+    raw.assets["10"] = asset(10, 1)
+    raw.descriptions[(("1"), ("0"))] = description(1, "AK-47 🎮 サンプル", RIFLE)
+    return raw
+
+
+async def test_exactly_at_item_cap_is_complete_not_truncated(monkeypatch):
+    """Phase 02.1: exactly 5,000 complete items is a full inventory."""
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "steam_inventory_max_items", 5000, raising=False)
+    service, _, _ = make(_sliced_handler(5000))
+    result = await service.get(ALICE)
+    assert (result.status, result.truncated, result.partialReason) == ("complete", False, None)
+    assert len(result.items) == 5000
+
+
+async def test_one_over_item_cap_is_truncated(monkeypatch):
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "steam_inventory_max_items", 5000, raising=False)
+    service, _, _ = make(_sliced_handler(5001))
+    result = await service.get(ALICE)
+    assert (result.status, result.truncated) == ("partial", True)
+    assert result.partialReason == "item_limit"
+    assert len(result.items) == 5000
+    assert result.reportedCount == 5001
+
+
+async def test_pending_retrievals_are_bounded(monkeypatch):
+    """Phase 02.1: distinct pending retrievals stop at the configured bound."""
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "steam_inventory_max_pending_retrievals", 2, raising=False)
+    monkeypatch.setattr(settings, "steam_inventory_min_fetch_interval", 0.0, raising=False)
+
+    class Blocking(httpx.AsyncBaseTransport):
+        def __init__(self):
+            self.event = asyncio.Event()
+
+        async def handle_async_request(self, request):
+            await self.event.wait()
+            return httpx.Response(
+                200,
+                json={
+                    "success": 1,
+                    "assets": [asset(10, 1)],
+                    "descriptions": [AK],
+                    "total_inventory_count": 1,
+                },
+            )
+
+    transport = Blocking()
+    clock = Clock()
+    client = SteamInventoryClient(transport, clock, clock.sleep)
+    service = InventoryService(client, clock)
+    tasks = [
+        asyncio.create_task(service.get(sid))
+        for sid in (ALICE, BOB)
+    ]
+    await asyncio.sleep(0.1)
+    with pytest.raises(InventoryError) as error:
+        await asyncio.wait_for(service.get("76561198000000002"), timeout=3)
+    assert error.value.code == "server_busy"
+    transport.event.set()
+    results = await asyncio.gather(*tasks)
+    assert all(r.status == "complete" for r in results)
+
+
+async def test_disabled_provider_exposes_no_cached_inventory(monkeypatch):
+    """Phase 02.1: disabling the provider hides even already-cached data."""
+    from app.core.config import settings
+
+    service, calls, _ = make(one_item)
+    await service.get(ALICE)
+    monkeypatch.setattr(settings, "steam_inventory_provider_enabled", False, raising=False)
+    with pytest.raises(InventoryError) as error:
+        await service.get(ALICE)
+    assert error.value.code == "provider_disabled"
+    with pytest.raises(InventoryError):
+        await service.client.fetch(ALICE)
+    assert len(calls) == 1  # nothing new left the process
+
+
+async def test_db_limiter_shares_budget_across_instances(tmp_path):
+    """Phase 02.1: two 'processes' sharing one database share one budget."""
+    from app.services.steam.provider_limiter import DbProviderLimiter
+
+    url = f"sqlite:///{tmp_path}/limiter.db"
+    moment = datetime(2026, 1, 1, 12, 0, 0, tzinfo=timezone.utc)
+    first = DbProviderLimiter(url, date_fn=lambda: moment)
+    second = DbProviderLimiter(url, date_fn=lambda: moment)
+    ok, _reason, _retry = first.reserve(1000.0, moment, budget=1)
+    assert ok
+    ok, reason, retry = second.reserve(1000.0, moment, budget=1)
+    assert not ok and reason == "daily_budget_exhausted" and retry >= 1
+
+
+async def test_db_limiter_reservation_is_atomic_across_threads(tmp_path):
+    """Phase 02.1: threaded reservations against a shared DB never overspend."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    from app.services.steam.provider_limiter import DbProviderLimiter
+
+    url = f"sqlite:///{tmp_path}/limiter-threads.db"
+    moment = datetime(2026, 1, 1, 12, 0, 0, tzinfo=timezone.utc)
+
+    def attempt(_):
+        limiter = DbProviderLimiter(url, date_fn=lambda: moment)
+        return limiter.reserve(1000.0, moment, budget=5)[0]
+
+    with ThreadPoolExecutor(max_workers=10) as pool:
+        results = list(pool.map(attempt, range(10)))
+    assert sum(results) == 5
+
+
+@pytest.mark.skipif(
+    not __import__("pathlib").Path("/proc/self/status").exists(),
+    reason="RSS measurement needs /proc (Linux)",
+)
+async def test_peak_memory_under_concurrent_synthetic_load(monkeypatch):
+    """Phase 02.1: concurrent 5,000-item loads stay inside a memory bound."""
+    import gc
+    import tracemalloc
+
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "steam_inventory_max_items", 5000, raising=False)
+    monkeypatch.setattr(settings, "steam_inventory_min_fetch_interval", 0.0, raising=False)
+
+    def rss_kb():
+        for line in open("/proc/self/status"):
+            if line.startswith("VmRSS:"):
+                return int(line.split()[1])
+        return 0
+
+    clock = Clock()
+    transport = _SlowTransport(_sliced_handler(5000), delay=0.01)
+    # _SlowTransport expects a one-arg handler; adapt the (request, count) shape.
+    transport.handler = lambda request: _sliced_handler(5000)(request, 1)
+    client = SteamInventoryClient(transport, clock, clock.sleep)
+    await client.fetch(ALICE)  # warm-up: allocator pools reach steady state
+    gc.collect()
+    before = rss_kb()
+    tracemalloc.start()
+    try:
+        await asyncio.gather(
+            client.fetch(ALICE), client.fetch(BOB), client.fetch("76561198000000002")
+        )
+        _current, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    gc.collect()
+    after = rss_kb()
+    assert (after - before) < 384 * 1024, f"RSS grew {after - before} KiB"
+    assert peak < 384 * 1024 * 1024, f"tracemalloc peak {peak} bytes"

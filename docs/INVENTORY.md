@@ -23,7 +23,7 @@ These were read with a separate fetch tool, not by this backend.
 
 ### Not checked live
 
-- Private inventory (reported by third parties as `403` with the body `null`), rate limiting (`429`), server errors, and the 2,000 items-per-page maximum.
+- Private inventory: third parties report `403` with body `null`. That reply was **not** observed live by this project, so the code treats only an exact `null` body as the private case and every other 403 as `inventory_refused_unknown`; both paths are verified with fixtures, not live calls. Rate limiting (`429`), server errors, and the 2,000 items-per-page maximum are likewise fixture-verified only.
 - The type tags of knives, gloves, agents, stickers, cases, keys, charms, patches, tools and passes. Unknown tags fall back to Steam's English label and then to "Other"; an item is never dropped.
 - The image URL form `https://community.fastly.steamstatic.com/economy/image/{icon}/360fx360f`.
 
@@ -40,29 +40,65 @@ Errors have the form `{"detail": "…", "code": "…", "retryAfter": 120}`, plus
 
 | Status | `code` |
 | --- | --- |
-| 409 | `inventory_private` |
+| 409 | `inventory_private` (only for the exact `null`-body reply; everything else unknown, see below) |
 | 429 | `refresh_cooldown` |
-| 502 | `steam_invalid_response`, `inventory_incomplete` (as `lastError`) |
-| 503 | `steam_rate_limited`, `steam_unavailable`, `steam_timeout`, `server_busy` |
+| 502 | `steam_invalid_response`, `steam_payload_too_large`, `inventory_incomplete` (as `lastError`) |
+| 503 | `provider_disabled`, `inventory_refused_unknown`, `steam_rate_limited`, `steam_unavailable`, `steam_timeout`, `server_busy`, `daily_budget_exhausted` |
 
 `status: "partial"` means retrieval stopped before Steam's last page; `partialReason` says why. `hiddenCount` is the difference when Steam's own total is higher than its complete list. A value Steam did not send is `null`.
 
 ## Requests, cache and limits
 
-- Pages are read one after another, 1 second apart, at most 25 pages and 45 seconds per inventory. At most two inventories load at a time.
-- Timeouts, network errors, `400` and `5xx` are tried three times with exponential backoff and jitter, each time with half the page size.
-- `429` pauses **all** inventory requests of the process, because Steam limits the server's IP: 2 minutes at first, doubling up to 30 minutes, longer if `Retry-After` asks for it.
+- Pages are read one after another, 1 second apart, at most 25 pages and 45 seconds per inventory. At most two inventories load at a time, and at most 8 distinct account retrievals may be pending (further callers get `server_busy`).
+- Timeouts, network errors, `400` and `5xx` are tried three times with exponential backoff and jitter, each time with half the page size. Every attempt — including timeouts and transport failures — spends one unit of the daily budget, reserved atomically before the request is sent.
+- `429` pauses **all** inventory requests, because Steam limits the server's IP: 2 minutes at first, doubling up to 30 minutes, or the full provider-requested `Retry-After` when that is longer (a requested deadline is never shortened). The cooldown is re-checked before every outbound attempt.
+- Fetches are paced provider-wide: start slots are reserved atomically, so simultaneous requests queue at the configured interval instead of bunching.
 - One retrieval per account at a time; concurrent requests share it, also when the first browser disconnects.
-- The cache is in process memory, keyed by SteamID64, 200 accounts at most, 24 hours at most. A restart empties it. Several backend workers would each have their own cache and limits.
+- The cache is in process memory, keyed by SteamID64, 200 accounts at most, 24 hours at most. A restart empties it. Cache budgets (entries, items, serialized UTF-8 bytes) are strict and evict least-recently-used accounts first; an entry that alone exceeds a budget is not retained. The byte budget measures serialized size, not Python process memory (RSS), which is higher per object and bounded by the item cap.
+- Accumulated payload across all pages of one fetch is capped (32 MiB default), as are retained descriptions and asset properties (at most one entry per capped item). An inventory ending exactly at the 5,000-item cap is complete; one item more is reported `truncated`.
 - Complete data is not replaced by a newer incomplete answer.
 - After a failure the same answer is returned for 15 seconds without asking Steam.
 - Logs contain page and item counts, duration and error codes, but no SteamID and no item.
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
+| `STEAM_INVENTORY_PROVIDER_ENABLED` | false | Master switch. Off = fail closed, no upstream requests |
+| `STEAM_INVENTORY_PROVIDER_AUTHORIZED` | false | Owner authorization recorded. Both flags required |
+| `STEAM_INVENTORY_MAX_WORKERS` | 1 | Declared worker count. Anything but 1 blocks the provider (no opt-out) |
 | `STEAM_INVENTORY_CACHE_TTL` | 900 | Seconds until cached data counts as old |
 | `STEAM_INVENTORY_REFRESH_COOLDOWN` | 60 | Seconds between two refreshes of one account |
 | `STEAM_INVENTORY_PAGE_SIZE` | 2000 | Items per request, 250–2000 |
+| `STEAM_INVENTORY_MAX_ITEMS` | 5000 | Per-account item cap (exactly at the cap is complete) |
+| `STEAM_INVENTORY_CACHE_MAX_ITEMS` | 100000 | Cache budget across accounts (items) |
+| `STEAM_INVENTORY_CACHE_MAX_BYTES` | 134217728 | Cache budget across accounts (serialized UTF-8 bytes) |
+| `STEAM_INVENTORY_MAX_UPSTREAM_CONCURRENCY` | 2 | Simultaneous account fetches |
+| `STEAM_INVENTORY_MAX_PAGE_BYTES` | 8388608 | Per-page body cap, enforced while streaming, every status |
+| `STEAM_INVENTORY_MAX_TOTAL_BYTES` | 33554432 | Accumulated payload cap across all pages of one fetch |
+| `STEAM_INVENTORY_DAILY_REQUEST_BUDGET` | 2000 | Upstream requests per UTC day, all accounts together |
+| `STEAM_INVENTORY_MIN_FETCH_INTERVAL` | 2.0 | Minimum seconds between fetch starts (reserved slots) |
+| `STEAM_INVENTORY_MAX_PENDING_RETRIEVALS` | 8 | Distinct retrievals pending at once |
+
+### Deployment shape (workers and replicas)
+
+- The provider activates only with `STEAM_INVENTORY_PROVIDER_ENABLED=true`,
+  `STEAM_INVENTORY_PROVIDER_AUTHORIZED=true` **and**
+  `STEAM_INVENTORY_MAX_WORKERS=1`, matching the shipped Docker image
+  (uvicorn, one worker). There is deliberately **no bypass flag**: with
+  shared limiting unavailable, multi-worker deployments stay disabled
+  (`multi-worker` in `/v1/capabilities`). Authorization is a legal
+  decision, not a configuration convenience — see `docs/PROVIDERS.md`.
+- Budget, cooldown and pacing live in the application database
+  (`inventory_provider_limiter` table, atomic guarded updates), so
+  workers/replicas **sharing one database** share one daily budget, one
+  cooldown and one pacing schedule and cannot silently multiply upstream
+  traffic.
+- The cache and in-flight retrievals remain process-local: run **one
+  backend instance** where possible. Replicas with separate databases do
+  not share the limiter and are an unsupported deployment while the
+  provider is enabled — their aggregate cache memory scales with the
+  replica count even though upstream protections then also multiply.
+- A disabled/unavailable provider fails closed before cache or network:
+  no cached inventory is served and no upstream request is made.
 
 ## What cannot be shown
 

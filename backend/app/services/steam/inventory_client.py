@@ -22,12 +22,17 @@ import math
 import random
 import time
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 
 import httpx
 
 from app.core.config import settings
 from app.core.http_retry import parse_retry_after
+from app.services.steam.provider_limiter import (
+    RATE_LIMIT_COOLDOWN,
+    RATE_LIMIT_COOLDOWN_CAP,
+    InMemoryProviderLimiter,
+)
 
 APP_ID = 730
 CONTEXT_ID = "2"
@@ -43,10 +48,8 @@ REQUEST_TIMEOUT = 20.0
 # reverse proxies commonly allow, and the frontend waits slightly longer.
 TOTAL_TIMEOUT = 45.0
 PAGE_DELAY = 1.0
-# The limit is per server IP and asking again extends the block, so a 429 pauses
-# every inventory request of this process, longer each time it repeats.
-RATE_LIMIT_COOLDOWN = 120.0
-RATE_LIMIT_COOLDOWN_CAP = 1800.0
+# RATE_LIMIT_COOLDOWN/CAP live in provider_limiter (shared with the
+# database-backed limiter); re-exported here for existing callers/tests.
 MAX_INLINE_WAIT = 5.0
 
 logger = logging.getLogger("cs2.steam.inventory")
@@ -138,42 +141,37 @@ def _parse_page(body):
 
 
 def _confirmed_private(body):
-    """True only for the response Steam sends for a private inventory.
+    """True only for the exact body reported for a private inventory.
 
-    Recorded live behaviour (docs/INVENTORY.md): an inventory that is not
-    public answers 403 with the JSON literal ``null``. Any other 403 body —
-    an error page, a JSON object from Steam's edge, an empty body — does not
-    identify a private inventory and stays an unknown refusal.
+    Third-party reports (not live-checked by this project, see
+    docs/INVENTORY.md) describe a non-public inventory answering 403 with
+    the JSON literal ``null``. The mapping is kept deliberately narrow:
+    any other 403 body — an error page, a JSON object from Steam's edge,
+    an empty or truncated body — does not identify a private inventory
+    and stays an unknown refusal rather than a claimed fact.
     """
     return body.strip() == b"null"
 
 
 class SteamInventoryClient:
-    def __init__(self, transport=None, clock=time.monotonic, sleep=asyncio.sleep, date_fn=None):
+    def __init__(self, transport=None, clock=time.monotonic, sleep=asyncio.sleep, date_fn=None, limiter=None):
         self.transport = transport
         self._now = clock
         self._sleep = sleep
         self._date_fn = date_fn or (lambda: datetime.now(timezone.utc))
-        self._cooldown_until = 0.0
-        self._rate_limit_strikes = 0
+        # Provider-wide protections (budget, cooldown, pacing). The default
+        # limiter is process-local; production passes DbProviderLimiter so
+        # workers/replicas sharing the database share one budget.
+        self._limiter = limiter or InMemoryProviderLimiter(clock, self._date_fn)
         self._semaphore = None
         self._semaphore_loop = None
-        self._pacing_lock = None
-        self._pacing_loop = None
-        self._last_fetch_end = None
-        # Provider-wide daily request budget (UTC day), shared by every
-        # account in this process.
-        self._budget_day = None
-        self._budget_used = 0
 
     def cooldown_remaining(self):
-        return max(0.0, self._cooldown_until - self._now())
+        return self._limiter.cooldown_remaining(self._now(), self._date_fn())
 
     def requests_today(self):
         """Upstream page requests made on the current UTC day."""
-        if self._budget_day == self._date_fn().date():
-            return self._budget_used
-        return 0
+        return self._limiter.requests_today(self._date_fn())
 
     def _raise_if_cooling(self):
         remaining = self.cooldown_remaining()
@@ -181,10 +179,7 @@ class SteamInventoryClient:
             raise InventoryError("steam_rate_limited", remaining)
 
     def _start_cooldown(self, requested):
-        backoff = RATE_LIMIT_COOLDOWN * 2**self._rate_limit_strikes
-        self._rate_limit_strikes = min(self._rate_limit_strikes + 1, 4)
-        delay = min(max(backoff, requested or 0), RATE_LIMIT_COOLDOWN_CAP)
-        self._cooldown_until = max(self._cooldown_until, self._now() + delay)
+        self._limiter.start_cooldown(self._now(), self._date_fn(), requested)
 
     def _slots(self):
         loop = asyncio.get_running_loop()
@@ -193,39 +188,31 @@ class SteamInventoryClient:
             self._semaphore_loop = loop
         return self._semaphore
 
-    def _pacing(self):
-        loop = asyncio.get_running_loop()
-        if self._pacing_loop is not loop:
-            self._pacing_lock = asyncio.Lock()
-            self._pacing_loop = loop
-        return self._pacing_lock
+    def _reserve(self):
+        """Spend one daily-budget unit and re-check the cooldown, atomically.
 
-    def _check_daily_budget(self):
-        moment = self._date_fn()
-        if self._budget_day != moment.date():
-            self._budget_day = moment.date()
-            self._budget_used = 0
-        if self._budget_used >= settings.steam_inventory_daily_request_budget:
-            midnight = (moment + timedelta(days=1)).replace(hour=0, minute=0, second=0)
-            raise InventoryError("daily_budget_exhausted", (midnight - moment).total_seconds())
-
-    def _note_request(self):
-        moment = self._date_fn()
-        if self._budget_day != moment.date():
-            self._budget_day = moment.date()
-            self._budget_used = 0
-        self._budget_used += 1
+        Synchronous on purpose: no await between the check and the send
+        that follows, so concurrent attempts cannot slip through together.
+        Every outbound attempt pays, including ones that then time out.
+        """
+        ok, code, retry_after = self._limiter.reserve(
+            self._now(), self._date_fn(), settings.steam_inventory_daily_request_budget
+        )
+        if not ok:
+            raise InventoryError(code, retry_after)
 
     async def _pace(self):
-        """Keep at least the configured interval between two account fetches."""
-        interval = settings.steam_inventory_min_fetch_interval
-        if interval <= 0:
-            return
-        async with self._pacing():
-            if self._last_fetch_end is not None:
-                wait = interval - (self._now() - self._last_fetch_end)
-                if wait > 0:
-                    await self._sleep(wait)
+        """Reserve a fetch start at least the interval after the last one.
+
+        Slots are handed out under the limiter's atomic step *before*
+        sleeping, so simultaneous starters queue at t, t+interval,
+        t+2*interval instead of bunching at the same instant.
+        """
+        wait = self._limiter.pace_slot(
+            self._now(), self._date_fn(), settings.steam_inventory_min_fetch_interval
+        )
+        if wait > 0:
+            await self._sleep(wait)
 
     async def fetch(self, steam_id):
         """Read every page. Raises when nothing at all could be read."""
@@ -252,7 +239,6 @@ class SteamInventoryClient:
                 )
         finally:
             slots.release()
-            self._last_fetch_end = self._now()
         logger.info(
             "inventory retrieved pages=%d assets=%d reported=%s partial=%s seconds=%.1f",
             pages,
@@ -270,9 +256,10 @@ class SteamInventoryClient:
         cursor = None
         seen = set()
         pages = 0
+        total_bytes = 0
         while True:
             try:
-                page, size = await self._read_page(http, steam_id, cursor, size, deadline)
+                page, size, nbytes = await self._read_page(http, steam_id, cursor, size, deadline)
             except InventoryError as error:
                 if not pages:
                     logger.warning("inventory unavailable code=%s", error.code)
@@ -280,11 +267,17 @@ class SteamInventoryClient:
                 result.partial_reason = error.code
                 return result, pages
             pages += 1
-            self._merge(result, page, cap)
-            # The per-account cap bounds memory; reaching it is a truncation,
-            # not a Steam failure, and is reported as such.
-            if len(result.assets) >= cap:
+            total_bytes += nbytes
+            overflowed = self._merge(result, page, cap)
+            # The per-account cap bounds memory; interest beyond it is a
+            # truncation, not a Steam failure. An inventory that ends
+            # exactly at the cap is complete: nothing was left out.
+            if overflowed or (len(result.assets) >= cap and page.get("more_items")):
                 result.partial_reason = "item_limit"
+                return result, pages
+            # Per-page caps do not bound what 25 pages accumulate into.
+            if total_bytes > settings.steam_inventory_max_total_bytes:
+                result.partial_reason = "steam_payload_too_large"
                 return result, pages
             # Steam filters hidden items after paging, so a short page is not
             # the last one. Only more_items says whether the list continues.
@@ -302,29 +295,43 @@ class SteamInventoryClient:
 
     @staticmethod
     def _merge(result, page, cap=None):
+        """Merge one page, bounded. Returns True when assets were left out
+        by the item cap (so the inventory is truncated, never silently)."""
+        if cap is None:
+            cap = settings.steam_inventory_max_items
+        overflowed = False
         for asset in page.get("assets", []):
-            if cap is not None and len(result.assets) >= cap:
-                # Never hold more than the cap, whatever Steam sent. Only the
-                # asset loop stops; totals and descriptions still merge.
-                break
             asset_id = identifier(asset.get("assetid")) if isinstance(asset, dict) else None
             if asset_id is None:
                 # Cannot be identified, so it cannot be listed: say so.
                 result.partial_reason = "steam_invalid_response"
                 continue
-            result.assets.setdefault(asset_id, asset)
+            if asset_id in result.assets:
+                continue
+            if len(result.assets) >= cap:
+                # Never hold more than the cap, whatever Steam sent.
+                overflowed = True
+                continue
+            result.assets[asset_id] = asset
+        # Distinct descriptions/properties beyond the item cap cannot belong
+        # to listed assets; retaining them would bound nothing.
         for item in page.get("descriptions", []):
             if isinstance(item, dict):
                 key = (identifier(item.get("classid")), identifier(item.get("instanceid")))
-                result.descriptions.setdefault(key, item)
+                if key not in result.descriptions and len(result.descriptions) < cap:
+                    result.descriptions[key] = item
         for entry in page.get("asset_properties", []):
             if isinstance(entry, dict) and isinstance(entry.get("asset_properties"), list):
-                result.properties.setdefault(
-                    identifier(entry.get("assetid")), entry["asset_properties"]
-                )
+                asset_id = identifier(entry.get("assetid"))
+                if asset_id is None or asset_id in result.properties:
+                    continue
+                if len(result.properties) >= cap:
+                    continue
+                result.properties[asset_id] = entry["asset_properties"][:128]
         total = page.get("total_inventory_count")
         if isinstance(total, int) and not isinstance(total, bool):
             result.reported_count = total
+        return overflowed
 
     async def _read_page(self, http, steam_id, cursor, size, deadline):
         """Return ``(page, size)``. ``size`` shrinks when Steam fails on large pages."""
@@ -334,17 +341,18 @@ class SteamInventoryClient:
                 # Exponential backoff with full jitter on the second half.
                 await self._sleep(2 ** (attempt - 1) * (0.5 + random.random() / 2))
                 size = max(MIN_PAGE_SIZE, size // 2)
-            # Another account's request may have been limited while this waited.
-            self._raise_if_cooling()
-            self._check_daily_budget()
             budget = min(REQUEST_TIMEOUT, deadline - self._now())
             if budget <= 0:
                 raise InventoryError("steam_timeout")
+            # Cooldown re-check + atomic budget spend, immediately before
+            # sending: another account's 429 while this waited is honoured,
+            # and this attempt counts even if it times out below.
+            self._reserve()
             params = {"l": "english", "count": size}
             if cursor:
                 params["start_assetid"] = cursor
             try:
-                status, headers, content = await asyncio.wait_for(
+                status, headers, content, _overflowed = await asyncio.wait_for(
                     self._send_bounded(
                         http,
                         http.build_request(
@@ -363,7 +371,6 @@ class SteamInventoryClient:
             except httpx.HTTPError:
                 error = InventoryError("steam_unavailable")
                 continue
-            self._note_request()
             requested_wait = _requested_wait(headers)
             if status == 429:
                 self._start_cooldown(requested_wait)
@@ -385,31 +392,37 @@ class SteamInventoryClient:
             if status != 200:
                 raise InventoryError("steam_invalid_response")
             page = await asyncio.to_thread(_parse_page, content)
-            self._rate_limit_strikes = 0
-            return page, size
+            self._limiter.note_success()
+            return page, size, len(content)
         raise error
 
     async def _send_bounded(self, http, request, byte_cap):
-        """``(status, headers, body)`` where a 200 body never exceeds ``byte_cap``.
+        """``(status, headers, body, overflowed)`` with a hard byte cap.
 
-        Streaming read so an oversized or hostile page is cut off instead of
-        being buffered whole. Non-200 bodies are read as-is: error pages are
-        small, and some carry a Retry-After that must be honoured.
+        Streaming read for *every* status, so an oversized or hostile body
+        is cut off instead of buffered whole. A 200 that overflows is
+        rejected; a non-200 that overflows returns an empty body with
+        ``overflowed`` set — it cannot be mistaken for the small reply
+        some statuses are identified by (e.g. the 403 ``null``), while
+        headers such as Retry-After still describe the failure honestly.
         """
         response = await http.send(request, stream=True)
         try:
             status = response.status_code
             headers = response.headers
-            if status != 200:
-                content = await response.aread()
-                return status, headers, content
             chunks = []
             size = 0
+            overflowed = False
             async for chunk in response.aiter_bytes():
                 size += len(chunk)
                 if size > byte_cap:
-                    raise InventoryError("steam_payload_too_large")
+                    overflowed = True
+                    break
                 chunks.append(chunk)
-            return status, headers, b"".join(chunks)
+            if overflowed:
+                if status == 200:
+                    raise InventoryError("steam_payload_too_large")
+                return status, headers, b"", True
+            return status, headers, b"".join(chunks), False
         finally:
             await response.aclose()

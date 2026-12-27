@@ -25,19 +25,21 @@ class Settings(BaseSettings):
     # authorization. See docs/PROVIDERS.md before enabling either flag.
     steam_inventory_provider_enabled: bool = False
     steam_inventory_provider_authorized: bool = False
-    # Deployment shape. The cache and the 429 cooldown are process-local, so
-    # scaling workers multiplies upstream traffic while every worker keeps a
-    # private cooldown. The provider only activates with one declared worker
-    # unless steam_inventory_require_single_worker is turned off explicitly.
+    # Deployment shape. The cache and in-flight retrievals are process-local,
+    # so the provider only activates with one declared worker — there is no
+    # opt-out. Budget/cooldown/pacing additionally live in the shared
+    # database limiter (provider_limiter.DbProviderLimiter), so replicas
+    # sharing one database cannot bypass them either; replicas with
+    # separate databases remain an unsupported deployment while enabled.
     steam_inventory_max_workers: int = Field(1, ge=1, le=64)
-    steam_inventory_require_single_worker: bool = True
     # Per-account cap on listed items. When Steam reports more, retrieval
     # stops at the cap and the response is marked truncated (partialReason
     # "item_limit"), so memory per account is bounded by design.
     steam_inventory_max_items: int = Field(5000, ge=1, le=50000)
     # Process-wide cache budgets. When either is exceeded the least recently
-    # used accounts are evicted first. The byte estimate is the serialized
-    # size of an entry, computed once when it is stored.
+    # used accounts are evicted first. The byte figure is the serialized
+    # (UTF-8 JSON) size of an entry — a budgeting measure, not a claim
+    # about Python process memory (RSS), which is larger per object.
     steam_inventory_cache_max_items: int = Field(100000, ge=100)
     steam_inventory_cache_max_bytes: int = Field(134217728, ge=1048576)
     # Upstream reader bounds: at most this many simultaneous accounts being
@@ -49,6 +51,11 @@ class Settings(BaseSettings):
     steam_inventory_max_page_bytes: int = Field(8388608, ge=65536)
     steam_inventory_daily_request_budget: int = Field(2000, ge=1)
     steam_inventory_min_fetch_interval: float = Field(2.0, ge=0.0)
+    # Accumulated upstream payload ceiling across all pages of one fetch
+    # (per-page cap above bounds each page; this bounds the sum retained),
+    # and the maximum number of distinct account retrievals pending at once.
+    steam_inventory_max_total_bytes: int = Field(33554432, ge=1048576)
+    steam_inventory_max_pending_retrievals: int = Field(8, ge=1, le=128)
     # Seconds before a cached inventory counts as old, and between two manual
     # refreshes of one account. Page size is Steam's maximum unless lowered.
     steam_inventory_cache_ttl: int = Field(900, ge=60)
@@ -67,7 +74,7 @@ class Settings(BaseSettings):
             return "disabled"
         if not self.steam_inventory_provider_authorized:
             return "unauthorized"
-        if self.steam_inventory_require_single_worker and self.steam_inventory_max_workers != 1:
+        if self.steam_inventory_max_workers != 1:
             return "multi-worker"
         return "active"
 

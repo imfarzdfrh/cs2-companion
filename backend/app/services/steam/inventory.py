@@ -23,6 +23,7 @@ from app.services.steam.inventory_client import (
     SteamInventoryClient,
 )
 from app.services.steam.inventory_items import build_items, summarize
+from app.services.steam.provider_limiter import DbProviderLimiter
 from app.services.steam.schemas import (
     InventoryItem,
     InventoryProblem,
@@ -52,8 +53,10 @@ class Entry:
     partial_reason: str | None
     stored_at: float
     synced_at: datetime
-    # Serialized size of the entry's items, in bytes. One-time estimate used
-    # for the process-wide cache budget; never sent anywhere.
+    # Serialized (UTF-8 JSON) size of the entry's items. This is the cache
+    # budget's accounting unit — deliberately distinct from in-process RSS,
+    # which also holds Python object overhead and is measured separately
+    # in tests. Never sent anywhere.
     byte_size: int = 0
 
     @property
@@ -69,12 +72,15 @@ class Failure:
 
 
 def estimate_entry_size(items):
-    """Serialized size of the cached items, in bytes.
+    """Serialized size of the cached items, in UTF-8 bytes.
 
-    Measured once per retrieval in a worker thread. It is the honest lower
-    bound of what the entry keeps alive, not a guess.
+    Measured once per retrieval in a worker thread. Length is counted in
+    encoded bytes, not characters: CJK/emoji content must not undercount
+    the cache budget. This measures serialized size only; actual Python
+    process memory (RSS) is higher and is bounded separately by the item
+    cap and measured under synthetic load in tests.
     """
-    return sum(len(item.model_dump_json()) for item in items)
+    return sum(len(item.model_dump_json().encode("utf-8")) for item in items)
 
 
 class InventoryService:
@@ -130,11 +136,14 @@ class InventoryService:
         if entry and self._now() - entry.stored_at > MAX_AGE:
             self._drop(steam_id)
             return None
+        if entry is not None:
+            self._entries.move_to_end(steam_id)  # access-based LRU
         return entry
 
     def _recent_failure(self, steam_id):
         failure = self._failures.get(steam_id)
         if failure and self._now() - failure.at < FAILURE_TTL:
+            self._failures.move_to_end(steam_id)
             return InventoryError(failure.problem.code, failure.problem.retry_after)
         return None
 
@@ -149,6 +158,16 @@ class InventoryService:
         loop = asyncio.get_running_loop()
         task = self._inflight.get(steam_id)
         if task is None or task.get_loop() is not loop:
+            pending = sum(
+                1
+                for running in self._inflight.values()
+                if not running.done() and running.get_loop() is loop
+            )
+            if pending >= settings.steam_inventory_max_pending_retrievals:
+                # Bound queued work: past this many distinct accounts the
+                # caller waits outside instead of piling tasks (and their
+                # eventual serialized responses) onto this process.
+                raise InventoryError("server_busy", 10)
             task = loop.create_task(self._retrieve(steam_id))
             self._inflight[steam_id] = task
             # Remove the entry only while this exact task still owns the key,
@@ -209,22 +228,30 @@ class InventoryService:
     def _enforce_budgets(self, steam_id):
         """Evict least-recently-used accounts until every budget holds.
 
-        The entry that was just stored is never evicted: a single account can
-        only exceed the item budget by capping far above it, which the
-        per-account cap already prevents.
+        Budgets are strict: eviction removes other accounts first, and a
+        single just-stored entry that still exceeds the item or byte budget
+        on its own is dropped rather than retained over budget. (The caller
+        still receives that one response; it is simply not cached.)
         """
         max_items = settings.steam_inventory_cache_max_items
         max_bytes = settings.steam_inventory_cache_max_bytes
-        while len(self._entries) > 1 and (
-            len(self._entries) > MAX_ENTRIES
-            or self._cached_items > max_items
-            or self._cached_bytes > max_bytes
-        ):
-            oldest = next(iter(self._entries))
-            if oldest == steam_id:
+
+        def over():
+            return (
+                len(self._entries) > MAX_ENTRIES
+                or self._cached_items > max_items
+                or self._cached_bytes > max_bytes
+            )
+
+        while self._entries and over():
+            oldest = next((key for key in self._entries if key != steam_id), None)
+            if oldest is None:
                 break
             self._drop(oldest)
             logger.info("inventory cache evicted reason=budget accounts=%d", len(self._entries))
+        if steam_id in self._entries and over():
+            self._drop(steam_id)
+            logger.info("inventory cache dropped oversized entry accounts=%d", len(self._entries))
 
     def _fail(self, steam_id, problem):
         self._failures[steam_id] = Failure(problem, self._now())
@@ -267,4 +294,9 @@ class InventoryService:
         )
 
 
-service = InventoryService()
+# Production singleton: the shared database limiter, so budget/cooldown/
+# pacing hold across every worker and replica using this database. The
+# limiter connects lazily; importing this module touches no database.
+service = InventoryService(
+    SteamInventoryClient(limiter=DbProviderLimiter(settings.database_url))
+)
