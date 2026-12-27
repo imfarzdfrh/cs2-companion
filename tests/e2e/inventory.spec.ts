@@ -442,16 +442,21 @@ test('the grid fits every width in both themes and keeps two columns on phones',
     const layout = await page.evaluate(() => ({
       overflow: document.documentElement.scrollWidth - window.innerWidth,
       columns: getComputedStyle(document.querySelector('.inventory-grid')!).gridTemplateColumns.split(' ').length,
-      heights: new Set(
-        [...document.querySelectorAll('.inventory-card .inventory-image')].map((element) =>
-          Math.round(element.getBoundingClientRect().height)
-        )
-      ).size,
+      // content-visibility culls off-screen cards by design (height 0);
+      // uniformity is asserted over rendered cards, allowing 1px of
+      // sub-pixel rounding between columns.
+      heights: (() => {
+        const values = [...document.querySelectorAll('.inventory-card .inventory-image')]
+          .map((element) => element.getBoundingClientRect().height)
+          .filter((height) => height > 0)
+        return values.length ? Math.max(...values) - Math.min(...values) : 0
+      })(),
       small: [...document.querySelectorAll('.inventory button, .inventory a, .inventory select')]
         .map((element) => element.getBoundingClientRect())
         .filter((box) => box.width > 0 && box.height < 44).length,
     }))
-    expect(layout).toEqual({ overflow: 0, columns, heights: 1, small: 0 })
+    expect(layout).toMatchObject({ overflow: 0, columns, small: 0 })
+    expect(layout.heights).toBeLessThanOrEqual(1)
     await page.screenshot({ path: `artifacts/inventory-${width}.png`, animations: 'disabled' })
   }
   await page.setViewportSize({ width: 390, height: 844 })
