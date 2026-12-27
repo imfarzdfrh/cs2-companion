@@ -1,5 +1,6 @@
 import { expect, type Page, type Route } from '@playwright/test'
 import type { CatalogItem, Match, Notice, Profile, Stats } from '../../../packages/types'
+import { inventoryBody, inventoryItem, mockSteamImages } from './inventory'
 
 export const aliceProfile: Profile = {
   id: 1,
@@ -169,6 +170,11 @@ export async function mockAppData(page: Page, options: {
   await page.route(
     (url) => url.pathname === '/v1/catalog',
     (route) => fulfillJson(route, 200, { items: state.catalog })
+  )
+  await mockSteamImages(page)
+  await page.route(
+    (url) => url.pathname === '/v1/me/inventory',
+    (route) => fulfillJson(route, 200, inventoryBody([inventoryItem(1)]))
   )
   await page.route(
     (url) => url.pathname === '/v1/notifications',

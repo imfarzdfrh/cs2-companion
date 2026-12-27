@@ -1,10 +1,16 @@
 export class ApiError extends Error {
   status: number
+  /** Stable machine-readable reason, when the endpoint documents one. */
+  code: string | null
+  /** Seconds until the server accepts another attempt, when it says so. */
+  retryAfter: number | null
 
-  constructor(status: number, message: string) {
+  constructor(status: number, message: string, code?: unknown, retryAfter?: unknown) {
     super(message)
     this.name = 'ApiError'
     this.status = status
+    this.code = typeof code === 'string' ? code : null
+    this.retryAfter = typeof retryAfter === 'number' && retryAfter > 0 ? retryAfter : null
   }
 }
 
@@ -46,11 +52,15 @@ export function createApi(
       if (response.status === 401) onUnauthorized?.()
 
       if (!response.ok) {
-        const detail =
-          data && typeof data === 'object' && 'detail' in data
-            ? (data as { detail?: unknown }).detail
-            : undefined
-        throw new ApiError(response.status, typeof detail === 'string' ? detail : 'Request failed')
+        const { detail, code, retryAfter } = (
+          data && typeof data === 'object' ? data : {}
+        ) as { detail?: unknown; code?: unknown; retryAfter?: unknown }
+        throw new ApiError(
+          response.status,
+          typeof detail === 'string' ? detail : 'Request failed',
+          code,
+          retryAfter
+        )
       }
 
       return data as T

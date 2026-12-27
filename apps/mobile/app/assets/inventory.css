@@ -1,0 +1,477 @@
+/* Steam inventory. Kept apart from the shared sheets; uses their tokens only. */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.inventory-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  color: var(--gold);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.inventory-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 4px 0 12px;
+}
+.inventory-header > div {
+  flex: 1;
+  min-width: 0;
+}
+.inventory-header p {
+  margin-top: 2px;
+  color: var(--muted);
+  font-size: 14px;
+}
+.inventory-header p b {
+  color: var(--text);
+}
+.inventory-header .icon-button {
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--gold);
+}
+.inventory-header .icon-button:disabled {
+  color: var(--muted);
+  cursor: default;
+}
+.inventory-status {
+  flex: none;
+  padding: 3px 8px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+.inventory-status.good {
+  color: var(--text);
+}
+.inventory-status.warn {
+  border-color: var(--gold);
+  color: var(--gold);
+}
+.inventory-spin {
+  animation: inventory-spin 900ms linear infinite;
+}
+@keyframes inventory-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.inventory-note {
+  margin: 0 0 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1.5;
+}
+.inventory-note.warn {
+  border-color: color-mix(in srgb, var(--gold) 45%, transparent);
+}
+.inventory-note b {
+  color: var(--text);
+}
+.inventory-failure {
+  display: grid;
+  gap: 12px;
+  font-size: 15px;
+}
+.inventory-failure ol {
+  margin: 0;
+  padding-left: 20px;
+  list-style: decimal;
+  line-height: 1.6;
+}
+.inventory-failure li {
+  margin: 0;
+  padding: 2px 0;
+}
+.inventory-failure p {
+  color: var(--muted);
+}
+
+.inventory-chips {
+  display: flex;
+  gap: 8px;
+  margin: 0 -18px;
+  padding: 2px 18px 10px;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+}
+.inventory-chips::-webkit-scrollbar {
+  display: none;
+}
+.inventory-chips button {
+  flex: none;
+  min-height: 44px;
+  padding: 0 14px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 15px;
+}
+.inventory-chips button span {
+  margin-left: 4px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.inventory-chips button[aria-pressed='true'] {
+  border-color: var(--gold);
+  background: color-mix(in srgb, var(--gold) 16%, var(--surface));
+}
+.inventory-chips button[aria-pressed='true'],
+.inventory-chips button[aria-pressed='true'] span {
+  color: var(--gold);
+}
+.inventory-chips button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.inventory-tools {
+  display: flex;
+  gap: 8px;
+}
+.inventory-tools .search {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+}
+.inventory-tools .search:focus-within {
+  border-color: var(--gold);
+}
+.inventory-filter-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 0 13px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text);
+}
+.inventory-filter-toggle[aria-expanded='true'] {
+  border-color: var(--gold);
+}
+.inventory-filter-toggle span {
+  color: var(--gold);
+  font-weight: 700;
+}
+.inventory-filters {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+  margin: 10px 0 0;
+  padding: 14px;
+}
+.inventory-filters label {
+  min-width: 0;
+  color: var(--muted);
+  font-size: 14px;
+}
+.inventory-filters select {
+  margin: 4px 0 0;
+  background: var(--panel);
+}
+.inventory-filters .inventory-check {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 44px;
+  color: var(--text);
+}
+.inventory-check input {
+  width: 20px;
+  height: 20px;
+  accent-color: var(--gold);
+}
+.inventory-results {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 8px 0;
+}
+.inventory-results p {
+  color: var(--muted);
+  font-size: 14px;
+}
+.inventory-results p button {
+  min-height: 44px;
+  padding: 0 8px;
+  color: var(--gold);
+}
+.inventory-results select {
+  width: auto;
+  min-height: 44px;
+  margin: 0;
+}
+
+.inventory-grid {
+  display: grid;
+  /* Two columns on phones, three once the app frame is wide enough. */
+  grid-template-columns: repeat(auto-fill, minmax(min(135px, calc(50% - 5px)), 1fr));
+  gap: 10px;
+  margin: 0 0 14px;
+  padding: 0;
+  list-style: none;
+}
+.inventory-grid li {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+  /* Off-screen cards cost no layout or paint, even with thousands loaded. */
+  content-visibility: auto;
+  contain-intrinsic-size: auto 205px;
+}
+.inventory-card {
+  --rarity: var(--border);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  min-width: 0;
+  width: 100%;
+  padding: 0 0 11px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--text);
+  text-align: left;
+}
+.inventory-card > strong,
+.inventory-card > small {
+  max-width: 100%;
+  padding: 0 11px;
+  overflow-wrap: anywhere;
+}
+.inventory-card > strong {
+  margin-top: 6px;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.25;
+}
+.inventory-card > small {
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 500;
+}
+.inventory-rarity::before {
+  content: '';
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-right: 6px;
+  background: var(--rarity);
+  transform: rotate(45deg);
+}
+.inventory-card-image {
+  position: relative;
+  width: 100%;
+  border-bottom: 2px solid var(--rarity);
+}
+.inventory-image {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  background: var(--panel);
+}
+.inventory-image img {
+  /* Out of flow, so no picture can change the size of its box. */
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  padding: 8%;
+  object-fit: contain;
+}
+.inventory-image-missing {
+  display: grid;
+  justify-items: center;
+  gap: 4px;
+  color: var(--muted);
+  font-size: 13px;
+}
+.inventory-badges {
+  position: absolute;
+  top: 7px;
+  left: 7px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.inventory-badges b,
+.inventory-quantity {
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: #10151ee0;
+  color: #fff;
+  font-size: 12px;
+  font-weight: 600;
+}
+.inventory-badges .stattrak {
+  color: #ff9a4d;
+}
+.inventory-badges .souvenir {
+  color: #ffd75e;
+}
+.inventory-quantity {
+  position: absolute;
+  right: 7px;
+  bottom: 7px;
+  font-variant-numeric: tabular-nums;
+}
+.inventory-skeleton > * {
+  display: block;
+  width: 70%;
+  height: 12px;
+  margin: 8px 11px 0;
+  border-radius: 4px;
+  background: linear-gradient(90deg, var(--surface), var(--panel), var(--surface));
+  background-size: 200%;
+  animation: shimmer 1.5s infinite;
+}
+.inventory-skeleton > span {
+  width: 100%;
+  height: auto;
+  margin: 0;
+  border-radius: 0;
+  aspect-ratio: 4 / 3;
+}
+
+.inventory-sheet {
+  position: fixed;
+  inset: auto 0 0;
+  width: 100%;
+  max-width: 480px;
+  max-height: 88dvh;
+  margin: 0 auto;
+  padding: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--border);
+  border-top: 3px solid var(--rarity, var(--border));
+  border-bottom: 0;
+  border-radius: 16px 16px 0 0;
+  background: var(--bg);
+  color: var(--text);
+  animation: inventory-sheet 220ms ease-out;
+}
+.inventory-sheet::backdrop {
+  background: #05080dc4;
+}
+@keyframes inventory-sheet {
+  from {
+    transform: translateY(24px);
+    opacity: 0;
+  }
+}
+.inventory-sheet-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+  padding: 0 18px calc(24px + env(safe-area-inset-bottom, 0px));
+}
+.inventory-sheet header {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin: 0 -18px;
+  padding: 10px 10px 10px 18px;
+  background: var(--bg);
+}
+.inventory-sheet h2 {
+  min-width: 0;
+  font-size: 21px;
+  line-height: 1.2;
+  overflow-wrap: anywhere;
+}
+.inventory-sheet h3 {
+  margin-bottom: 6px;
+  font-size: 16px;
+}
+.inventory-sheet .inventory-image {
+  border-radius: 10px;
+}
+.inventory-sheet .inventory-note,
+.inventory-sheet .fine-print {
+  margin: 0;
+}
+.inventory-actions {
+  display: flex;
+  gap: 8px;
+}
+.inventory-actions .button {
+  flex: 1;
+  margin: 0;
+}
+.inventory-sheet dl {
+  margin: 0;
+  font-size: 15px;
+}
+.inventory-sheet dl div {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--border);
+}
+.inventory-sheet dt {
+  flex: none;
+  color: var(--muted);
+}
+.inventory-sheet dd {
+  min-width: 0;
+  margin: 0;
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+.inventory-description {
+  margin-bottom: 8px;
+  color: var(--muted);
+  font-size: 15px;
+  line-height: 1.5;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+.inventory-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.inventory-tags li {
+  padding: 4px 9px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  font-size: 14px;
+}
+.inventory-tags small {
+  color: var(--muted);
+}

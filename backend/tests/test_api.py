@@ -62,6 +62,8 @@ def test_health_and_capabilities(client):
     "method,path",
     [
         ("GET", "/v1/me"),
+        ("GET", "/v1/me/inventory"),
+        ("POST", "/v1/me/inventory/refresh"),
         ("GET", "/v1/favorites"),
         ("GET", "/v1/stats"),
         ("GET", "/v1/snapshots"),
