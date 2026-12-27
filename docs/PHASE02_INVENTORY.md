@@ -193,6 +193,44 @@ pnpm --filter @cs2/mobile build
 npx playwright test                  # full E2E (downloads browsers in CI)
 ```
 
+## Phase 02.1 — independent review fixes
+
+Each finding was first reproduced with a failing test on the reviewed
+HEAD (`8a29221`), then fixed. 21 regression tests were added
+(`tests/test_inventory.py`, "Phase 02.1" section): 18 failed before the
+fixes, 3 already passed (marked below).
+
+| # | Finding | Verdict | Fix / evidence |
+|---|---|---|---|
+| 1 | Daily budget check-then-count race; timeouts/failures uncounted | **Confirmed, fixed** | Atomic `reserve()` before every send (`provider_limiter.py`); concurrency + timeout + transport counting tests |
+| 2 | Pacing bypassed by simultaneous starters | **Confirmed, fixed** | Reserved start slots (`pace_slot`); concurrent pacing test |
+| 3 | Cooldown not re-checked before attempts during waits | **Confirmed, fixed** | `reserve()` re-checks cooldown synchronously before send; dedicated test |
+| 4 | Retry-After shortened to the 30-min cap | **Confirmed, fixed** | `cooldown_delay` raises backoff to the requested value, never lowers it; existing `999999` case updated |
+| 5 | Byte cap applied only to HTTP 200 | **Confirmed, fixed** | `_send_bounded` streams every status; overflow bodies discarded (`overflowed` flag) so a capped 403 can never mimic the `null` reply |
+| 6 | Unbounded accumulated descriptions/properties/payload | **Confirmed, fixed** | Distinct descriptions/properties ≤ item cap, property lists ≤ 128, cumulative payload ≤ `STEAM_INVENTORY_MAX_TOTAL_BYTES` (32 MiB) |
+| 7 | Cache budgets violable by one oversized entry; insertion-order eviction | **Confirmed, fixed** | Strict budgets (lone oversized entry dropped, response still served); access-based LRU (`move_to_end` on read) with tests |
+| 8 | Byte accounting counted characters, conflated with RSS | **Confirmed, fixed** | UTF-8 byte counting (`estimate_entry_size`); serialized-size vs RSS distinction documented; peak-RSS/tracemalloc test under 3× concurrent 5,000-item loads |
+| 9 | Unbounded pending retrievals | **Confirmed, fixed** | `STEAM_INVENTORY_MAX_PENDING_RETRIEVALS` (8) → `server_busy`; blocking-transport test |
+| 10 | Exactly-5,000 inventory misreported truncated | **Confirmed, fixed** | Truncation only on cap overflow or more pages beyond the cap; exact-cap and +1 tests at 5,000 |
+| 11 | Private/unknown wording overstated unverified behavior | **Confirmed (wording), fixed** | Narrow exact-`null` mapping kept; docs/code now attribute it to third-party reports, fixture-verified only |
+| 12 | Multi-worker/replica bypass; unsafe opt-out flag | **Confirmed, fixed** | `steam_inventory_require_single_worker` bypass **removed** (workers ≠ 1 always blocks); production limiter is database-backed with atomic guarded UPDATEs — workers/replicas sharing one DB share budget/cooldown/pacing (thread-atomicity test). Residual: replicas with *separate* databases cannot share state; documented as unsupported while enabled |
+| 13 | Disabled provider could serve cache | **Disproven** (already gated) | Gate runs before cache/network; regression test added anyway |
+| 14 | `.env.example`/Compose/deployment docs incomplete | **Confirmed, fixed** | All 15 inventory variables documented; Compose defaults provider off + `replicas: 1`; deployment section in `docs/INVENTORY.md` |
+| 15 | `/v1/capabilities` consumers | **Verified compatible** | No frontend consumer exists; the four state strings are unchanged |
+| 16 | Filter panel consumes mobile viewport | **Confirmed, fixed** | Filters moved to an animated bottom sheet (native dialog: focus trap, Escape, focus return, Done button, safe-area padding); closed by default, active count stays on the toggle, grid/list state untouched. Screenshots: `filter-sheet-320.png`, `filter-sheet-390.png` |
+
+Phase 02.1 verification: backend **SQLite 385 passed/16 skipped**,
+**PostgreSQL 400 passed/1 skipped** — the single skip is
+`test_elo_recording.py:203` ("SQLite pragmas only apply to the SQLite
+engine"), a SQLite-only assertion that is inapplicable by design on
+PostgreSQL. Frontend unit 40/40, lint/typecheck exit 0, **both**
+production builds (mobile + website) exit 0, full Playwright suite
+**117 passed** locally (sandbox Chromium via a temporary, uncommitted
+config override — CI runs the committed configuration), OpenAPI
+byte-identical (36 paths). `docker` is unavailable in the review
+sandbox; `compose.yaml` was validated by YAML parsing (15 inventory
+variables, `replicas: 1`) — image builds are exercised by CI.
+
 ## Explicit non-actions
 
 PR #17 was not merged or closed. This branch is **not merged to `main`**.

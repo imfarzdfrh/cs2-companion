@@ -239,14 +239,20 @@ onUnmounted(() => {
             type="button"
             class="inventory-filter-toggle"
             :aria-expanded="filtersOpen"
-            aria-controls="inventory-filters"
+            aria-haspopup="dialog"
+            aria-controls="inventory-filters-sheet"
             @click="filtersOpen = !filtersOpen"
           >
             <SlidersHorizontal :size="17" /> Filters
             <span v-if="filterCount">{{ filterCount }}</span>
           </button>
         </div>
-        <InventoryFilterPanel v-show="filtersOpen" v-model="filters" v-bind="options" />
+        <InventoryFiltersSheet
+          v-if="filtersOpen"
+          v-model="filters"
+          v-bind="options"
+          @close="filtersOpen = false"
+        />
         <div class="inventory-results">
           <p role="status">
             {{ resultCount.toLocaleString('en') }} {{ resultCount === 1 ? 'item' : 'items' }}
