@@ -95,6 +95,13 @@ class InventoryResponse(BaseModel):
         description="partial: retrieval stopped before Steam's last page"
     )
     partialReason: str | None = None
+    truncated: bool = Field(
+        False,
+        description=(
+            "True when this server capped a complete upstream inventory on "
+            "purpose (item or page limit); the reported total is still Steam's"
+        ),
+    )
     stale: bool = Field(description="Cached data that is due for a refresh")
     syncedAt: str
     refreshAvailableIn: int = Field(description="Seconds until a refresh is accepted")

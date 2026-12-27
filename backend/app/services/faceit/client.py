@@ -3,12 +3,13 @@ import math
 import time
 from copy import deepcopy
 from datetime import datetime, timezone
-from email.utils import parsedate_to_datetime
 
 import httpx
 from fastapi import HTTPException
 
 from app.core.config import settings
+from app.core.http_retry import parse_retry_after as _parse_retry_after_impl
+from app.core.http_retry import retry_delay as _retry_delay_impl
 
 MAX_CACHE_ENTRIES = 500
 DEFAULT_MAX_CONCURRENT = 8
@@ -117,34 +118,16 @@ def effective_store_ttl(path, data, requested_ttl):
 
 
 def _parse_retry_after(raw):
-    """Seconds from a Retry-After header (delta-seconds or HTTP-date)."""
-    raw = raw.strip()
-    try:
-        return float(raw)
-    except ValueError:
-        pass
-    try:
-        moment = parsedate_to_datetime(raw)
-    except (TypeError, ValueError):
-        return None
-    if moment is None:
-        return None
-    if moment.tzinfo is None:
-        moment = moment.replace(tzinfo=timezone.utc)
-    return (moment - datetime.now(timezone.utc)).total_seconds()
+    """Seconds from a Retry-After header. Shared implementation (app.core.http_retry)."""
+    return _parse_retry_after_impl(raw)
 
 
 def _retry_delay(response, attempt):
     """Wait before the next retry attempt: the provider's Retry-After when
     parseable (delta-seconds or HTTP-date, returned uncapped — the caller
     decides whether waiting it out is acceptable), otherwise exponential
-    backoff from 0.2s."""
-    raw = response.headers.get("Retry-After")
-    if raw:
-        delay = _parse_retry_after(raw)
-        if delay is not None:
-            return max(delay, 0.0)
-    return 0.2 * 2**attempt
+    backoff from 0.2s. Shared implementation (app.core.http_retry)."""
+    return _retry_delay_impl(response, attempt, base=0.2)
 
 
 class FaceitClient:

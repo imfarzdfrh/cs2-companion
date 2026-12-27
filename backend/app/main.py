@@ -153,7 +153,7 @@ def capabilities():
     return {
         "steam": True,
         "faceit": bool(settings.faceit_api_key),
-        "inventory": "steam-community",
+        "inventory": settings.inventory_provider_state(),
         "push": False,
         "detectorDevices": settings.detector_devices_enabled,
         "detectorIngestion": settings.detector_ingestion_enabled,

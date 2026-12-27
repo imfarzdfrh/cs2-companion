@@ -5,8 +5,10 @@ exists only in these tests; the application has no built-in items.
 """
 
 import asyncio
+import gzip
 import json
 import logging
+import threading
 from datetime import datetime, timedelta, timezone
 
 import httpx
@@ -19,7 +21,7 @@ from app.api.security import digest
 from app.main import app, buckets
 from app.models.database import Base, Session, User, db_session
 from app.services.steam import inventory
-from app.services.steam.inventory import InventoryService
+from app.services.steam.inventory import Entry, InventoryService, estimate_entry_size
 from app.services.steam.inventory_client import (
     MAX_PAGES,
     RATE_LIMIT_COOLDOWN,
@@ -30,6 +32,23 @@ from app.services.steam.inventory_items import build_items, plain_text, summariz
 
 ALICE = "76561198000000000"
 BOB = "76561198000000001"
+
+
+@pytest.fixture(autouse=True)
+def authorized_provider(monkeypatch):
+    """Activate the provider gate for one test.
+
+    Every request in this module is answered by an in-process fixture, never
+    by Steam. Authorization is granted here explicitly so the default path
+    under test is the authorized one; the disabled and unauthorized paths
+    have their own tests below.
+    """
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "steam_inventory_provider_enabled", True, raising=False)
+    monkeypatch.setattr(settings, "steam_inventory_provider_authorized", True, raising=False)
+    monkeypatch.setattr(settings, "steam_inventory_max_workers", 1, raising=False)
+    monkeypatch.setattr(settings, "steam_inventory_require_single_worker", True, raising=False)
 
 
 class Clock:
@@ -128,7 +147,7 @@ def page(assets, descriptions=(), cursor=None, total=None, **extra):
     return httpx.Response(200, json=body)
 
 
-def make(handler):
+def make(handler, date_fn=None):
     """A service whose Steam is ``handler`` and whose clock does not wait."""
     clock = Clock()
     calls = []
@@ -140,7 +159,7 @@ def make(handler):
             raise result
         return result
 
-    client = SteamInventoryClient(httpx.MockTransport(record), clock, clock.sleep)
+    client = SteamInventoryClient(httpx.MockTransport(record), clock, clock.sleep, date_fn)
     return InventoryService(client, clock), calls, clock
 
 
@@ -261,13 +280,20 @@ async def failure(handler):
 
 
 async def test_private_inventory_is_not_retried():
-    error, calls, _ = await failure(lambda r, n: httpx.Response(403, json=None))
+    error, calls, _ = await failure(lambda r, n: httpx.Response(403, text="null"))
     assert (error.code, error.status_code, len(calls)) == ("inventory_private", 409, 1)
 
 
 async def test_blocked_server_is_not_called_private():
     error, _, _ = await failure(lambda r, n: httpx.Response(403, text="<html>Access Denied"))
-    assert error.code == "steam_unavailable"
+    assert error.code == "inventory_refused_unknown"
+
+
+async def test_empty_403_body_is_not_confirmed_private():
+    """An empty or JSON-object 403 body does not identify a private inventory."""
+    for body in ("", '{"error": "blocked"}', " "):
+        error, _, _ = await failure(lambda r, n: httpx.Response(403, text=body))
+        assert error.code == "inventory_refused_unknown", body
 
 
 async def test_rate_limit_stops_all_requests_and_backs_off():
@@ -517,7 +543,7 @@ async def test_partial_refresh_does_not_replace_complete_data():
 
 
 async def test_repeated_failures_do_not_flood_steam():
-    service, calls, clock = make(lambda r, n: httpx.Response(403, json=None))
+    service, calls, clock = make(lambda r, n: httpx.Response(403, text="null"))
     for read in (service.get, service.get, service.refresh):
         with pytest.raises(InventoryError):
             await read(ALICE)
@@ -555,7 +581,7 @@ async def test_logs_hold_no_account_or_item_data(caplog):
     with caplog.at_level(logging.DEBUG, logger="cs2.steam.inventory"):
         service, _, _ = make(one_item)
         await service.get(ALICE)
-        failing, _, _ = make(lambda r, n: httpx.Response(403, json=None))
+        failing, _, _ = make(lambda r, n: httpx.Response(403, text="null"))
         with pytest.raises(InventoryError):
             await failing.get(BOB)
     assert "assets=1" in caplog.text and "code=inventory_private" in caplog.text
@@ -650,7 +676,7 @@ def test_refresh_needs_csrf_and_reports_the_cooldown(api):
 @pytest.mark.parametrize(
     "response,status,code",
     [
-        (httpx.Response(403, json=None), 409, "inventory_private"),
+        (httpx.Response(403, text="null"), 409, "inventory_private"),
         (httpx.Response(429), 503, "steam_rate_limited"),
         (httpx.Response(200, text="?"), 502, "steam_invalid_response"),
     ],
@@ -674,3 +700,334 @@ def test_session_revoked_while_steam_answers_gets_nothing(api):
     api.cookies.set("cs2_session", "alice")
     response = api.get("/v1/me/inventory")
     assert response.status_code == 401 and "items" not in json.loads(response.text)
+
+
+# --- Phase 02 hardening: fail-closed provider gate and resource bounds -------
+
+async def test_provider_disabled_by_default(monkeypatch):
+    """While the provider is not authorized, no request leaves the process."""
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "steam_inventory_provider_enabled", False, raising=False)
+    monkeypatch.setattr(settings, "steam_inventory_provider_authorized", False, raising=False)
+    service, calls, _ = make(one_item)
+    with pytest.raises(InventoryError) as error:
+        await service.get(ALICE)
+    assert error.value.code == "provider_disabled" and calls == []
+    assert service._entries == {} and service._failures == {}
+
+
+async def test_enabled_without_authorization_stays_closed(monkeypatch):
+    """Flipping only the enabled flag is not enough: authorization is its own
+    explicit decision, and a private deployment grants it by itself never."""
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "steam_inventory_provider_enabled", True, raising=False)
+    monkeypatch.setattr(settings, "steam_inventory_provider_authorized", False, raising=False)
+    service, calls, _ = make(one_item)
+    with pytest.raises(InventoryError) as error:
+        await service.get(ALICE)
+    assert error.value.code == "provider_disabled" and calls == []
+
+
+async def test_multi_worker_deployment_stays_closed(monkeypatch):
+    """Cache and cooldown are process-local, so N workers multiply upstream
+    traffic while each keeps a private cooldown. The provider refuses to
+    activate on a declared multi-worker deployment."""
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "steam_inventory_max_workers", 2, raising=False)
+    service, calls, _ = make(one_item)
+    with pytest.raises(InventoryError) as error:
+        await service.get(ALICE)
+    assert error.value.code == "provider_disabled" and calls == []
+
+
+async def test_reader_itself_refuses_when_not_authorized(monkeypatch):
+    """The gate is in the reader too, not only in the service front end."""
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "steam_inventory_provider_enabled", False, raising=False)
+    monkeypatch.setattr(settings, "steam_inventory_provider_authorized", False, raising=False)
+    clock = Clock()
+    client = SteamInventoryClient(httpx.MockTransport(one_item), clock, clock.sleep)
+    with pytest.raises(InventoryError) as error:
+        await client.fetch(ALICE)
+    assert error.value.code == "provider_disabled"
+
+
+def test_endpoint_reports_provider_disabled(api, monkeypatch):
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "steam_inventory_provider_enabled", False, raising=False)
+    calls, _ = api.start(one_item)
+    api.cookies.set("cs2_session", "alice")
+    response = api.get("/v1/me/inventory")
+    assert response.status_code == 503 and calls == []
+    body = response.json()
+    assert body["code"] == "provider_disabled" and set(body) == {"detail", "code", "retryAfter"}
+    refresh = api.post("/v1/me/inventory/refresh", headers={"x-csrf-token": "csrf-alice"})
+    assert refresh.status_code == 503 and refresh.json()["code"] == "provider_disabled"
+
+
+def test_capabilities_report_provider_state(api, monkeypatch):
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "steam_inventory_provider_enabled", False, raising=False)
+    assert api.get("/v1/capabilities").json()["inventory"] == "disabled"
+    monkeypatch.setattr(settings, "steam_inventory_provider_enabled", True, raising=False)
+    monkeypatch.setattr(settings, "steam_inventory_provider_authorized", False, raising=False)
+    assert api.get("/v1/capabilities").json()["inventory"] == "unauthorized"
+    monkeypatch.setattr(settings, "steam_inventory_provider_authorized", True, raising=False)
+    assert api.get("/v1/capabilities").json()["inventory"] == "active"
+    monkeypatch.setattr(settings, "steam_inventory_max_workers", 4, raising=False)
+    assert api.get("/v1/capabilities").json()["inventory"] == "multi-worker"
+
+
+async def test_item_cap_truncates_a_huge_account(monkeypatch):
+    """Retrieval stops at the configured cap and says so precisely."""
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "steam_inventory_max_items", 5000, raising=False)
+
+    def handler(request, n):
+        base = (n - 1) * 2000
+        return page(
+            [asset(base + i, 1) for i in range(1, 2001)],
+            [description(1, "AK-47 | Redline", RIFLE)],
+            cursor=n * 2000,
+            total=9999,
+        )
+
+    service, calls, _ = make(handler)
+    response = await service.get(ALICE)
+    assert (response.status, response.partialReason, response.truncated) == (
+        "partial",
+        "item_limit",
+        True,
+    )
+    assert response.summary.uniqueAssets == 5000
+    assert response.reportedCount == 9999
+    assert response.hiddenCount == 0  # partial: no complete list to diff
+    assert len(calls) == 3
+
+
+async def test_small_account_is_not_marked_truncated(monkeypatch):
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "steam_inventory_max_items", 5000, raising=False)
+    service, _, _ = make(one_item)
+    response = await service.get(ALICE)
+    assert (response.status, response.truncated) == ("complete", False)
+
+
+async def test_page_limit_stays_a_truncation_not_a_failure():
+    """Hitting the reader's own page cap is a deliberate cap of this server."""
+    service, _, _ = make(lambda r, n: page([asset(n, 1)], [AK], cursor=n, total=999999))
+    response = await service.get(ALICE)
+    assert (response.partialReason, response.truncated) == ("page_limit", True)
+
+
+async def test_cache_item_budget_evicts_the_oldest_account(monkeypatch):
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "steam_inventory_cache_max_items", 3, raising=False)
+    service, _, _ = make(one_item)
+    for sid in (ALICE, BOB, "76561198000000002", "76561198000000003"):
+        await service.get(sid)
+    assert ALICE not in service._entries  # least recently used, evicted first
+    assert len(service._entries) == 3 and service._cached_items == 3
+
+
+async def test_cache_byte_budget_evicts_the_oldest_account(monkeypatch):
+    from app.core.config import settings
+
+    service, _, _ = make(one_item)
+    await service.get(ALICE)
+    size = service._entries[ALICE].byte_size
+    assert size > 0
+    monkeypatch.setattr(settings, "steam_inventory_cache_max_bytes", 2 * size - 1, raising=False)
+    await service.get(BOB)
+    assert ALICE not in service._entries and BOB in service._entries
+    assert service._cached_bytes <= 2 * size - 1
+
+
+async def test_newest_entry_survives_a_tight_budget(monkeypatch):
+    """Eviction keeps the account the user is looking at."""
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "steam_inventory_cache_max_items", 1, raising=False)
+    service, _, _ = make(one_item)
+    await service.get(ALICE)
+    await service.get(BOB)
+    assert BOB in service._entries
+
+
+async def test_daily_request_budget_stops_all_accounts(monkeypatch):
+    """A provider-wide ceiling shared by every account in the process."""
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "steam_inventory_daily_request_budget", 2, raising=False)
+
+    def handler(request, n):
+        if n == 1:
+            return page([asset(1, 1)], [AK], cursor=1)
+        return page([asset(2, 1)], [AK])
+
+    service, calls, _ = make(handler)
+    first = await service.get(ALICE)
+    assert len(calls) == 2
+    with pytest.raises(InventoryError) as error:
+        await service.get(BOB)
+    assert error.value.code == "daily_budget_exhausted"
+    assert error.value.retry_after and error.value.retry_after >= 1
+    assert len(calls) == 2  # not a single extra request left the process
+    assert first.stale is False
+
+
+async def test_daily_request_budget_resets_the_next_day(monkeypatch):
+    from app.core.config import settings
+
+    day = [datetime(2026, 1, 1, 23, 59, 0, tzinfo=timezone.utc)]
+
+    def date_fn():
+        return day[0]
+
+    monkeypatch.setattr(settings, "steam_inventory_daily_request_budget", 2, raising=False)
+
+    def handler(request, n):
+        if n == 1:
+            return page([asset(1, 1)], [AK], cursor=1)
+        return page([asset(2, 1)], [AK])
+
+    service, calls, clock = make(handler, date_fn=date_fn)
+    await service.get(ALICE)
+    with pytest.raises(InventoryError):
+        await service.get(BOB)
+    clock.now += 30  # the recorded failure ages out
+    day[0] += timedelta(minutes=2)  # UTC midnight passes
+    await service.get(BOB)
+    assert len(calls) == 3 and service.client.requests_today() == 1
+
+
+async def test_account_fetches_are_paced_provider_wide(monkeypatch):
+    """At least the configured interval between two upstream fetch starts."""
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "steam_inventory_min_fetch_interval", 5.0, raising=False)
+    service, calls, clock = make(one_item)
+    await service.get(ALICE)
+    await service.get(BOB)
+    assert 5.0 in clock.slept and len(calls) == 2
+
+
+async def test_no_pacing_is_configurable(monkeypatch):
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "steam_inventory_min_fetch_interval", 0.0, raising=False)
+    service, _, clock = make(one_item)
+    await service.get(ALICE)
+    await service.get(BOB)
+    assert clock.slept == [] or 2.0 not in clock.slept
+
+
+async def test_upstream_concurrency_is_bounded(monkeypatch):
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "steam_inventory_max_upstream_concurrency", 1, raising=False)
+    clock = Clock()
+    client = SteamInventoryClient(httpx.MockTransport(one_item), clock, clock.sleep)
+    assert client._slots()._value == 1
+
+
+async def test_oversized_first_page_is_rejected(monkeypatch):
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "steam_inventory_max_page_bytes", 2048, raising=False)
+    body = json.dumps(
+        {"success": 1, "assets": [], "descriptions": [], "total_inventory_count": 0}
+    ).encode() + b" " * 4096
+    error, _, _ = await failure(lambda r, n: httpx.Response(200, content=body))
+    assert error.code == "steam_payload_too_large"
+
+
+async def test_oversized_later_page_keeps_the_first_pages(monkeypatch):
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "steam_inventory_max_page_bytes", 2048, raising=False)
+
+    def handler(request, n):
+        if n == 1:
+            return page([asset(1, 1)], [AK], cursor=1)
+        body = json.dumps(
+            {"success": 1, "assets": [], "descriptions": [], "total_inventory_count": 9}
+        ).encode() + b" " * 4096
+        return httpx.Response(200, content=body)
+
+    service, calls, _ = make(handler)
+    response = await service.get(ALICE)
+    assert (response.status, response.partialReason) == ("partial", "steam_payload_too_large")
+    assert response.summary.uniqueAssets == 1
+    assert response.lastError is None
+
+
+async def test_older_retrieval_does_not_drop_a_newer_inflight_entry():
+    """F-7: a finished task must only remove its own in-flight entry."""
+    started = threading.Event()
+    release = threading.Event()
+
+    def slow(request, n):
+        started.set()
+        release.wait(5)
+        return one_item(request, n)
+
+    service, _, _ = make(slow)
+    loop = asyncio.get_running_loop()
+    first = loop.create_task(service._load(ALICE))
+    while not started.is_set():
+        await asyncio.sleep(0)
+    sentinel = loop.create_task(asyncio.sleep(3600))
+    service._inflight[ALICE] = sentinel
+    release.set()
+    await first
+    assert service._inflight.get(ALICE) is sentinel
+    sentinel.cancel()
+
+
+def test_large_inventory_memory_and_response_size():
+    """The F-2 data point for a capped account, recorded as a regression test.
+
+    A full 5,000-item entry (the default cap) is measured: serialized cache
+    size and HTTP response size, raw and gzipped, must stay inside the
+    configured budgets. The audit measured ≈7.9 KB of objects and a 5.61 MB
+    JSON response for 5,000 items.
+    """
+    from app.core.config import settings
+    from app.services.steam.inventory_client import RawInventory
+
+    monkey_free_items = 5000
+    raw = RawInventory(
+        assets={str(n): asset(n, 1) for n in range(1, monkey_free_items + 1)},
+        descriptions={("1", "0"): AK},
+    )
+    items = build_items(ALICE, raw)
+    entry = Entry(
+        items=items,
+        summary=summarize(items),
+        reported_count=monkey_free_items,
+        partial_reason=None,
+        stored_at=1000.0,
+        synced_at=datetime(2026, 1, 1, tzinfo=timezone.utc),
+        byte_size=estimate_entry_size(items),
+    )
+    service = InventoryService(client=None, clock=lambda: 1000.0)
+    service._store(ALICE, entry)
+    assert service._cached_items == monkey_free_items
+    assert service._cached_bytes == entry.byte_size
+    # One capped account must fit the default process-wide byte budget on
+    # its own, with room for other accounts.
+    assert entry.byte_size < settings.steam_inventory_cache_max_bytes / 2
+    response = service._response(ALICE, entry)
+    body = response.model_dump_json().encode()
+    assert len(body) < settings.steam_inventory_cache_max_bytes  # raw response bound
+    assert len(gzip.compress(body, 5)) < 1_000_000  # what a phone actually downloads
