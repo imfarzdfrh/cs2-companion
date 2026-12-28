@@ -1,4 +1,7 @@
-/* Website type system layered separately so design/layout styles can evolve independently. */
+/* Website type system layered separately so design/layout styles can evolve independently.
+   Desktop readability scale (visual polish): Barlow Condensed renders small at equal
+   pixel sizes, so marketing-site text sits at the top of the usual ranges.
+   Scoped to the marketing website only — mobile app sizes live in apps/mobile. */
 :root {
   font-family: var(--cs2-font-family);
   font-variant-numeric: lining-nums tabular-nums;
@@ -45,12 +48,8 @@ h4 {
 .logo > span {
   font-weight: var(--cs2-weight-brand);
 }
-.site-header nav {
-  font-weight: 500;
-}
 .button,
-.signin,
-.theme-switch button {
+.signin {
   font-weight: var(--cs2-weight-button);
 }
 .eyebrow,
@@ -61,11 +60,7 @@ h4 {
 .hero-bottom {
   letter-spacing: var(--cs2-tracking-tactical);
 }
-.preview-stats b,
-.mock-modes > span,
-.mock-stats b,
-.mock-match > span,
-.mock-match > b {
+.preview-stats b {
   font-variant-numeric: lining-nums tabular-nums;
   font-feature-settings:
     'tnum' 1,
@@ -84,59 +79,175 @@ svg text {
   letter-spacing: -0.02em;
   line-height: 1.05;
 }
+
+/* --- Readability scale: navigation, buttons, body copy, secondary labels --- */
 .site-header nav {
-  font-size: 12px;
+  font-size: 18px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
 }
 .signin {
-  font-size: 12px;
+  font-size: 17px;
+  letter-spacing: 0.02em;
 }
 .button {
-  font-size: 13px;
+  font-size: 17px;
+  letter-spacing: 0.03em;
 }
-.hero .eyebrow,
-.feature-content .eyebrow,
-.closing .eyebrow {
-  font-size: 10px;
+.hero-copy > p {
+  font-size: 19px;
+  line-height: 1.65;
+  color: #c4c8cf;
 }
-.hero-footnote,
-.hero-bottom,
-.preview-label,
-.preview-bottom {
-  font-size: 9px;
-}
-.player-line small,
-.preview-stats small,
-.provider-strip small,
-.mock-top span,
-.mock-banner small,
-.mock-modes small,
-.mock-stats small,
-.mock-match small,
-.mock-nav small {
-  font-size: 9px;
-}
-.provider-strip > span,
-.feature-content > a,
-.showcase li,
-.theme-switch button,
-.mock-top,
-.phone-mock h4,
-.mock-match {
-  font-size: 12px;
+.section-heading p,
+.showcase p {
+  font-size: 18px;
+  line-height: 1.7;
+  color: #aeb4bd;
 }
 .feature-content p {
+  font-size: 18px;
+  line-height: 1.65;
+  color: #b4b9c1;
+}
+.feature-content h3 {
+  font-size: 28px;
+}
+.feature-content > a {
+  font-size: 16px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+}
+.eyebrow {
+  font-size: 14px;
+  letter-spacing: 0.18em;
+}
+.feature-number {
+  font-size: 14px;
+}
+.hero-footnote {
+  font-size: 13px;
+  letter-spacing: 0.14em;
+  color: #9aa1ab;
+}
+.hero-bottom {
+  font-size: 12px;
+  letter-spacing: 0.18em;
+  color: #9aa1ab;
+}
+.preview-label,
+.preview-bottom {
+  font-size: 12px;
+  letter-spacing: 0.12em;
+}
+.player-line strong {
+  font-size: 17px;
+}
+.player-line small,
+.preview-stats small {
+  font-size: 12px;
+  letter-spacing: 0.12em;
+}
+.rank-verified {
   font-size: 12px;
 }
+.provider-strip > span {
+  font-size: 13px;
+  letter-spacing: 0.16em;
+}
+.provider-strip small {
+  font-size: 11px;
+  letter-spacing: 0.14em;
+}
+.showcase li {
+  font-size: 17px;
+  line-height: 1.5;
+}
 .showcase p.fine {
-  font-size: 11px;
+  font-size: 15px;
+  line-height: 1.6;
 }
-.mock-greeting small {
-  font-size: 10px;
+.faq summary {
+  font-size: 18px;
+  font-weight: 600;
 }
-.mock-match > em {
-  font-size: 10px;
+.faq details p {
+  font-size: 17px;
+  line-height: 1.7;
 }
-.closing p,
+.closing p {
+  font-size: 15px;
+  color: #9aa1ab;
+}
+footer > p {
+  font-size: 16px;
+}
+footer > div {
+  font-size: 16px;
+}
 footer > small {
-  font-size: 11px;
+  font-size: 13px;
+  line-height: 1.6;
+}
+.document > p {
+  font-size: 18px;
+}
+.info-grid p {
+  font-size: 17px;
+}
+.info-grid a {
+  font-size: 16px;
+  font-weight: 600;
+}
+
+/* Small screens: keep the same hierarchy, one step down, so nothing wraps or clips. */
+@media (max-width: 700px) {
+  .site-header nav {
+    font-size: 18px;
+  }
+  .signin {
+    font-size: 15px;
+  }
+  .button {
+    font-size: 16px;
+  }
+  .hero-copy > p {
+    font-size: 17px;
+  }
+  .eyebrow {
+    font-size: 12px;
+  }
+  .hero-footnote {
+    font-size: 11px;
+    flex-wrap: wrap;
+  }
+  .hero-bottom {
+    font-size: 10px;
+  }
+  .section-heading p,
+  .showcase p {
+    font-size: 17px;
+  }
+  .feature-content p {
+    font-size: 17px;
+  }
+  .feature-content h3 {
+    font-size: 27px;
+  }
+  .showcase li {
+    font-size: 16px;
+  }
+  .faq summary {
+    font-size: 17px;
+  }
+  .faq details p {
+    font-size: 16px;
+  }
+  footer > p,
+  footer > div {
+    font-size: 15px;
+  }
+  .document > p {
+    font-size: 17px;
+  }
 }
