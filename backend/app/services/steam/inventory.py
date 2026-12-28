@@ -10,6 +10,7 @@ total, and at most steam_inventory_cache_max_bytes of serialized entries.
 """
 
 import asyncio
+import json
 import logging
 import time
 from collections import OrderedDict
@@ -58,6 +59,10 @@ class Entry:
     # which also holds Python object overhead and is measured separately
     # in tests. Never sent anywhere.
     byte_size: int = 0
+    # Items serialized once, at retrieval time. Rendering a response for
+    # any number of callers reuses this text instead of re-serializing
+    # up to 5,000 items per caller (Phase 02.2).
+    items_json: str = ""
 
     @property
     def truncated(self):
@@ -69,6 +74,17 @@ class Entry:
 class Failure:
     problem: InventoryError
     at: float
+
+
+def serialize_items(items):
+    """``(items as a JSON array string, serialized UTF-8 byte size)``.
+
+    One pass over the items, in a worker thread at retrieval time, so the
+    expensive serialization is paid once per retrieval — however many
+    callers share it — instead of once per response.
+    """
+    parts = [item.model_dump_json() for item in items]
+    return "[" + ",".join(parts) + "]", sum(len(part.encode("utf-8")) for part in parts)
 
 
 def estimate_entry_size(items):
@@ -186,7 +202,7 @@ class InventoryService:
         try:
             raw = await self.client.fetch(steam_id)
             items = await asyncio.to_thread(build_items, steam_id, raw)
-            byte_size = await asyncio.to_thread(estimate_entry_size, items)
+            items_json, byte_size = await asyncio.to_thread(serialize_items, items)
             entry = Entry(
                 items=items,
                 summary=summarize(items),
@@ -195,6 +211,7 @@ class InventoryService:
                 stored_at=self._now(),
                 synced_at=datetime.now(timezone.utc),
                 byte_size=byte_size,
+                items_json=items_json,
             )
             previous = self._entry(steam_id)
             if entry.partial_reason and previous and not previous.partial_reason:
@@ -258,6 +275,30 @@ class InventoryService:
         self._failures.move_to_end(steam_id)
         while len(self._failures) > MAX_ENTRIES:
             self._failures.popitem(last=False)
+
+    def render_json(self, response, steam_id):
+        """Serialize ``response`` to JSON bytes for the HTTP route.
+
+        The items segment — by far the expensive part — is reused from
+        the cache entry's one-time serialization when that exact entry
+        produced this response; only the small dynamic fields (stale,
+        refreshAvailableIn, lastError, ...) are re-rendered per caller.
+        Falls back to a full dump when the entry is gone or replaced.
+        """
+        entry = self._entries.get(steam_id)
+        # Pydantic copies the list (not the items) into the response, so
+        # identity is checked on the items themselves, plus length.
+        same_items = (
+            entry is not None
+            and entry.items_json
+            and len(entry.items) == len(response.items)
+            and (not entry.items or entry.items[0] is response.items[0])
+        )
+        if same_items:
+            base = response.model_dump(mode="json", exclude={"items"})
+            head = json.dumps(base, ensure_ascii=False, separators=(",", ":"))
+            return (head[:-1] + ',"items":' + entry.items_json + "}").encode("utf-8")
+        return response.model_dump_json().encode("utf-8")
 
     def _response(self, steam_id, entry):
         ttl = settings.steam_inventory_cache_ttl

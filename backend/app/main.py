@@ -438,6 +438,20 @@ INVENTORY_ERRORS = {
 }
 
 
+_inventory_render_slots = None
+_inventory_render_loop = None
+
+
+def _inventory_render_semaphore():
+    """Bound concurrent response renders (loop-aware, like other slots)."""
+    global _inventory_render_slots, _inventory_render_loop
+    loop = asyncio.get_running_loop()
+    if _inventory_render_loop is not loop:
+        _inventory_render_slots = asyncio.Semaphore(2)
+        _inventory_render_loop = loop
+    return _inventory_render_slots
+
+
 async def _inventory_response(request, db, user, read):
     """Run ``read`` for the session's own account and serialize the result."""
     steam_id = user.steam_id
@@ -451,17 +465,25 @@ async def _inventory_response(request, db, user, read):
         raise HTTPException(401, "Sign in with Steam")
     # Thousands of items repeat the same descriptions, so compression matters
     # on a phone. The body holds no secret and echoes no request input.
+    # The items segment itself was serialized once per retrieval (see
+    # InventoryService.render_json); what remains here — splicing the
+    # dynamic fields and gzip — is bounded to a few concurrent renders
+    # in worker threads, however many callers shared the retrieval.
     zipped = "gzip" in request.headers.get("accept-encoding", "")
 
     def encode():
-        body = result.model_dump_json().encode()
+        body = inventory.service.render_json(result, steam_id)
         return gzip.compress(body, 5) if zipped else body
+
+    async def encode_bounded():
+        async with _inventory_render_semaphore():
+            return await asyncio.to_thread(encode)
 
     headers = {"Vary": "Accept-Encoding"}
     if zipped:
         headers["Content-Encoding"] = "gzip"
     return Response(
-        await asyncio.to_thread(encode), media_type="application/json", headers=headers
+        await encode_bounded(), media_type="application/json", headers=headers
     )
 
 

@@ -1394,11 +1394,23 @@ async def test_disabled_provider_exposes_no_cached_inventory(monkeypatch):
     assert len(calls) == 1  # nothing new left the process
 
 
+def _create_limiter_table(url):
+    """Test-only DDL stand-in for migration 0007 (app runtime never DDLs)."""
+    from sqlalchemy import create_engine
+
+    from app.services.steam.provider_limiter import _PROVIDER_TABLE
+
+    engine = create_engine(url)
+    _PROVIDER_TABLE.create(engine, checkfirst=True)
+    engine.dispose()
+
+
 async def test_db_limiter_shares_budget_across_instances(tmp_path):
     """Phase 02.1: two 'processes' sharing one database share one budget."""
     from app.services.steam.provider_limiter import DbProviderLimiter
 
     url = f"sqlite:///{tmp_path}/limiter.db"
+    _create_limiter_table(url)  # migration 0007 owns this DDL in production
     moment = datetime(2026, 1, 1, 12, 0, 0, tzinfo=timezone.utc)
     first = DbProviderLimiter(url, date_fn=lambda: moment)
     second = DbProviderLimiter(url, date_fn=lambda: moment)
@@ -1415,6 +1427,7 @@ async def test_db_limiter_reservation_is_atomic_across_threads(tmp_path):
     from app.services.steam.provider_limiter import DbProviderLimiter
 
     url = f"sqlite:///{tmp_path}/limiter-threads.db"
+    _create_limiter_table(url)
     moment = datetime(2026, 1, 1, 12, 0, 0, tzinfo=timezone.utc)
 
     def attempt(_):
@@ -1466,3 +1479,96 @@ async def test_peak_memory_under_concurrent_synthetic_load(monkeypatch):
     after = rss_kb()
     assert (after - before) < 384 * 1024, f"RSS grew {after - before} KiB"
     assert peak < 384 * 1024 * 1024, f"tracemalloc peak {peak} bytes"
+
+
+# --- Phase 02.2: limiter failure handling, persistence, render caching ------
+
+
+async def test_db_limiter_missing_table_fails_closed(tmp_path):
+    """Phase 02.2: an unmigrated database denies instead of allowing sends."""
+    from app.services.steam.provider_limiter import (
+        DbProviderLimiter,
+        LimiterUnavailableError,
+    )
+
+    limiter = DbProviderLimiter(f"sqlite:///{tmp_path}/empty.db")
+    moment = datetime(2026, 1, 1, 12, 0, 0, tzinfo=timezone.utc)
+    with pytest.raises(LimiterUnavailableError):
+        limiter.reserve(1000.0, moment, budget=5)
+
+
+async def test_client_fails_closed_when_limiter_store_unavailable(tmp_path):
+    """Phase 02.2: with the store down, no request leaves the process."""
+    from app.services.steam.provider_limiter import DbProviderLimiter
+
+    calls = []
+
+    def handler(request):
+        calls.append(request)
+        return page([asset(10, 1)], [AK])
+
+    clock = Clock()
+    client = SteamInventoryClient(
+        httpx.MockTransport(handler),
+        clock,
+        clock.sleep,
+        limiter=DbProviderLimiter(f"sqlite:///{tmp_path}/missing.db"),
+    )
+    with pytest.raises(InventoryError) as error:
+        await client.fetch(ALICE)
+    assert error.value.code == "steam_unavailable"
+    assert calls == []
+
+
+async def test_cooldown_persists_across_limiter_instances(tmp_path):
+    """Phase 02.2: a peer process sees (and obeys) the recorded cooldown."""
+    from app.services.steam.provider_limiter import DbProviderLimiter
+
+    url = f"sqlite:///{tmp_path}/persist.db"
+    _create_limiter_table(url)
+    moment = datetime(2026, 1, 1, 12, 0, 0, tzinfo=timezone.utc)
+    first = DbProviderLimiter(url, date_fn=lambda: moment)
+    delay = first.start_cooldown(1000.0, moment, requested=600)
+    assert delay >= 600
+    second = DbProviderLimiter(url, date_fn=lambda: moment)
+    ok, reason, retry = second.reserve(1000.0, moment, budget=5)
+    assert not ok and reason == "steam_rate_limited" and retry > 0
+
+
+async def test_db_limiter_concurrent_first_use_creates_one_row(tmp_path):
+    """Phase 02.2: simultaneous first use converges on the single row."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    from app.services.steam.provider_limiter import DbProviderLimiter
+
+    url = f"sqlite:///{tmp_path}/first-use.db"
+    _create_limiter_table(url)
+    moment = datetime(2026, 1, 1, 12, 0, 0, tzinfo=timezone.utc)
+
+    def attempt(_):
+        limiter = DbProviderLimiter(url, date_fn=lambda: moment)
+        return limiter.reserve(1000.0, moment, budget=8)[0]
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        results = list(pool.map(attempt, range(8)))
+    assert all(results)
+    checker = DbProviderLimiter(url, date_fn=lambda: moment)
+    assert checker.requests_today(moment) == 8
+
+
+async def test_render_json_reuses_serialized_items():
+    """Phase 02.2: items are serialized once per retrieval, not per caller."""
+    service, _, _ = make(one_item)
+    result = await service.get(ALICE)
+    rendered = json.loads(service.render_json(result, ALICE))
+    assert rendered["items"][0]["name"] == "AK-47 | Redline"
+    assert rendered["steamId"] == ALICE and rendered["status"] == "complete"
+    # Mutating the in-memory item afterwards must not leak into renders:
+    # the items segment comes from the retrieval-time serialization.
+    result.items[0].name = "Mutated After Retrieval"
+    again = json.loads(service.render_json(result, ALICE))
+    assert again["items"][0]["name"] == "AK-47 | Redline"
+    # Without the cache entry, rendering falls back to a full dump.
+    service._drop(ALICE)
+    fallback = json.loads(service.render_json(result, ALICE))
+    assert fallback["items"][0]["name"] == "Mutated After Retrieval"

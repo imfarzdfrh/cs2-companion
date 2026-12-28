@@ -144,6 +144,27 @@ response. The curated skin catalog (`/inventory/catalog`) remains separate
 from verified user-owned inventory. Prices, scraping, trading and purchases
 are out of scope and absent.
 
+## Phase 02.2 — final release gate (2026-12-26)
+
+Narrow closing review of the provider gate before any owner decision on
+enabling it. No contract, capability, UI, or deployment-shape change;
+the provider stays disabled and fail-closed by default.
+
+| Review item | Finding → fix |
+|---|---|
+| Runtime DDL for the limiter table | `DbProviderLimiter` created `inventory_provider_limiter` at first use. Replaced with Alembic migration `0007` (create table / drop on downgrade); the limiter now never issues DDL, and the deploy-time permission note (app user needs `CREATE TABLE` when the image runs `alembic upgrade head`, DML only afterwards) is documented. |
+| Fresh + existing database upgrades | Migration test: 0006 → head adds only the limiter table, downgrade removes only it; fresh and 0006-upgraded databases both verified (SQLite locally, PostgreSQL in CI). |
+| Synchronous limiter on the event loop | All DB-backed limiter calls on request paths (`reserve`, `pace_slot`, `start_cooldown`, `note_success`) now run via `asyncio.to_thread`; the in-memory limiter (O(1)) runs inline under a lock. `cooldown_remaining()` is served from a locally cached deadline — never touches the database from the loop — while reserve remains the authoritative pre-send check. `requests_today()` stays a synchronous diagnostic with no production callers (tests only). Lock contention now waits inside worker threads, never on the loop. |
+| Concurrent response serialization | Items are serialized once per retrieval (`serialize_items` in a worker thread at fetch time, cached on the entry); per-caller render only splices dynamic fields (with a full-dump fallback when the entry is gone/replaced) and is bounded to 2 concurrent encodes. Shared-retrieval callers no longer re-serialize 5,000 items each. |
+| Limiter failure handling | Database errors (incl. missing table before migration) raise `LimiterUnavailableError`; the client fails closed as `steam_unavailable` — no request is sent. A missed strike-reset is logged and tolerated (it only lengthens a future cooldown). |
+| Concurrent initialization | The id=1 row insert race was already handled (`IntegrityError` → peer wins); the table-creation race is gone now that DDL lives in the migration. Covered by a threaded first-use test. |
+| Cooldown persistence | Cooldown/deadline round-trip across limiter instances (processes) verified by test; the daily budget and pacing already shared the same row. |
+
+Verification: backend inventory suite 133 passed (incl. 5 new Phase 02.2
+tests + the migration round-trip test); full backend and frontend suites,
+Playwright, and builds re-run at this commit (see PR #23).
+
+
 ## Verification results (this branch, final state)
 
 | Check | Result |

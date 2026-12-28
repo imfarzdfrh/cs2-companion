@@ -22,13 +22,47 @@ Two implementations share the interface:
 A deployment whose replicas use *different* databases still cannot share
 these protections; that shape stays prohibited while the provider is on
 (see docs/PHASE02_INVENTORY.md, deployment section).
+
+Failure semantics (Phase 02.2): the ``inventory_provider_limiter`` table
+is owned by Alembic migration 0007 — this module never issues DDL. If the
+database is unreachable or the table is missing, database operations
+raise ``LimiterUnavailableError`` and the client fails closed
+(``steam_unavailable``) instead of sending unbudgeted requests. The
+synchronous API must be called off the event loop when backed by the
+database (the client dispatches via ``asyncio.to_thread``); under
+contention the busy timeout applies inside that worker thread, never on
+the loop.
 """
 
+import functools
+import logging
 import threading
 from datetime import datetime, timedelta
 
 from sqlalchemy import Float, Integer, MetaData, String, Table, Column, create_engine, insert, select
-from sqlalchemy.exc import IntegrityError, OperationalError
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
+
+logger = logging.getLogger("cs2.steam.inventory")
+
+
+class LimiterUnavailableError(RuntimeError):
+    """The shared limiter store cannot be reached. Fail closed."""
+
+
+def _fail_closed(fn):
+    """Translate database errors into LimiterUnavailableError."""
+
+    @functools.wraps(fn)
+    def wrapper(self, *args, **kwargs):
+        try:
+            return fn(self, *args, **kwargs)
+        except LimiterUnavailableError:
+            raise
+        except SQLAlchemyError as exc:
+            logger.error("inventory provider limiter database unavailable: %s", exc)
+            raise LimiterUnavailableError("provider limiter store unavailable") from exc
+
+    return wrapper
 
 # The limit is per server IP and asking again extends the block, so a 429
 # pauses every inventory request, longer each time it repeats.
@@ -83,6 +117,7 @@ class InMemoryProviderLimiter:
         self._budget_day = None
         self._budget_used = 0
         self._next_pace_at = None
+        self._lock = threading.RLock()
 
     def cooldown_remaining(self, _mono=None, _moment=None):
         return max(0.0, self._cooldown_until - self._now())
@@ -98,32 +133,36 @@ class InMemoryProviderLimiter:
 
     def reserve(self, _mono, moment, budget):
         """Atomically re-check cooldown and spend one budget unit."""
-        remaining = self.cooldown_remaining()
-        if remaining > 0:
-            return False, "steam_rate_limited", remaining
-        self._roll_day(moment)
-        if self._budget_used >= budget:
-            return _denied_for_budget(moment, budget)
-        self._budget_used += 1
-        return True, None, 0.0
+        with self._lock:
+            remaining = self.cooldown_remaining()
+            if remaining > 0:
+                return False, "steam_rate_limited", remaining
+            self._roll_day(moment)
+            if self._budget_used >= budget:
+                return _denied_for_budget(moment, budget)
+            self._budget_used += 1
+            return True, None, 0.0
 
     def start_cooldown(self, _mono, _moment, requested):
-        delay = cooldown_delay(self._strikes, requested)
-        self._strikes = min(self._strikes + 1, RATE_LIMIT_MAX_STRIKES)
-        self._cooldown_until = max(self._cooldown_until, self._now() + delay)
-        return delay
+        with self._lock:
+            delay = cooldown_delay(self._strikes, requested)
+            self._strikes = min(self._strikes + 1, RATE_LIMIT_MAX_STRIKES)
+            self._cooldown_until = max(self._cooldown_until, self._now() + delay)
+            return delay
 
     def note_success(self):
-        self._strikes = 0
+        with self._lock:
+            self._strikes = 0
 
     def pace_slot(self, _mono, _moment, interval):
         """Reserve the next fetch start; returns seconds to wait for it."""
         if interval <= 0:
             return 0.0
-        now = self._now()
-        start = now if self._next_pace_at is None else max(now, self._next_pace_at)
-        self._next_pace_at = start + interval
-        return start - now
+        with self._lock:
+            now = self._now()
+            start = now if self._next_pace_at is None else max(now, self._next_pace_at)
+            self._next_pace_at = start + interval
+            return start - now
 
 
 _PROVIDER_TABLE = Table(
@@ -151,6 +190,11 @@ class DbProviderLimiter:
         self._date_fn = date_fn or (lambda: datetime.now().astimezone())
         self._engine = None
         self._lock = threading.Lock()
+        # Last cooldown deadline this process has observed, epoch seconds.
+        # The synchronous cooldown_remaining() serves only this cache (it
+        # must never block on the database); reserve() is the authoritative
+        # check and refreshes the cache on every attempt.
+        self._cache_until = 0.0
 
     def _db(self):
         if self._engine is None:
@@ -161,13 +205,12 @@ class DbProviderLimiter:
                         # Busy timeout: writers serialize on the row lock;
                         # reservations are single guarded UPDATEs (below).
                         kwargs["connect_args"] = {"timeout": 30}
+                    # No DDL here: migration 0007 owns the table. A missing
+                    # table surfaces as LimiterUnavailableError (fail closed).
                     self._engine = create_engine(self._url, **kwargs)
-                    try:
-                        _PROVIDER_TABLE.create(self._engine, checkfirst=True)
-                    except OperationalError:
-                        pass  # a peer process/thread created it concurrently
         return self._engine
 
+    @_fail_closed
     def _ensure_row(self):
         try:
             with self._db().begin() as conn:
@@ -191,12 +234,17 @@ class DbProviderLimiter:
         )
 
     def cooldown_remaining(self, _mono=None, moment=None):
-        moment = moment or self._date_fn()
-        self._ensure_row()
-        with self._db().begin() as conn:
-            row = self._row(conn)
-            return max(0.0, row["cooldown_until"] - moment.timestamp())
+        """Advisory remaining cooldown from the local cache (never blocks).
 
+        Authoritative enforcement happens in reserve(); this only feeds
+        early-exit checks and user-facing retry hints, so serving the
+        last observed deadline is safe: every send re-checks the database
+        through reserve() regardless of what the cache says.
+        """
+        moment = moment or self._date_fn()
+        return max(0.0, self._cache_until - moment.timestamp())
+
+    @_fail_closed
     def requests_today(self, moment=None):
         moment = moment or self._date_fn()
         self._ensure_row()
@@ -204,6 +252,7 @@ class DbProviderLimiter:
             row = self._row(conn)
             return row["used"] if row["day"] == moment.date().isoformat() else 0
 
+    @_fail_closed
     def reserve(self, _mono, moment, budget):
         """Spend one budget unit with a single guarded UPDATE.
 
@@ -232,12 +281,15 @@ class DbProviderLimiter:
                 .values(used=table.c.used + 1)
             )
             if result.rowcount == 1:
+                self._cache_until = epoch  # cooldown had expired by the WHERE clause
                 return True, None, 0.0
             row = self._row(conn)
+            self._cache_until = row["cooldown_until"]
             if row["cooldown_until"] > epoch:
                 return False, "steam_rate_limited", row["cooldown_until"] - epoch
             return _denied_for_budget(moment, budget)
 
+    @_fail_closed
     def start_cooldown(self, _mono, moment, requested):
         epoch = moment.timestamp()
         self._ensure_row()
@@ -254,8 +306,10 @@ class DbProviderLimiter:
                     strikes=_next_strikes(table.c.strikes),
                 )
             )
+            self._cache_until = max(self._cache_until, until)
             return delay
 
+    @_fail_closed
     def note_success(self):
         self._ensure_row()
         with self._db().begin() as conn:
@@ -263,6 +317,7 @@ class DbProviderLimiter:
             if row["strikes"]:
                 self._update(conn, strikes=0)
 
+    @_fail_closed
     def pace_slot(self, _mono, moment, interval):
         if interval <= 0:
             return 0.0

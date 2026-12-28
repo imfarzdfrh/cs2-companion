@@ -31,7 +31,9 @@ from app.core.http_retry import parse_retry_after
 from app.services.steam.provider_limiter import (
     RATE_LIMIT_COOLDOWN,
     RATE_LIMIT_COOLDOWN_CAP,
+    DbProviderLimiter,
     InMemoryProviderLimiter,
+    LimiterUnavailableError,
 )
 
 APP_ID = 730
@@ -178,8 +180,37 @@ class SteamInventoryClient:
         if remaining > 0:
             raise InventoryError("steam_rate_limited", remaining)
 
-    def _start_cooldown(self, requested):
-        self._limiter.start_cooldown(self._now(), self._date_fn(), requested)
+    async def _limiter_call(self, method, *args):
+        """Run one limiter operation without ever blocking the event loop.
+
+        The database limiter's synchronous work (including waiting out
+        lock contention inside its worker thread) goes to a thread; the
+        in-memory limiter is O(1) and runs inline, which also keeps its
+        check-and-spend step free of suspension points. Either way the
+        operation itself stays atomic inside the limiter.
+        """
+        if isinstance(self._limiter, DbProviderLimiter):
+            return await asyncio.to_thread(method, *args)
+        return method(*args)
+
+    async def _start_cooldown(self, requested):
+        try:
+            await self._limiter_call(
+                self._limiter.start_cooldown, self._now(), self._date_fn(), requested
+            )
+        except LimiterUnavailableError:
+            # Fail closed: without the shared store we cannot record the
+            # cooldown, so report unavailability instead of a rate limit
+            # we could not persist.
+            raise InventoryError("steam_unavailable", 30) from None
+
+    async def _note_success(self):
+        try:
+            await self._limiter_call(self._limiter.note_success)
+        except LimiterUnavailableError:
+            # Best effort: a missed strike reset only lengthens a future
+            # cooldown (the safe direction); it must not fail this fetch.
+            logger.warning("inventory limiter unavailable while clearing strikes")
 
     def _slots(self):
         loop = asyncio.get_running_loop()
@@ -188,16 +219,24 @@ class SteamInventoryClient:
             self._semaphore_loop = loop
         return self._semaphore
 
-    def _reserve(self):
+    async def _reserve(self):
         """Spend one daily-budget unit and re-check the cooldown, atomically.
 
-        Synchronous on purpose: no await between the check and the send
-        that follows, so concurrent attempts cannot slip through together.
-        Every outbound attempt pays, including ones that then time out.
+        The check-and-spend is one atomic step inside the limiter (no
+        suspension inside it for the in-memory limiter; one guarded
+        transaction for the database limiter), and every outbound attempt
+        pays here — including ones that then time out. If the shared
+        store is unreachable the attempt is denied (fail closed).
         """
-        ok, code, retry_after = self._limiter.reserve(
-            self._now(), self._date_fn(), settings.steam_inventory_daily_request_budget
-        )
+        try:
+            ok, code, retry_after = await self._limiter_call(
+                self._limiter.reserve,
+                self._now(),
+                self._date_fn(),
+                settings.steam_inventory_daily_request_budget,
+            )
+        except LimiterUnavailableError:
+            raise InventoryError("steam_unavailable", 30) from None
         if not ok:
             raise InventoryError(code, retry_after)
 
@@ -208,9 +247,15 @@ class SteamInventoryClient:
         sleeping, so simultaneous starters queue at t, t+interval,
         t+2*interval instead of bunching at the same instant.
         """
-        wait = self._limiter.pace_slot(
-            self._now(), self._date_fn(), settings.steam_inventory_min_fetch_interval
-        )
+        try:
+            wait = await self._limiter_call(
+                self._limiter.pace_slot,
+                self._now(),
+                self._date_fn(),
+                settings.steam_inventory_min_fetch_interval,
+            )
+        except LimiterUnavailableError:
+            raise InventoryError("steam_unavailable", 30) from None
         if wait > 0:
             await self._sleep(wait)
 
@@ -347,7 +392,7 @@ class SteamInventoryClient:
             # Cooldown re-check + atomic budget spend, immediately before
             # sending: another account's 429 while this waited is honoured,
             # and this attempt counts even if it times out below.
-            self._reserve()
+            await self._reserve()
             params = {"l": "english", "count": size}
             if cursor:
                 params["start_assetid"] = cursor
@@ -373,7 +418,7 @@ class SteamInventoryClient:
                 continue
             requested_wait = _requested_wait(headers)
             if status == 429:
-                self._start_cooldown(requested_wait)
+                await self._start_cooldown(requested_wait)
                 raise InventoryError("steam_rate_limited", self.cooldown_remaining())
             if status in (401, 403):
                 # 403 + JSON ``null`` is the recorded private-inventory reply.
@@ -392,7 +437,7 @@ class SteamInventoryClient:
             if status != 200:
                 raise InventoryError("steam_invalid_response")
             page = await asyncio.to_thread(_parse_page, content)
-            self._limiter.note_success()
+            await self._note_success()
             return page, size, len(content)
         raise error
 

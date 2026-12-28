@@ -97,6 +97,20 @@ Errors have the form `{"detail": "…", "code": "…", "retryAfter": 120}`, plus
   not share the limiter and are an unsupported deployment while the
   provider is enabled — their aggregate cache memory scales with the
   replica count even though upstream protections then also multiply.
+- The limiter table is created by Alembic migration `0007` (the shipped
+  image runs `alembic upgrade head` before uvicorn, as the app user — that
+  user needs `CREATE TABLE` at deploy time; at runtime the app needs only
+  DML on the table and never issues DDL). Until the migration has run, a
+  limiter call fails closed (`LimiterUnavailableError` internally,
+  `steam_unavailable` to callers) rather than creating anything. Limiter
+  database work runs in worker threads (`asyncio.to_thread`), never on
+  the event loop; cooldown reads from the loop use a locally cached
+  deadline, while `reserve()` remains the authoritative database check
+  before every send.
+- Responses are rendered with the items segment serialized once per
+  retrieval (cached on the entry) and at most two concurrent renders
+  (splice + gzip in worker threads), however many callers shared the
+  retrieval.
 - A disabled/unavailable provider fails closed before cache or network:
   no cached inventory is served and no upstream request is made.
 
