@@ -1,0 +1,797 @@
+/* Steam inventory — premium pass.
+   Same approved world as the rest of the app: navy surfaces, amber accent,
+   Barlow Condensed headings, --cs2-* tokens for touch targets and focus.
+   Inventory-specific decisions (from the UI skills, kept on record):
+   - Rarity drives one lighting idea per card: a colored floor glow behind the
+     weapon and a rarity edge on the stage. Nothing else glows.
+   - The details sheet uses backdrop-filter once, on its sticky header, as a
+     specific depth effect — not glass everywhere.
+   - Category chips wrap (U-1) instead of scrolling sideways; the overflow is
+     an operable "+n" disclosure, so no chip is ever clipped or unreachable.
+   - Entrance animation is one authored moment: a short staggered rise of the
+     first cards, capped and disabled under prefers-reduced-motion.
+   - Counts are tabular numerals; every control keeps a 44px touch target. */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.inventory-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  color: var(--gold);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.inventory-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 4px 0 14px;
+}
+.inventory-header > div {
+  flex: 1;
+  min-width: 0;
+}
+.inventory-header h1 {
+  margin-bottom: 2px;
+}
+.inventory-header p {
+  color: var(--muted);
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+.inventory-header p b {
+  color: var(--text);
+  font-weight: 700;
+}
+.inventory-header .icon-button {
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--gold);
+  transition: border-color 160ms ease, transform 160ms ease;
+}
+.inventory-header .icon-button:not(:disabled):hover {
+  border-color: var(--gold);
+}
+.inventory-header .icon-button:disabled {
+  color: var(--muted);
+  cursor: default;
+}
+.inventory-status {
+  flex: none;
+  padding: 4px 9px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--surface) 72%, transparent);
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+.inventory-status.good {
+  border-color: color-mix(in srgb, var(--gold) 55%, transparent);
+  color: var(--gold);
+}
+.inventory-status.warn {
+  border-color: color-mix(in srgb, var(--gold) 55%, transparent);
+  color: var(--gold);
+}
+.inventory-spin {
+  animation: inventory-spin 900ms linear infinite;
+}
+@keyframes inventory-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.inventory-note {
+  margin: 0 0 12px;
+  padding: 11px 13px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1.55;
+}
+.inventory-note.warn {
+  border-color: color-mix(in srgb, var(--gold) 45%, transparent);
+}
+.inventory-note b {
+  color: var(--text);
+}
+/* Truncation, partial reads and Steam's hidden items each get their own tone. */
+.inventory-caveat {
+  margin: 0 0 12px;
+  padding: 11px 13px;
+  border: 1px solid color-mix(in srgb, var(--gold) 45%, transparent);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--gold) 7%, var(--surface));
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1.55;
+}
+.inventory-caveat b {
+  color: var(--text);
+}
+.inventory-caveat.hidden {
+  border-color: var(--border);
+  background: var(--surface);
+}
+.inventory-caveat-retry {
+  display: block;
+  min-height: 44px;
+  padding: 0;
+  color: var(--gold);
+  font-weight: 600;
+}
+.inventory-failure {
+  display: grid;
+  gap: 12px;
+  justify-items: start;
+  font-size: 15px;
+}
+.inventory-failure h2 {
+  font-size: 19px;
+}
+.inventory-failure-mark {
+  display: grid;
+  place-items: center;
+  width: 42px;
+  height: 42px;
+  border: 1px solid color-mix(in srgb, var(--gold) 45%, transparent);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--gold) 10%, var(--surface));
+  color: var(--gold);
+}
+.inventory-failure.is-config {
+  border-color: color-mix(in srgb, var(--gold) 45%, transparent);
+}
+.inventory-failure ol {
+  margin: 0;
+  padding-left: 20px;
+  list-style: decimal;
+  line-height: 1.6;
+}
+.inventory-failure li {
+  margin: 0;
+  padding: 2px 0;
+}
+.inventory-failure p {
+  color: var(--muted);
+}
+
+/* --- Category chips: wrap, never scroll sideways (U-1) --------------------- */
+.inventory-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 2px 0 10px;
+}
+.inventory-chips button {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 13px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 600;
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+.inventory-chips button span {
+  margin-left: 5px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  transition: color 140ms ease;
+}
+.inventory-chips button[aria-pressed='true'] {
+  border-color: var(--gold);
+  background: color-mix(in srgb, var(--gold) 16%, var(--surface));
+}
+.inventory-chips button[aria-pressed='true'],
+.inventory-chips button[aria-pressed='true'] span {
+  color: var(--gold);
+}
+.inventory-chips button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.inventory-chips-more {
+  border-style: dashed;
+  color: var(--gold);
+}
+
+.inventory-tools {
+  display: flex;
+  gap: 8px;
+}
+.inventory-tools .search {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+}
+.inventory-tools .search:focus-within {
+  border-color: var(--gold);
+}
+.inventory-filter-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 44px;
+  padding: 0 13px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--text);
+  transition: border-color 140ms ease;
+}
+.inventory-filter-toggle[aria-expanded='true'] {
+  border-color: var(--gold);
+}
+.inventory-filter-toggle span {
+  color: var(--gold);
+  font-weight: 700;
+}
+.inventory-filters {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+  margin: 10px 0 0;
+  padding: 14px;
+}
+.inventory-filters label {
+  min-width: 0;
+  color: var(--muted);
+  font-size: 14px;
+}
+.inventory-filters select {
+  margin: 4px 0 0;
+  background: var(--panel);
+}
+.inventory-filters .inventory-check {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 44px;
+  color: var(--text);
+}
+.inventory-check input {
+  width: 20px;
+  height: 20px;
+  accent-color: var(--gold);
+}
+.inventory-results {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 8px 0;
+}
+.inventory-results p {
+  flex: 1;
+  min-width: 0;
+  color: var(--muted);
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+.inventory-results p button {
+  min-height: 44px;
+  padding: 0 8px;
+  color: var(--gold);
+}
+.inventory-results select {
+  width: auto;
+  min-height: 44px;
+  margin: 0;
+}
+.inventory-view {
+  display: inline-flex;
+  flex: none;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+}
+.inventory-view button {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  color: var(--muted);
+}
+.inventory-view button[aria-pressed='true'] {
+  background: color-mix(in srgb, var(--gold) 16%, var(--surface));
+  color: var(--gold);
+}
+
+/* --- Cards: one lighting idea, driven by rarity ---------------------------- */
+.inventory-grid {
+  display: grid;
+  /* Two columns on phones, three once the app frame is wide enough. */
+  grid-template-columns: repeat(auto-fill, minmax(min(135px, calc(50% - 5px)), 1fr));
+  gap: 10px;
+  margin: 0 0 14px;
+  padding: 0;
+  list-style: none;
+}
+.inventory-grid.is-list {
+  grid-template-columns: 1fr;
+  gap: 8px;
+}
+.inventory-grid li {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+  /* Off-screen cards cost no layout or paint, even with thousands loaded. */
+  content-visibility: auto;
+  contain-intrinsic-size: auto 205px;
+}
+/* One authored entrance moment: the first visible cards rise, then stop. */
+@media (prefers-reduced-motion: no-preference) {
+  .inventory-grid:not(.is-list) li {
+    animation: inventory-enter 340ms cubic-bezier(0.22, 0.9, 0.3, 1) both;
+    animation-delay: calc(var(--i, 0) * 28ms);
+  }
+}
+@keyframes inventory-enter {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+}
+.inventory-card {
+  --rarity: var(--border);
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  min-width: 0;
+  width: 100%;
+  padding: 0 0 11px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--surface);
+  color: var(--text);
+  text-align: left;
+  box-shadow: 0 6px 18px #00000026;
+  transition: border-color 160ms ease, transform 160ms ease, box-shadow 160ms ease;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .inventory-card:hover {
+    border-color: color-mix(in srgb, var(--gold) 45%, var(--border));
+    transform: translateY(-2px);
+    box-shadow: 0 10px 26px #00000038;
+  }
+}
+.inventory-card.is-list {
+  flex-direction: row;
+  align-items: center;
+  gap: 0;
+  padding: 0 0 0 11px;
+}
+.inventory-card-image {
+  position: relative;
+  width: 100%;
+  border-bottom: 2px solid var(--rarity);
+  background:
+    radial-gradient(62% 52% at 50% 66%, color-mix(in srgb, var(--rarity) 24%, transparent), transparent 78%),
+    linear-gradient(165deg, #ffffff0d, #ffffff00 42%),
+    var(--panel);
+}
+.is-list .inventory-card-image {
+  flex: none;
+  inline-size: 128px;
+  border-block-end: 0;
+  border-inline-end: 2px solid var(--rarity);
+  align-self: stretch;
+  min-height: 96px;
+}
+.inventory-card-stage {
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(48% 40% at 50% 74%, #0000004d, transparent 70%);
+}
+.is-list .inventory-card-stage {
+  background: radial-gradient(56% 58% at 50% 60%, color-mix(in srgb, var(--rarity) 18%, transparent), transparent 80%);
+}
+.inventory-card-copy {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  min-width: 0;
+  padding: 0 11px;
+  margin-top: 6px;
+}
+.is-list .inventory-card-copy {
+  flex: 1;
+  margin: 10px 11px 10px 0;
+}
+.inventory-card-copy > strong {
+  max-width: 100%;
+  padding: 0;
+  overflow-wrap: anywhere;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.25;
+}
+.inventory-card-copy > small {
+  max-width: 100%;
+  padding: 0;
+  overflow-wrap: anywhere;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 500;
+}
+.is-list .inventory-card-copy > strong {
+  font-size: 16px;
+}
+.inventory-rarity::before {
+  content: '';
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-right: 6px;
+  background: var(--rarity);
+  transform: rotate(45deg);
+}
+.inventory-image {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 100%;
+  aspect-ratio: 4 / 3;
+}
+.is-list .inventory-image {
+  aspect-ratio: auto;
+  height: 100%;
+}
+.inventory-image img {
+  /* Out of flow, so no picture can change the size of its box. */
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  padding: 6%;
+  object-fit: contain;
+}
+.is-list .inventory-image img {
+  inset: 8px;
+  padding: 0;
+}
+.inventory-image-missing {
+  display: grid;
+  justify-items: center;
+  gap: 4px;
+  color: var(--muted);
+  font-size: 13px;
+}
+.inventory-badges {
+  position: absolute;
+  top: 7px;
+  left: 7px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  max-width: calc(100% - 14px);
+}
+.inventory-badges b,
+.inventory-quantity {
+  padding: 2px 7px;
+  border-radius: 5px;
+  background: #0c1118d9;
+  color: #fff;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+.inventory-badges .stattrak {
+  color: #ff9a4d;
+}
+.inventory-badges .souvenir {
+  color: #ffd75e;
+}
+.inventory-quantity {
+  position: absolute;
+  right: 7px;
+  bottom: 7px;
+  font-variant-numeric: tabular-nums;
+}
+.is-list .inventory-quantity {
+  position: static;
+  flex: none;
+  align-self: center;
+  margin: 0 11px;
+}
+.inventory-skeleton .inventory-card-image i {
+  position: absolute;
+  inset: 8%;
+  border-radius: 10px;
+}
+.inventory-skeleton .inventory-card-copy i {
+  display: block;
+  width: 70%;
+  height: 12px;
+  margin-top: 7px;
+  border-radius: 4px;
+}
+.inventory-skeleton i {
+  background: linear-gradient(90deg, var(--surface), var(--panel), var(--surface));
+  background-size: 200%;
+  animation: shimmer 1.5s infinite;
+}
+.inventory-skeleton i:last-child {
+  width: 46%;
+}
+
+.inventory-hints {
+  margin: 0 0 4px;
+  padding-left: 18px;
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1.6;
+  list-style: disc;
+}
+
+/* --- Details sheet ---------------------------------------------------------- */
+.inventory-sheet {
+  position: fixed;
+  inset: auto 0 0;
+  width: 100%;
+  max-width: 480px;
+  max-height: 88dvh;
+  margin: 0 auto;
+  padding: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--border);
+  border-top: 3px solid var(--rarity, var(--border));
+  border-bottom: 0;
+  border-radius: 16px 16px 0 0;
+  background: var(--bg);
+  color: var(--text);
+  animation: inventory-sheet 240ms cubic-bezier(0.22, 0.9, 0.3, 1);
+}
+.inventory-sheet::backdrop {
+  background: #05080dc4;
+}
+@keyframes inventory-sheet {
+  from {
+    transform: translateY(28px);
+    opacity: 0;
+  }
+}
+.inventory-sheet-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+  padding: 0 18px calc(24px + env(safe-area-inset-bottom, 0px));
+}
+.inventory-sheet header {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin: 0 -18px;
+  padding: 12px 10px 12px 18px;
+  /* One deliberate glass surface: the name stays readable while the big
+     picture scrolls beneath it. */
+  background: color-mix(in srgb, var(--bg) 78%, transparent);
+  backdrop-filter: blur(10px);
+  border-block-end: 1px solid var(--border);
+}
+.inventory-sheet h2 {
+  min-width: 0;
+  font-size: 21px;
+  line-height: 1.2;
+  overflow-wrap: anywhere;
+}
+.inventory-sheet h3 {
+  margin-bottom: 6px;
+  font-size: 16px;
+}
+.inventory-sheet-stage {
+  position: relative;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background:
+    radial-gradient(60% 52% at 50% 62%, color-mix(in srgb, var(--rarity) 26%, transparent), transparent 80%),
+    linear-gradient(165deg, #ffffff0d, #ffffff00 44%),
+    var(--panel);
+}
+.inventory-sheet-stage .inventory-image {
+  aspect-ratio: 16 / 10;
+}
+.inventory-sheet-stage .inventory-badges {
+  position: absolute;
+  top: 9px;
+  left: 9px;
+}
+.inventory-sheet-stage .inventory-quantity {
+  right: 9px;
+  bottom: 9px;
+}
+.inventory-sheet-rarity {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+.inventory-sheet-rarity span {
+  flex: none;
+  width: 9px;
+  height: 9px;
+  background: var(--rarity);
+  transform: rotate(45deg);
+}
+.inventory-wear {
+  overflow: hidden;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--panel);
+}
+.inventory-wear span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, #4ba31c, var(--rarity));
+}
+.inventory-sheet .inventory-note,
+.inventory-sheet .fine-print {
+  margin: 0;
+}
+.inventory-actions {
+  display: flex;
+  gap: 8px;
+}
+.inventory-actions .button {
+  flex: 1;
+  margin: 0;
+}
+.inventory-sheet dl {
+  margin: 0;
+  font-size: 15px;
+}
+.inventory-sheet dl div {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--border);
+}
+.inventory-sheet dt {
+  flex: none;
+  color: var(--muted);
+}
+.inventory-sheet dd {
+  min-width: 0;
+  margin: 0;
+  text-align: right;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+.inventory-description {
+  margin-bottom: 8px;
+  color: var(--muted);
+  font-size: 15px;
+  line-height: 1.5;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+.inventory-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.inventory-tags li {
+  padding: 4px 9px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  font-size: 14px;
+}
+.inventory-tags small {
+  color: var(--muted);
+}
+
+/* --- Filter sheet -----------------------------------------------------------
+   The filter panel used to expand inline and push the cards down; on a
+   320px screen it ate most of the viewport. As a bottom sheet the cards
+   stay the focus, the sheet animates in once, and the active-filter count
+   remains on the Filters button behind it. */
+.inventory-filter-sheet {
+  position: fixed;
+  inset: auto 0 0;
+  width: 100%;
+  max-width: 480px;
+  max-height: 85dvh;
+  margin: 0 auto;
+  padding: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--border);
+  border-bottom: 0;
+  border-radius: 16px 16px 0 0;
+  background: var(--bg);
+  color: var(--text);
+  animation: inventory-sheet 240ms cubic-bezier(0.22, 0.9, 0.3, 1);
+}
+.inventory-filter-sheet::backdrop {
+  background: #05080dc4;
+}
+.inventory-filter-sheet-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+  padding: 0 18px calc(18px + env(safe-area-inset-bottom, 0px));
+}
+.inventory-filter-sheet header {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin: 0 -18px;
+  padding: 12px 10px 12px 18px;
+  background: color-mix(in srgb, var(--bg) 78%, transparent);
+  backdrop-filter: blur(10px);
+  border-block-end: 1px solid var(--border);
+}
+.inventory-filter-sheet h2 {
+  font-size: 19px;
+}
+.inventory-filter-sheet .inventory-filters {
+  margin: 0;
+}
+.inventory-filter-sheet footer .button {
+  width: 100%;
+  margin: 0;
+}
+
+/* Wider frames: tablets get roomier stages and a third column. */
+@media (min-width: 480px) {
+  .inventory-grid:not(.is-list) {
+    gap: 12px;
+  }
+  .inventory-chips button {
+    padding: 0 15px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .inventory-spin,
+  .inventory-skeleton i {
+    animation: none;
+  }
+  .inventory-filter-sheet,
+  .inventory-sheet,
+  .inventory-card,
+  .inventory-grid li,
+  .inventory-header .icon-button,
+  .inventory-chips button,
+  .inventory-filter-toggle {
+    animation: none;
+    transition: none;
+  }
+}

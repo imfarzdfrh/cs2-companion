@@ -463,7 +463,7 @@ test('14. pending favorites mutations and queued toggles are cancelled on logout
     await route.fulfill({ status: 204 })
   })
 
-  await page.goto('/inventory')
+  await page.goto('/inventory/catalog')
   const add = page.getByRole('button', { name: 'Add favorite' })
   await expect(add).toBeVisible()
   await add.click()
@@ -514,7 +514,7 @@ test('15. switching Steam accounts never leaks the previous account profile, fav
   await page.goto('/')
   await expect(page.getByRole('heading', { name: 'Alice Steam' })).toBeVisible()
   await expect(page.locator('.rank-value strong')).toHaveText('2,222')
-  await page.goto('/inventory')
+  await page.goto('/inventory/catalog')
   await page.getByRole('button', { name: 'Favorites', exact: true }).click()
   await expect(page.locator('.catalog-row')).toHaveCount(1)
   await expect(page.locator('.catalog-row')).toContainText('AK-47 | Redline')
@@ -532,6 +532,7 @@ test('15. switching Steam accounts never leaks the previous account profile, fav
   await expect(page.getByText('2,222')).toHaveCount(0)
 
   await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('link', { name: 'Inventory' }).click()
+  await page.getByRole('link', { name: 'Skin catalog and favorites' }).click()
   await page.getByRole('button', { name: 'Favorites', exact: true }).click()
   await expect(page.locator('.catalog-row')).toHaveCount(1)
   await expect(page.locator('.catalog-row')).toContainText('AWP | Asiimov')
@@ -856,7 +857,7 @@ test('23. no demo routes, store fields or runtime demo functionality exist even 
   // Even after an authenticated session starts, the store exposes zero demo API.
   await mockSessionUser(page, aliceProfile)
   await mockAppData(page)
-  await page.goto('/inventory')
+  await page.goto('/inventory/catalog')
   await expect(page.getByRole('navigation', { name: 'Main navigation' })).toBeVisible()
   const snap = await piniaSnapshot(page)
   expect(snap?.demoProp).toBeUndefined()

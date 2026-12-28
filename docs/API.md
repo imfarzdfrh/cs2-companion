@@ -10,6 +10,8 @@ Interactive documentation is generated at `/docs`; OpenAPI JSON is at `/openapi.
 | `GET /v1/auth/steam/callback` | Validate and atomically consume `state` against `cs2_login` cookie, verify OpenID 2.0 signature with Steam, rotate old session, set HttpOnly `cs2_session` cookie and redirect to `MOBILE_URL/`. Failures redirect to `MOBILE_URL/welcome?auth_error=<code>` (`invalid`, `expired`, `cancelled`, `failed`, `unavailable`) without creating a session |
 | `GET /v1/me` | Current identity, Steam profile state (`profileAvailable`, `profileSyncedAt`) and CSRF token |
 | `POST /v1/me/profile/refresh` | Re-read the real Steam `personaname`/avatar for the verified SteamID64; 502 keeps the last valid profile |
+| `GET /v1/me/inventory` | The account's public CS2 inventory, cached; see [INVENTORY.md](INVENTORY.md) |
+| `POST /v1/me/inventory/refresh` | Read the inventory from Steam again (one per minute and account) |
 | `POST /v1/auth/logout` | Revoke active session |
 | `POST, DELETE /v1/accounts/faceit` | Resolve public association / unlink |
 | `GET /v1/stats` | Normalized FACEIT lifetime statistics and current ELO |

@@ -22,7 +22,7 @@ Pending push architecture: authenticated device enrollment, token rotation/revoc
 
 - A single worker is assumed. Multi-worker locking and distributed throttling are release work.
 - Provider failure never switches a live account into invented metrics.
-- Concept catalog favorites are not ownership or trading transactions.
+- Concept catalog favorites are not ownership or trading transactions. Owned items come only from the Steam inventory ([INVENTORY.md](INVENTORY.md)), are held in memory and are never written to the database.
 - All art in this repository is original SVG development illustration, with no screenshot asset extraction.
 - Monetization is intentionally undecided. There is no billing schema or payment flow.
 - Production privacy, account deletion/export, ingress limits, observability and live provider testing are outstanding.

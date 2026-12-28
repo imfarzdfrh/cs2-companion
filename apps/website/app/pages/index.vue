@@ -13,7 +13,7 @@ const config = useRuntimeConfig(),
 useSeoMeta({
   title: 'CS2 Companion — Your next level starts here',
   description:
-    'An independent CS2 companion. Explore FACEIT statistics, match history and an original concept catalog. Android packaging in development.',
+    'An independent CS2 companion. Explore FACEIT statistics, match history and your Steam inventory. Android packaging in development.',
 })
 const features = [
   {
@@ -31,7 +31,7 @@ const features = [
     number: '02',
     label: 'FIND YOUR SIGNATURE',
     title: 'Style that\nstands apart.',
-    copy: 'Browse original weapon concepts and save your favorites. Steam ownership, live pricing and trading are not enabled.',
+    copy: 'See the CS2 items in your public Steam inventory, with search and filters. Live pricing and trading are not enabled.',
     icon: Box,
     image: '/art/sniper.svg',
     to: '/inventory',
@@ -62,7 +62,7 @@ const faqs = [
   },
   {
     q: 'Can I trade or buy skins?',
-    a: 'No. This release offers an original concept catalog and favorites only. It does not execute trades, accept payments or show invented prices.',
+    a: 'No. The app shows your public Steam inventory and a skin catalog with favorites. It does not execute trades, accept payments or show invented prices.',
   },
   {
     q: 'Can I install it on Android?',

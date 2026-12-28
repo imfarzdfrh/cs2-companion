@@ -86,7 +86,7 @@ test('capture UI audit screenshots (fixture data only)', async ({ browser }) => 
         ['/profile', '.profile-card', 'profile'],
         ['/stats', '.rank-display', 'statistics'],
         ['/matches', '.match-row', 'matches'],
-        ['/inventory', '.skin-showcase', 'inventory'],
+        ['/inventory', '.inventory-card', 'inventory'],
         ['/notifications', '.notice', 'notifications'],
       ]) {
         await navigate(page, path!, selector!)

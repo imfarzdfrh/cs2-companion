@@ -2,7 +2,7 @@
 
 A working **development foundation**, not a production-complete release. A phone-first Nuxt 4 mobile web app, an independent Nuxt website, FastAPI, SQLAlchemy, Alembic and PostgreSQL deployment configuration.
 
-- Mobile: `apps/mobile` — a dedicated Nuxt experience designed for phone browsers, with dashboard, stats, match history/details, concept catalog, favorites, notifications and profile.
+- Mobile: `apps/mobile` — a dedicated Nuxt experience designed for phone browsers, with dashboard, stats, match history/details, real Steam inventory, concept catalog, favorites, notifications and profile.
 - Website: `apps/website` — independent SSR marketing experience, theme showcase, download/status, FAQ and preliminary policy pages.
 - Backend: `backend` — Steam OpenID verification, server-side FACEIT adapters, cookie sessions/CSRF, persistence, snapshots and authenticated webhook intake.
 - Shared: `packages/types`, `packages/api-client`, `packages/ui`, `packages/config`.

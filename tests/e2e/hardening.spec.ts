@@ -447,7 +447,7 @@ test('a delayed favorites hydration completes before a queued toggle', async ({ 
     return route.fulfill({ status: 204 })
   })
   try {
-    await page.goto('/inventory')
+    await page.goto('/inventory/catalog')
     await installProbe(page)
     await expect.poll(() => started).toBe(true)
     await expect(page.getByRole('button', { name: 'Toggle favorite' })).toBeVisible()
@@ -545,7 +545,7 @@ for (const status of [204, 503] as const) {
     await routeSession(page)
     await routeCatalog(page)
     await page.route('**/v1/auth/logout', (route) => route.fulfill({ status: 204 }))
-    await page.goto('/inventory')
+    await page.goto('/inventory/catalog')
     await installProbe(page)
     await expect(page.getByRole('button', { name: 'Add favorite' })).toBeVisible()
     const pending = deferred()
@@ -623,7 +623,7 @@ for (const lateStatus of [204, 503] as const) {
       await route.fulfill({ status: 204 })
     })
 
-    await page.goto('/inventory')
+    await page.goto('/inventory/catalog')
     await installProbe(page)
     await expect(page.getByRole('button', { name: 'Add favorite' })).toBeVisible()
 
@@ -639,7 +639,7 @@ for (const lateStatus of [204, 503] as const) {
       await page.getByRole('button', { name: 'Sign out' }).click()
       await expect(page).toHaveURL(/\/welcome$/)
       currentUser = 'B'
-      await page.goto('/inventory')
+      await page.goto('/inventory/catalog')
       await expect(page.getByRole('button', { name: 'Add favorite' })).toBeVisible()
 
       // Account B toggles the same item while A's write is still stuck in flight.
@@ -683,7 +683,7 @@ test('toggles queued during hydration are fenced off when beginning Steam login'
     return route.fulfill({ status: 204 })
   })
 
-  await page.goto('/inventory')
+  await page.goto('/inventory/catalog')
   await installProbe(page)
   await expect(page.getByRole('button', { name: 'Toggle favorite' })).toBeVisible()
   const queued = page.evaluate((id) => {
@@ -732,7 +732,7 @@ test('failed hydration blocks writes; retry uses existing server favorites', asy
     writes.push(route.request().method())
     return route.fulfill({ status: 204 })
   })
-  await page.goto('/inventory')
+  await page.goto('/inventory/catalog')
   await installProbe(page)
   await expect.poll(() => loads).toBeGreaterThanOrEqual(1)
   await page.evaluate((id) => window.regressionProbe.store.toggleFavorite(id), item.id)
@@ -930,7 +930,7 @@ test('F-02: a favorite toggle completing after logout and account switch cannot 
   )
   await page.route('**/v1/auth/logout', (route) => route.fulfill({ status: 204 }))
 
-  await page.goto('/inventory')
+  await page.goto('/inventory/catalog')
   const add = page.getByRole('button', { name: 'Add favorite', exact: true })
   await expect(add).toBeVisible({ timeout: 10_000 })
   await add.click()
@@ -960,9 +960,9 @@ test('F-02: a favorite toggle completing after logout and account switch cannot 
     }
     const { $pinia, $router } = root.__vue_app__.config.globalProperties
     await $pinia._s.get('companion')!.ensureSession(true)
-    await $router.push('/inventory')
+    await $router.push('/inventory/catalog')
   })
-  await expect(page.getByRole('heading', { name: 'Inventory' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Skin catalog' })).toBeVisible()
   await expect(add).toBeVisible({ timeout: 10_000 })
 
   // Account A's old request completes late, in account B's context. Its local
@@ -1001,7 +1001,7 @@ test('F-03: favorites hydration preserves server items when a toggle lands first
     (route) => route.fulfill({ status: 204 })
   )
 
-  await page.goto('/inventory')
+  await page.goto('/inventory/catalog')
   // While hydration is pending the toggle cannot guess membership yet.
   const toggle = page.getByRole('button', { name: 'Toggle favorite' })
   await expect(toggle).toBeVisible({ timeout: 10_000 })
