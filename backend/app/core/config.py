@@ -61,7 +61,28 @@ class Settings(BaseSettings):
     steam_inventory_cache_ttl: int = Field(900, ge=60)
     steam_inventory_refresh_cooldown: int = Field(60, ge=10)
     steam_inventory_page_size: int = Field(2000, ge=250, le=2000)
+    # Phase 03.1: Market pricing provider. FAIL CLOSED by default.
+    market_pricing_provider_enabled: bool = False
+    market_pricing_provider_authorized: bool = False
+    market_pricing_provider: str = "skinport"
+    market_pricing_default_currency: str = "EUR"
+    market_pricing_refresh_interval_seconds: int = Field(330, ge=330)
+    market_pricing_max_requests_per_window: int = Field(8, ge=1, le=60)
+    market_pricing_window_seconds: float = Field(300.0, ge=60.0)
+    market_pricing_timeout_seconds: float = Field(20.0, ge=5.0, le=60.0)
+    market_pricing_max_compressed_bytes: int = Field(16777216, ge=65536)
+    market_pricing_max_decompressed_bytes: int = Field(67108864, ge=65536)
+    skinport_client_id: str = ""
+    skinport_client_secret: str = ""
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+
+    def market_pricing_provider_state(self):
+        """Why the market pricing provider is or is not active. Fail closed."""
+        if not self.market_pricing_provider_enabled:
+            return "disabled"
+        if not self.market_pricing_provider_authorized:
+            return "unauthorized"
+        return "active"
 
     def inventory_provider_state(self):
         """Why the inventory provider is or is not active. Fail closed.

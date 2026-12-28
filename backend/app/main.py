@@ -27,6 +27,7 @@ from app.models.database import (
 )
 from app.api.detector_events import router as detector_events_router
 from app.api.devices import router as devices_router
+from app.api.market import router as market_router
 from app.api.security import current_user, digest, utc
 from app.services.steam import auth, inventory, profiles
 from app.services.steam.inventory_client import InventoryError
@@ -139,6 +140,7 @@ async def guards(request, call_next):
 
 
 app.include_router(devices_router)
+app.include_router(market_router)
 app.include_router(detector_events_router)
 
 
