@@ -57,8 +57,10 @@ def test_limiter_migration_fresh_and_existing_sqlite(tmp_path):
     assert "inventory_provider_limiter" not in before
     assert "users" in before  # sanity: a real pre-existing table
 
-    # Upgrade adds only the limiter table; nothing existing is lost.
-    _alembic(url, "upgrade", "head")
+    # 0007 adds only the limiter table; nothing existing is lost. The upgrade
+    # target is pinned to this revision so later migrations (0008 adds the
+    # market limiter/pacing tables) cannot weaken the assertion.
+    _alembic(url, "upgrade", "0007")
     after = _sqlite_tables(db_path)
     assert after == before | {"inventory_provider_limiter"}
 
@@ -82,6 +84,7 @@ def test_limiter_migration_fresh_and_existing_sqlite(tmp_path):
     assert _sqlite_tables(db_path) == before
     _alembic(url, "upgrade", "head")
     assert "inventory_provider_limiter" in _sqlite_tables(db_path)
+    assert "market_provider_limiter" in _sqlite_tables(db_path)
 
 
 @pytest.mark.skipif(not PG_URL, reason="SEEDED_PG_DATABASE_URL not set")

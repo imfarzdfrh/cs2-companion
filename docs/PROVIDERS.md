@@ -35,3 +35,20 @@ Steam OpenID uses the provider endpoint and server-side `check_authentication` v
 Set `APP_BASE_URL` to your backend origin and `MOBILE_URL` to the mobile web origin. A Web API key is needed for profile summaries, but not to make up a Steam password flow. Missing profile data does not invalidate a successfully verified identity.
 
 No publisher-only inventory/ownership API access is assumed. The CS2 inventory comes from the public JSON interface of steamcommunity.com, which is not a documented Steam Web API; see [INVENTORY.md](INVENTORY.md) for its limits and what was verified.
+
+## Skinport market data API (Phase 03.1 — installed, **disabled**)
+
+Sources: [getting started](https://docs.skinport.com/), [items](https://docs.skinport.com/items), [sales history](https://docs.skinport.com/sales/history), [rate limits](https://docs.skinport.com/introduction/rate-limits), [authentication](https://docs.skinport.com/introduction/authentication), [api key](https://docs.skinport.com/introduction/api-key), [terms of service](https://skinport.com/tos) (last updated 2024-08-25).
+
+Implemented endpoints: `GET /v1/items?app_id=730&currency=EUR&tradable=0` and `GET /v1/sales/history?app_id=730&currency=EUR`, nothing else. Both are documented as **not requiring authorization**, `Accept-Encoding: br` is mandatory (otherwise `406`), responses are cached by Skinport for 5 minutes, and both endpoints share one limit of **8 requests per 5 minutes** (plus 1000/hour globally). Without an API key the limit is counted per IPv4 `/24` block; with HTTP Basic credentials (`clientId:clientSecret`) it is counted per key. Fixed windows: retrying while blocked extends the block, so this code cools down for at least 330 s (raised by `Retry-After`) and never retries inline.
+
+**Authorization status: NOT established.** What exists is a technical allowance to call two documented public endpoints; it is not a license to display prices publicly, to redistribute them, to store them in a database, or to use them commercially. The Skinport Terms of Service (2024-08-25) govern the marketplace relationship with registered users and say nothing about the API, its output, caching or data reuse; no separate API terms or data-licence page was found on `skinport.com` (the `/terms`, `/terms-of-service`, `/legal/terms-and-conditions` paths return 404). Therefore, in this phase:
+
+- `MARKET_PRICING_PROVIDER_ENABLED` and `MARKET_PRICING_PROVIDER_AUTHORIZED` both stay `false`; the provider fails closed and makes no upstream request.
+- No market data is persisted: snapshots are in process memory only, live at most `MARKET_PRICING_CACHE_MAX_STALE_SECONDS`, and are dropped on restart.
+- No market data is exposed anonymously: every price/sales route requires a Steam session.
+- No credentials are committed. An API key is optional (it only changes which quota the requests count against) and must be supplied at deploy time via `SKINPORT_CLIENT_ID` / `SKINPORT_CLIENT_SECRET`.
+
+Before either flag is enabled, the owner needs written confirmation from Skinport covering commercial use, public price display, cache retention, database storage and redistribution (or a licensed aggregator such as PriceEmpire/CS2Cap), plus a decision on whether persistent storage is allowed at all. Nothing in this repository assumes that API access implies redistribution rights.
+
+If a different provider is authorized later, implement it behind `app/services/pricing/providers/base.py` (`MarketProvider`) and register its name in `MARKET_PRICING_PROVIDERS`; an unknown name resolves to `misconfigured`, never `active`.
