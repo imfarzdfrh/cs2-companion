@@ -5,4 +5,12 @@
   --cs2-orange: #ff7300;
   --cs2-focus: #ffb94f;
   --cs2-touch-target: 44px;
+
+  /* Phase 03.2 Market additions. These are additive: the approved CS2
+     palette, typography and navigation tokens remain the source of truth.
+     No rarity styling is enabled without verified rarity metadata. */
+  --market-card-radius: 14px;
+  --market-price-size: var(--cs2-size-stat);
+  --market-sheet-max-height: 88dvh;
+  --market-skeleton-shimmer: linear-gradient(90deg, var(--surface), var(--panel), var(--surface));
 }

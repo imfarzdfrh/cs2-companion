@@ -631,6 +631,10 @@ for (const lateStatus of [204, 503] as const) {
       const { store } = window.regressionProbe
       return Promise.all([store.toggleFavorite(id), store.toggleFavorite(id)])
     }, item.id)
+    // This test intentionally navigates away while the old write is pending.
+    // Handle the expected context-destruction rejection immediately; the
+    // original promise is still awaited below and all write assertions remain.
+    oldWrites.catch(() => {})
     try {
       await expect.poll(() => writes.length).toBe(1)
 
