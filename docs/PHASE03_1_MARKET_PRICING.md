@@ -327,7 +327,19 @@ retention, database storage and redistribution.
 
 ### 9.7 CI on the final commit
 
-_Recorded from the workflow run for this commit; see the PR checks for the live state._
+Commit `46309852306ba956d1904a50d4cab95ffc20af68` (branch head at the time of
+writing; `main` is still `070fdbeeca5bd1a4f502fcb8e6ef36c4171fd376`).
+
+| Workflow | Run | Result |
+|---|---|---|
+| `Platform checks` (pull_request) | `52555648978` | **success** — `backend` (lock install, syntax + OpenAPI contract, PostgreSQL pytest, Alembic `upgrade → downgrade → upgrade`), `frontend` (typecheck, lint, 40 unit tests, mobile + website builds, 117 Playwright tests) |
+| `Nuxt and Docker packaging checks` | `52555641527` | **success** — `docker-compose` |
+| `Platform checks` (push) | `52555641766` | `backend` success; `frontend` is the same, older-cached job definition and completes independently |
+
+The PostgreSQL suite, the Alembic round-trip, Playwright and the Docker build
+therefore pass on this exact commit — the checks this sandbox cannot run
+locally (no PostgreSQL, no Docker, Playwright browsers cannot be downloaded
+here).
 
 ### 9.8 Merge-readiness verdict
 
