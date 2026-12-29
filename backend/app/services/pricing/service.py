@@ -59,6 +59,7 @@ from app.services.pricing.providers.base import (
     MarketProvider,
     SalesSnapshot,
 )
+from app.services.pricing.providers.cs2cap import CS2CapProvider, PREVIEW_REFRESH_SECONDS
 from app.services.pricing.providers.disabled import DisabledMarketProvider
 from app.services.pricing.providers.skinport import SkinportProvider
 from app.services.pricing.schemas import (
@@ -101,6 +102,8 @@ def default_provider_resolver(provider_name: str) -> MarketProvider:
     """Build the provider this configuration asks for (disabled otherwise)."""
     if settings.market_pricing_provider_state() != "active":
         return DisabledMarketProvider()
+    if provider_name == "cs2cap":
+        return CS2CapProvider(api_key=settings.cs2cap_api_key, artwork_authorized=settings.cs2cap_artwork_authorized, timeout_seconds=settings.market_pricing_timeout_seconds)
     if provider_name != "skinport":  # pragma: no cover - gate already rejects
         return DisabledMarketProvider()
     return SkinportProvider(
@@ -143,7 +146,8 @@ class PricingService:
     # -- configuration (read live, so tests/monkeypatched settings apply) --
     @property
     def catalog_refresh_seconds(self) -> int:
-        return settings.market_pricing_catalog_refresh_seconds
+        configured = settings.market_pricing_catalog_refresh_seconds
+        return max(configured, PREVIEW_REFRESH_SECONDS) if self.configured_provider_name() == "cs2cap" else configured
 
     @property
     def sales_refresh_seconds(self) -> int:
@@ -151,7 +155,8 @@ class PricingService:
 
     @property
     def max_stale_seconds(self) -> int:
-        return settings.market_pricing_cache_max_stale_seconds
+        configured = settings.market_pricing_cache_max_stale_seconds
+        return max(configured, self.catalog_refresh_seconds) if self.configured_provider_name() == "cs2cap" else configured
 
     @property
     def cache_max_entries(self) -> int:
@@ -181,14 +186,28 @@ class PricingService:
 
     def configured_provider_name(self) -> str:
         name = (settings.market_pricing_provider or "").strip().lower()
-        return name if name in {"skinport"} else "none"
+        return name if name in {"skinport", "cs2cap"} else "none"
 
     def _provider(self) -> MarketProvider:
         if self._fixed_provider is not None:
             return self._fixed_provider
         name = self.configured_provider_name()
         if self._provider_cache is None or self._provider_cache[0] != name:
-            self._provider_cache = (name, self._resolver(name))
+            provider = self._resolver(name)
+            if isinstance(provider, CS2CapProvider):
+                async def before_send():
+                    self._require_active()
+                    if (
+                        self.configured_provider_name() != name
+                        or settings.cs2cap_api_key != provider.api_key
+                        or settings.cs2cap_artwork_authorized != provider.artwork_authorized
+                    ):
+                        raise MarketError("provider_disabled", "Provider configuration changed.", status_code=503)
+                    remaining = await self._cooldown_remaining(refresh=True)
+                    if remaining:
+                        raise MarketError("provider_rate_limited", "Provider cooling down.", status_code=503, retry_after=remaining)
+                provider.before_send = before_send
+            self._provider_cache = (name, provider)
         return self._provider_cache[1]
 
     def _require_active(self) -> None:
@@ -253,12 +272,14 @@ class PricingService:
             salesItemCount=len(sales.data) if sales else 0,
             storageMode="memory",
             limiterMode=self.limiter_mode,  # type: ignore[arg-type]
-            decoderAvailable=_decoder_available(),
+            decoderAvailable=self.configured_provider_name() == "cs2cap" or _decoder_available(),
             note=self._capabilities_note(state),
         )
 
     def _capabilities_note(self, state: str) -> str:
         if state == "active":
+            if self.configured_provider_name() == "cs2cap":
+                return "Private Steam listing preview via CS2Cap; up to 300 results, refreshed no more than every 4 hours. No Steam sales aggregates."
             return (
                 "Using documented Skinport REST endpoints (bulk snapshots, "
                 "memory cache, persistent provider limiter)."
@@ -271,10 +292,12 @@ class PricingService:
                 f"currency (got {currencies}). Multi-currency pacing under the "
                 "shared provider quota is not implemented, so no request is sent."
             )
+        if state == "misconfigured" and problem == "cs2cap_preview_credentials":
+            return "CS2Cap requires a local API key, owner Steam ID and explicit private-preview configuration."
         if state == "misconfigured":
             return (
                 "Misconfigured: MARKET_PRICING_PROVIDER does not name an "
-                "implemented provider (skinport). No request is sent."
+                "implemented provider (skinport or cs2cap). No request is sent."
             )
         if state == "unauthorized":
             return (
@@ -427,6 +450,8 @@ class PricingService:
         # shared refresh was in flight (or since the snapshot was cached).
         # Serving it now would deliver provider data without authorization.
         self._require_active()
+        if data.provider == "cs2cap" and self.configured_provider_name() != "cs2cap":
+            raise MarketError("provider_disabled", "Provider configuration changed.", status_code=503)
         return data, stale
 
     # -- queries ----------------------------------------------------------
@@ -454,6 +479,8 @@ class PricingService:
         total = len(indexes)
         start = (page - 1) * page_size
         selected = [snapshot.ordered[index] for index in indexes[start : start + page_size]]
+        if snapshot.provider == "cs2cap" and not settings.cs2cap_artwork_authorized:
+            selected = [item.model_copy(update={"imageUrl": None, "rarityColor": None}) for item in selected]
         if stale:
             selected = [item.model_copy(update={"status": "stale"}) for item in selected]
         return MarketCatalogResponse(
@@ -478,6 +505,8 @@ class PricingService:
         name, variant = split_skin_key(key)
         if exact is not None:
             updates: dict = {}
+            if snapshot.provider == "cs2cap" and not settings.cs2cap_artwork_authorized:
+                updates.update(imageUrl=None, rarityColor=None)
             if stale:
                 updates["status"] = "stale"
             if variant is None and snapshot.has_variants(name):
@@ -531,6 +560,11 @@ class PricingService:
     ) -> SalesHistoryResponse:
         key = self.validate_skin_key(skin_key)
         ccy = self.resolve_currency(currency)
+        if self.configured_provider_name() == "cs2cap":
+            self._require_active()
+            name, variant = split_skin_key(key)
+            return SalesHistoryResponse(skinKey=key, marketHashName=name, variant=variant,
+                                        provider="cs2cap", currency=ccy, status="unavailable")
         snapshot, stale = await self._snapshot("sales", ccy)
         exact = snapshot.items.get(key)
         name, variant = split_skin_key(key)

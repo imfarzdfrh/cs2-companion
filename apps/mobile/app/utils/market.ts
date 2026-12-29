@@ -425,6 +425,10 @@ export function safeMarketUrl(
   try {
     const url = new URL(value)
     if (url.protocol !== 'https:' || url.username || url.password) return null
+    if (url.hostname.toLowerCase() === 'steamcommunity.com') {
+      return kind !== 'item' && !url.port && !url.search && !url.hash &&
+        /^\/market\/listings\/730\/[^/]+$/.test(url.pathname) ? url.href : null
+    }
     if (!['skinport.com', 'www.skinport.com'].includes(url.hostname.toLowerCase())) return null
     if (kind === 'item' && !url.pathname.startsWith('/item/')) return null
     if (kind === 'market' && !url.pathname.startsWith('/market/')) return null
@@ -451,6 +455,7 @@ export function safeAuthorizedImageUrl(
     const url = new URL(value)
     if (url.protocol !== 'https:' || url.username || url.password) return null
     if (!allowedHosts.includes(url.hostname.toLowerCase())) return null
+    if (url.hostname === 'cdn.cs2c.app' && (url.port || url.search || url.hash || !url.pathname.startsWith('/images/'))) return null
     return url.href
   } catch {
     return null

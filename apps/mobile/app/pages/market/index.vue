@@ -219,7 +219,7 @@ onUnmounted(() => {
       <div class="market-header-copy">
         <span class="eyebrow">PRICE INTELLIGENCE</span>
         <h1>Market</h1>
-        <p>Verified listings. No guesswork.</p>
+        <p>{{ store.capabilities?.provider === 'cs2cap' ? 'Steam Community Market · via CS2Cap' : 'Verified listings. No guesswork.' }}</p>
       </div>
       <span v-if="store.capabilities" class="market-provider-pill" :class="store.capabilityCopy.kind">
         {{ store.capabilityCopy.kind === 'ready' ? 'AUTHORIZED' : store.capabilityCopy.kind.toUpperCase().replace('_', ' ') }}
@@ -303,7 +303,10 @@ onUnmounted(() => {
         <p role="status" aria-live="polite">{{ resultCopy }}</p>
         <span>{{ store.catalogStatus === 'stale' ? 'Stale catalog' : 'Loaded pages' }}</span>
       </div>
-      <p class="market-scope-note">Server search covers the catalog. Filters and sorting apply only to loaded results.</p>
+      <p v-if="store.capabilities?.provider === 'cs2cap'" class="market-scope-note">
+        Private preview — up to 300 Steam listings, refreshed at most every 4 hours. Search is limited to this preview; check the Steam listing for the current price.
+      </p>
+      <p v-else class="market-scope-note">Server search covers the catalog. Filters and sorting apply only to loaded results.</p>
     </template>
 
     <MarketStatePanel

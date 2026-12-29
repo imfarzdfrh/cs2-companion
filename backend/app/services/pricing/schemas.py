@@ -78,6 +78,8 @@ class MarketPricePoint(BaseModel):
     weapon: str | None = None
     itemPage: str | None = None
     marketPage: str | None = None
+    imageUrl: str | None = None
+    rarityColor: str | None = None
     sourceUpdatedAt: str | None = None
     fetchedAt: str | None = None
 

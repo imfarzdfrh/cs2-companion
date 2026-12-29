@@ -192,6 +192,11 @@ test('market links and future artwork sources use explicit allowlists', () => {
   assert.equal(safeAuthorizedImageUrl('https://images.evil.test/skin.png'), null)
   assert.equal(safeAuthorizedImageUrl('https://images.authorized.test/skin.png', ['images.authorized.test']), 'https://images.authorized.test/skin.png')
   assert.equal(safeAuthorizedImageUrl('/authorized/skin.png'), '/authorized/skin.png')
+  assert.equal(safeMarketUrl('https://steamcommunity.com/market/listings/730/AK-47', 'market'), 'https://steamcommunity.com/market/listings/730/AK-47')
+  assert.equal(safeMarketUrl('https://steamcommunity.com/market/listings/440/AK-47', 'market'), null)
+  assert.equal(safeMarketUrl('https://steamcommunity.com/market/listings/730/test?x=1', 'market'), null)
+  assert.equal(safeAuthorizedImageUrl('https://cdn.cs2c.app/images/example.png', ['cdn.cs2c.app']), 'https://cdn.cs2c.app/images/example.png')
+  assert.equal(safeAuthorizedImageUrl('https://cdn.cs2c.app/other/example.png', ['cdn.cs2c.app']), null)
 })
 
 test('minor-unit inputs reject decimals and unsafe values', () => {

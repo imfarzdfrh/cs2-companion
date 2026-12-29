@@ -2736,6 +2736,28 @@
             ],
             "title": "Marketpage"
           },
+          "imageUrl": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Imageurl"
+          },
+          "rarityColor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Raritycolor"
+          },
           "sourceUpdatedAt": {
             "anyOf": [
               {

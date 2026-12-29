@@ -1163,3 +1163,9 @@
     opacity: 0;
   }
 }
+
+/* Verified provider rarity, not a guessed color. */
+.market-card-stage:has(.market-skin-image img) {
+  background: radial-gradient(ellipse at 50% 80%, color-mix(in srgb, var(--market-rarity, transparent) 25%, transparent), transparent 70%);
+  border-bottom: 2px solid var(--market-rarity, transparent);
+}

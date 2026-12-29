@@ -126,7 +126,7 @@ onUnmounted(() => {
       </div>
       <template v-else>
         <div class="market-detail-stage">
-          <MarketSkinImage src="" :alt="name" eager />
+          <MarketSkinImage :src="shown?.imageUrl" :alt="name" :authorized="shown?.provider === 'cs2cap' && !!shown?.imageUrl" :allowed-hosts="['cdn.cs2c.app']" eager />
           <span v-if="shown && (shown.isStatTrak || shown.isSouvenir)" class="market-badges">
             <b v-if="shown.isStatTrak" class="stattrak">StatTrak™</b>
             <b v-if="shown.isSouvenir" class="souvenir">Souvenir</b>
@@ -168,7 +168,7 @@ onUnmounted(() => {
           </div>
           <MarketPrice v-else :minor="null" :currency="currency" :status="status" ambiguous label="Family quote" />
           <dl class="market-detail-facts">
-            <div><dt>Quantity</dt><dd>{{ formatQuantity(shown.quantity) }}</dd></div>
+            <div><dt>{{ shown.provider === 'cs2cap' ? 'Listings at or near lowest ask' : 'Quantity' }}</dt><dd>{{ formatQuantity(shown.quantity) }}</dd></div>
             <div><dt>Weapon</dt><dd>{{ shown.weapon || 'Not supplied' }}</dd></div>
             <div><dt>Exterior</dt><dd>{{ wearLabel(shown.exterior) }}</dd></div>
             <div><dt>Variant</dt><dd>{{ shown.variant || (keyParts.variant ? phaseLabel(keyParts.variant) : 'Not supplied') }}</dd></div>
@@ -187,7 +187,7 @@ onUnmounted(() => {
           <div v-else-if="salesLoading" class="market-sales-skeleton" role="status" aria-label="Loading rolling sales aggregates">
             <i v-for="n in 4" :key="n" />
           </div>
-          <p v-else-if="!sales" class="market-sales-empty">Rolling sales are unavailable for this item.</p>
+          <p v-else-if="!sales || sales.status === 'unavailable'" class="market-sales-empty">Rolling sales are unavailable for this item.</p>
           <p v-else-if="sales.variantAmbiguous" class="market-sales-empty">
             Sales are variant-specific. Choose a verified variant before viewing aggregates; no family aggregate is substituted.
           </p>
@@ -211,7 +211,7 @@ onUnmounted(() => {
         </section>
 
         <dl class="market-detail-facts market-source-facts">
-          <div><dt>Data source</dt><dd>{{ shown?.provider || 'Not supplied' }}</dd></div>
+          <div><dt>Data source</dt><dd>{{ shown?.provider === 'cs2cap' ? 'Steam Community Market via CS2Cap' : shown?.provider || 'Not supplied' }}</dd></div>
           <div><dt>Source updated</dt><dd>{{ formatMarketTimestamp(shown?.sourceUpdatedAt ?? null) }}</dd></div>
           <div><dt>Quote fetched</dt><dd>{{ formatMarketTimestamp(shown?.fetchedAt ?? null) }}</dd></div>
           <div><dt>Availability</dt><dd>{{ status === 'unavailable' ? 'Unavailable' : status === 'stale' ? 'Stale' : 'Fresh' }}</dd></div>
@@ -222,7 +222,7 @@ onUnmounted(() => {
             <ExternalLink :size="16" aria-hidden="true" /> Skinport item
           </a>
           <a v-if="marketUrl" :href="marketUrl" target="_blank" rel="noopener noreferrer" class="button secondary" @click="openExternal($event, marketUrl)">
-            <ExternalLink :size="16" aria-hidden="true" /> Skinport market
+            <ExternalLink :size="16" aria-hidden="true" /> {{ shown?.provider === 'cs2cap' ? 'Open in Steam Market' : 'Skinport market' }}
           </a>
         </div>
         <p class="market-detail-disclaimer fine-print">

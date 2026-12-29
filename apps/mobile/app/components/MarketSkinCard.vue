@@ -16,6 +16,7 @@ const props = withDefaults(defineProps<{ point: MarketPricePoint; view?: 'grid' 
 })
 defineEmits<{ open: [] }>()
 
+const rarity = computed(() => /^#[0-9a-f]{6}$/i.test(props.point.rarityColor ?? '') ? props.point.rarityColor : null)
 const name = computed(() => displaySkinName(props.point))
 const flags = computed(() => variantFlags(props.point))
 const price = computed(() => marketPriceMinor(props.point))
@@ -49,8 +50,8 @@ const availability = computed(() =>
     aria-haspopup="dialog"
     @click="$emit('open')"
   >
-    <span class="market-card-stage">
-      <MarketSkinImage src="" alt="" />
+    <span class="market-card-stage" :style="rarity ? { '--market-rarity': rarity } : undefined">
+      <MarketSkinImage :src="point.imageUrl" :alt="name" :authorized="point.provider === 'cs2cap' && !!point.imageUrl" :allowed-hosts="['cdn.cs2c.app']" />
       <span v-if="flags.statTrak || flags.souvenir" class="market-badges">
         <b v-if="flags.statTrak" class="stattrak">StatTrak™</b>
         <b v-if="flags.souvenir" class="souvenir">Souvenir</b>
