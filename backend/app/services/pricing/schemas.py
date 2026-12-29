@@ -1,11 +1,29 @@
-"""Pydantic contracts for the CS2 Companion Market Pricing Engine (/v1/market/*)."""
+"""Pydantic contracts for the CS2 Companion Market Pricing Engine (/v1/market/*).
+
+Phase 03.1.1 hardening notes:
+
+- ``PriceStatus`` no longer contains ``provider_disabled``: a disabled or
+  unauthorized provider raises a typed error instead of returning price
+  objects, so it can never look like "a quote that happens to be empty".
+- ``variantAmbiguous`` is set when the requested key addresses a family whose
+  prices are variant-specific (Doppler phases, gems). The engine never
+  substitutes one variant's quote for another.
+- ``storageMode`` states that this release keeps snapshots in process memory
+  only; no provider data is persisted to the database.
+"""
 
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
-PriceStatus = Literal["fresh", "stale", "unavailable", "provider_disabled"]
-ProviderState = Literal["disabled", "unauthorized", "multi-worker", "active"]
+from app.services.pricing.identity import (
+    MAX_SKIN_KEY_LENGTH,
+    is_valid_skin_key,
+)
+
+PriceStatus = Literal["fresh", "stale", "unavailable"]
+ProviderState = Literal["disabled", "unauthorized", "misconfigured", "active"]
+StorageMode = Literal["memory"]
 
 
 class MarketCapabilities(BaseModel):
@@ -13,10 +31,16 @@ class MarketCapabilities(BaseModel):
     state: ProviderState
     enabled: bool
     defaultCurrency: str = "EUR"
-    supportedCurrencies: list[str] = Field(default_factory=lambda: ["EUR", "USD", "GBP"])
-    refreshIntervalSeconds: int
+    supportedCurrencies: list[str] = Field(default_factory=lambda: ["EUR"])
+    catalogRefreshSeconds: int = 330
+    salesRefreshSeconds: int = 330
+    maxStaleSeconds: int = 3600
     lastSyncAt: str | None = None
     itemCount: int = 0
+    lastSalesSyncAt: str | None = None
+    salesItemCount: int = 0
+    storageMode: StorageMode = "memory"
+    decoderAvailable: bool = True
     note: str | None = None
 
 
@@ -27,8 +51,8 @@ class MarketPricePoint(BaseModel):
     variantAmbiguous: bool = Field(
         False,
         description=(
-            "True when multiple variants exist (e.g. Doppler phases) and the "
-            "caller did not specify one; no generic price is substituted."
+            "True when the key addresses a variant family (e.g. Doppler phases) "
+            "and no single variant quote applies; no generic price is substituted."
         ),
     )
     provider: str
@@ -65,6 +89,24 @@ class BatchPriceRequest(BaseModel):
     keys: list[str] = Field(..., min_length=1, max_length=100)
     currency: str = Field("EUR", min_length=3, max_length=3)
 
+    @field_validator("keys")
+    @classmethod
+    def _validate_keys(cls, keys: list[str]) -> list[str]:
+        seen: list[str] = []
+        for key in keys:
+            if not is_valid_skin_key(key):
+                raise ValueError("invalid skin key")
+            if len(key) > MAX_SKIN_KEY_LENGTH:
+                raise ValueError("skin key too long")
+            if key not in seen:
+                seen.append(key)
+        return seen
+
+    @field_validator("currency")
+    @classmethod
+    def _validate_currency(cls, currency: str) -> str:
+        return currency.strip().upper()
+
 
 class BatchPriceResponse(BaseModel):
     provider: str
@@ -86,6 +128,13 @@ class SalesHistoryResponse(BaseModel):
     skinKey: str
     marketHashName: str
     variant: str | None = None
+    variantAmbiguous: bool = Field(
+        False,
+        description=(
+            "True when the provider reported variant-specific sales for this "
+            "family but not for the requested key; no aggregate is substituted."
+        ),
+    )
     provider: str
     currency: str
     status: PriceStatus

@@ -8,6 +8,8 @@ from collections import defaultdict, deque
 from datetime import datetime, timedelta, timezone
 from urllib.parse import urlencode
 from fastapi import FastAPI, Depends, HTTPException, Request, Query
+from fastapi.exception_handlers import request_validation_exception_handler
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import RedirectResponse, JSONResponse, Response
 from pydantic import BaseModel, Field
@@ -35,6 +37,7 @@ from app.services.steam.schemas import InventoryErrorResponse, InventoryResponse
 from app.services.faceit import players, statistics, matches, matchmaking
 from app.services.faceit.webhooks import verify_header, SUPPORTED_EVENTS
 from app.services.elo import record_snapshot
+from app.services.pricing.errors import MarketError
 
 class AuthAccessLogFilter(logging.Filter):
     """Redact the Steam callback query string from uvicorn access logs.
@@ -100,6 +103,35 @@ async def inventory_error_handler(request, exc):
     )
 
 
+@app.exception_handler(MarketError)
+async def market_error_handler(request, exc):
+    """Expected market failures: one typed shape for every failure mode."""
+    return JSONResponse(
+        status_code=exc.status_code,
+        content={"detail": exc.detail, "code": exc.code, "retryAfter": exc.retry_after},
+        headers={"Retry-After": str(exc.retry_after)} if exc.retry_after else None,
+    )
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_error_handler(request, exc):
+    """Market routes answer malformed input in the typed error shape.
+
+    Other routes keep FastAPI's default 422 body, so existing clients are
+    unaffected. Only the prefix is special-cased.
+    """
+    if request.url.path.startswith("/v1/market"):
+        return JSONResponse(
+            status_code=422,
+            content={
+                "detail": "Invalid request parameters.",
+                "code": "invalid_request",
+                "retryAfter": None,
+            },
+        )
+    return await request_validation_exception_handler(request, exc)
+
+
 # CORS for the local mobile origin (Vite dev server on Nuxt).
 # NOTE: "https://localhost" is intentional and required — not a leftover dev
 # allowance. The Capacitor Android build packages the app into the WebView and
@@ -132,6 +164,19 @@ async def guards(request, call_next):
             status_code=429,
             headers={"Retry-After": "60"},
         )
+    # Bound request bodies at the edge: the market batch endpoint accepts a
+    # bounded key list, and nothing in /v1/market needs a large body.
+    if request.url.path.startswith("/v1/market") and request.method in {"POST", "PUT", "PATCH"}:
+        declared = request.headers.get("content-length")
+        if declared and declared.isdigit() and int(declared) > settings.market_pricing_max_batch_body_bytes:
+            return JSONResponse(
+                {
+                    "detail": "Request body is too large.",
+                    "code": "payload_too_large",
+                    "retryAfter": None,
+                },
+                status_code=413,
+            )
     q.append(now)
     response = await call_next(request)
     response.headers["X-Content-Type-Options"] = "nosniff"
@@ -140,8 +185,8 @@ async def guards(request, call_next):
 
 
 app.include_router(devices_router)
-app.include_router(market_router)
 app.include_router(detector_events_router)
+app.include_router(market_router)
 
 
 @app.get("/health")

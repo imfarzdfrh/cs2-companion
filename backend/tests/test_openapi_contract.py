@@ -53,6 +53,11 @@ def test_expected_api_surface_and_public_capabilities_contract():
         "/v1/match-alerts",
         "/v1/match-alerts/current",
         "/v1/match-alerts/{match_event_id}",
+        "/v1/market/capabilities",
+        "/v1/market/catalog",
+        "/v1/market/items/{skin_key}",
+        "/v1/market/items/{skin_key}/sales",
+        "/v1/market/prices/batch",
     }
     caps = capabilities()
     assert "demo" not in caps and set(caps) == {

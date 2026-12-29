@@ -485,6 +485,494 @@
         }
       }
     },
+    "/v1/market/capabilities": {
+      "get": {
+        "tags": [
+          "market"
+        ],
+        "summary": "Market Capabilities",
+        "description": "Public: provider state, enabled currencies and refresh policy only.",
+        "operationId": "market_capabilities_v1_market_capabilities_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MarketCapabilities"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/market/catalog": {
+      "get": {
+        "tags": [
+          "market"
+        ],
+        "summary": "Market Catalog",
+        "operationId": "market_catalog_v1_market_catalog_get",
+        "parameters": [
+          {
+            "name": "currency",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "ISO currency code (default EUR).",
+              "title": "Currency"
+            },
+            "description": "ISO currency code (default EUR)."
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "description": "1-based page number.",
+              "default": 1,
+              "title": "Page"
+            },
+            "description": "1-based page number."
+          },
+          {
+            "name": "page_size",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "description": "Items per page (max 100).",
+              "default": 50,
+              "title": "Page Size"
+            },
+            "description": "Items per page (max 100)."
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Case-insensitive substring of the skin key.",
+              "title": "Search"
+            },
+            "description": "Case-insensitive substring of the skin key."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MarketCatalogResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MarketErrorResponse"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "description": "Sign in with Steam"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MarketErrorResponse"
+                }
+              }
+            },
+            "description": "Request Entity Too Large"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MarketErrorResponse"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MarketErrorResponse"
+                }
+              }
+            },
+            "description": "Bad Gateway"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MarketErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/market/items/{skin_key}/sales": {
+      "get": {
+        "tags": [
+          "market"
+        ],
+        "summary": "Market Item Sales",
+        "operationId": "market_item_sales_v1_market_items__skin_key__sales_get",
+        "parameters": [
+          {
+            "name": "skin_key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Skin Key"
+            }
+          },
+          {
+            "name": "currency",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "ISO currency code (default EUR).",
+              "title": "Currency"
+            },
+            "description": "ISO currency code (default EUR)."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SalesHistoryResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MarketErrorResponse"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "description": "Sign in with Steam"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MarketErrorResponse"
+                }
+              }
+            },
+            "description": "Request Entity Too Large"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MarketErrorResponse"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MarketErrorResponse"
+                }
+              }
+            },
+            "description": "Bad Gateway"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MarketErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/market/items/{skin_key}": {
+      "get": {
+        "tags": [
+          "market"
+        ],
+        "summary": "Market Item Price",
+        "operationId": "market_item_price_v1_market_items__skin_key__get",
+        "parameters": [
+          {
+            "name": "skin_key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Skin Key"
+            }
+          },
+          {
+            "name": "currency",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "ISO currency code (default EUR).",
+              "title": "Currency"
+            },
+            "description": "ISO currency code (default EUR)."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MarketPricePoint"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MarketErrorResponse"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "description": "Sign in with Steam"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MarketErrorResponse"
+                }
+              }
+            },
+            "description": "Request Entity Too Large"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MarketErrorResponse"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MarketErrorResponse"
+                }
+              }
+            },
+            "description": "Bad Gateway"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MarketErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/market/prices/batch": {
+      "post": {
+        "tags": [
+          "market"
+        ],
+        "summary": "Market Batch Prices",
+        "operationId": "market_batch_prices_v1_market_prices_batch_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BatchPriceRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BatchPriceResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MarketErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sign in with Steam"
+          },
+          "413": {
+            "description": "Request Entity Too Large",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MarketErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too Many Requests",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MarketErrorResponse"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Bad Gateway",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MarketErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MarketErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/health": {
       "get": {
         "summary": "Health",
@@ -1103,6 +1591,78 @@
   },
   "components": {
     "schemas": {
+      "BatchPriceRequest": {
+        "properties": {
+          "keys": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "maxItems": 100,
+            "minItems": 1,
+            "title": "Keys"
+          },
+          "currency": {
+            "type": "string",
+            "maxLength": 3,
+            "minLength": 3,
+            "title": "Currency",
+            "default": "EUR"
+          }
+        },
+        "type": "object",
+        "required": [
+          "keys"
+        ],
+        "title": "BatchPriceRequest"
+      },
+      "BatchPriceResponse": {
+        "properties": {
+          "provider": {
+            "type": "string",
+            "title": "Provider"
+          },
+          "currency": {
+            "type": "string",
+            "title": "Currency"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "fresh",
+              "stale",
+              "unavailable"
+            ],
+            "title": "Status"
+          },
+          "lastSyncAt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lastsyncat"
+          },
+          "items": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/MarketPricePoint"
+            },
+            "type": "object",
+            "title": "Items"
+          }
+        },
+        "type": "object",
+        "required": [
+          "provider",
+          "currency",
+          "status",
+          "items"
+        ],
+        "title": "BatchPriceResponse"
+      },
       "CategoryCount": {
         "properties": {
           "assets": {
@@ -1801,6 +2361,404 @@
         "title": "InventoryText",
         "description": "One plain-text description line. Steam's markup is already removed."
       },
+      "MarketCapabilities": {
+        "properties": {
+          "provider": {
+            "type": "string",
+            "title": "Provider"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "disabled",
+              "unauthorized",
+              "misconfigured",
+              "active"
+            ],
+            "title": "State"
+          },
+          "enabled": {
+            "type": "boolean",
+            "title": "Enabled"
+          },
+          "defaultCurrency": {
+            "type": "string",
+            "title": "Defaultcurrency",
+            "default": "EUR"
+          },
+          "supportedCurrencies": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Supportedcurrencies"
+          },
+          "catalogRefreshSeconds": {
+            "type": "integer",
+            "title": "Catalogrefreshseconds",
+            "default": 330
+          },
+          "salesRefreshSeconds": {
+            "type": "integer",
+            "title": "Salesrefreshseconds",
+            "default": 330
+          },
+          "maxStaleSeconds": {
+            "type": "integer",
+            "title": "Maxstaleseconds",
+            "default": 3600
+          },
+          "lastSyncAt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lastsyncat"
+          },
+          "itemCount": {
+            "type": "integer",
+            "title": "Itemcount",
+            "default": 0
+          },
+          "lastSalesSyncAt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lastsalessyncat"
+          },
+          "salesItemCount": {
+            "type": "integer",
+            "title": "Salesitemcount",
+            "default": 0
+          },
+          "storageMode": {
+            "type": "string",
+            "const": "memory",
+            "title": "Storagemode",
+            "default": "memory"
+          },
+          "decoderAvailable": {
+            "type": "boolean",
+            "title": "Decoderavailable",
+            "default": true
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          }
+        },
+        "type": "object",
+        "required": [
+          "provider",
+          "state",
+          "enabled"
+        ],
+        "title": "MarketCapabilities"
+      },
+      "MarketCatalogResponse": {
+        "properties": {
+          "provider": {
+            "type": "string",
+            "title": "Provider"
+          },
+          "currency": {
+            "type": "string",
+            "title": "Currency"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "fresh",
+              "stale",
+              "unavailable"
+            ],
+            "title": "Status"
+          },
+          "page": {
+            "type": "integer",
+            "title": "Page"
+          },
+          "pageSize": {
+            "type": "integer",
+            "title": "Pagesize"
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          },
+          "lastSyncAt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lastsyncat"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/MarketPricePoint"
+            },
+            "type": "array",
+            "title": "Items"
+          }
+        },
+        "type": "object",
+        "required": [
+          "provider",
+          "currency",
+          "status",
+          "page",
+          "pageSize",
+          "total",
+          "items"
+        ],
+        "title": "MarketCatalogResponse"
+      },
+      "MarketErrorResponse": {
+        "properties": {
+          "detail": {
+            "type": "string",
+            "title": "Detail"
+          },
+          "code": {
+            "type": "string",
+            "title": "Code"
+          },
+          "retryAfter": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Retryafter"
+          }
+        },
+        "type": "object",
+        "required": [
+          "detail",
+          "code"
+        ],
+        "title": "MarketErrorResponse"
+      },
+      "MarketPricePoint": {
+        "properties": {
+          "skinKey": {
+            "type": "string",
+            "title": "Skinkey"
+          },
+          "marketHashName": {
+            "type": "string",
+            "title": "Markethashname"
+          },
+          "variant": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Variant"
+          },
+          "variantAmbiguous": {
+            "type": "boolean",
+            "title": "Variantambiguous",
+            "description": "True when the key addresses a variant family (e.g. Doppler phases) and no single variant quote applies; no generic price is substituted.",
+            "default": false
+          },
+          "provider": {
+            "type": "string",
+            "title": "Provider"
+          },
+          "currency": {
+            "type": "string",
+            "title": "Currency"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "fresh",
+              "stale",
+              "unavailable"
+            ],
+            "title": "Status"
+          },
+          "listingMinMinor": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Listingminminor"
+          },
+          "listingMaxMinor": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Listingmaxminor"
+          },
+          "listingMeanMinor": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Listingmeanminor"
+          },
+          "listingMedianMinor": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Listingmedianminor"
+          },
+          "suggestedPriceMinor": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Suggestedpriceminor"
+          },
+          "quantity": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Quantity"
+          },
+          "isStatTrak": {
+            "type": "boolean",
+            "title": "Isstattrak",
+            "default": false
+          },
+          "isSouvenir": {
+            "type": "boolean",
+            "title": "Issouvenir",
+            "default": false
+          },
+          "exterior": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Exterior"
+          },
+          "weapon": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Weapon"
+          },
+          "itemPage": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Itempage"
+          },
+          "marketPage": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Marketpage"
+          },
+          "sourceUpdatedAt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sourceupdatedat"
+          },
+          "fetchedAt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fetchedat"
+          }
+        },
+        "type": "object",
+        "required": [
+          "skinKey",
+          "marketHashName",
+          "provider",
+          "currency",
+          "status"
+        ],
+        "title": "MarketPricePoint"
+      },
       "Preferences": {
         "properties": {
           "sound": {
@@ -1842,6 +2800,180 @@
           "refresh_token"
         ],
         "title": "RefreshBody"
+      },
+      "SalesHistoryResponse": {
+        "properties": {
+          "skinKey": {
+            "type": "string",
+            "title": "Skinkey"
+          },
+          "marketHashName": {
+            "type": "string",
+            "title": "Markethashname"
+          },
+          "variant": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Variant"
+          },
+          "variantAmbiguous": {
+            "type": "boolean",
+            "title": "Variantambiguous",
+            "description": "True when the provider reported variant-specific sales for this family but not for the requested key; no aggregate is substituted.",
+            "default": false
+          },
+          "provider": {
+            "type": "string",
+            "title": "Provider"
+          },
+          "currency": {
+            "type": "string",
+            "title": "Currency"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "fresh",
+              "stale",
+              "unavailable"
+            ],
+            "title": "Status"
+          },
+          "isAggregatedOnly": {
+            "type": "boolean",
+            "const": true,
+            "title": "Isaggregatedonly",
+            "description": "Skinport sales/history returns rolling period aggregates, not a time-series chart of individual completed sales.",
+            "default": true
+          },
+          "last24Hours": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SalesPeriodStats"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "last7Days": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SalesPeriodStats"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "last30Days": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SalesPeriodStats"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "last90Days": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SalesPeriodStats"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "fetchedAt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fetchedat"
+          }
+        },
+        "type": "object",
+        "required": [
+          "skinKey",
+          "marketHashName",
+          "provider",
+          "currency",
+          "status"
+        ],
+        "title": "SalesHistoryResponse"
+      },
+      "SalesPeriodStats": {
+        "properties": {
+          "minMinor": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Minminor"
+          },
+          "maxMinor": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Maxminor"
+          },
+          "avgMinor": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Avgminor"
+          },
+          "medianMinor": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Medianminor"
+          },
+          "volume": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Volume"
+          }
+        },
+        "type": "object",
+        "title": "SalesPeriodStats"
       },
       "ValidationError": {
         "properties": {

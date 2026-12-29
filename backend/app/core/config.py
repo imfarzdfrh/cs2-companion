@@ -1,6 +1,13 @@
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+# Provider adapters this build implements. An unset/unknown value must never
+# be able to describe itself as an active provider (fail closed).
+MARKET_PRICING_PROVIDERS = frozenset({"skinport"})
+# Currencies the market engine understands (Skinport documents 16; this
+# application only implements the ones its contracts cover).
+MARKET_SUPPORTED_CURRENCIES = frozenset({"EUR", "USD", "GBP"})
+
 
 class Settings(BaseSettings):
     database_url: str = "sqlite:///./companion.db"
@@ -61,28 +68,74 @@ class Settings(BaseSettings):
     steam_inventory_cache_ttl: int = Field(900, ge=60)
     steam_inventory_refresh_cooldown: int = Field(60, ge=10)
     steam_inventory_page_size: int = Field(2000, ge=250, le=2000)
-    # Phase 03.1: Market pricing provider. FAIL CLOSED by default.
+    # Phase 03.1/03.1.1: Market pricing provider. FAIL CLOSED by default.
+    # Both flags must be set by the deployment owner, AND the provider name
+    # must be one this code actually implements, before any upstream request
+    # is made. See docs/PHASE03_1_MARKET_PRICING.md and docs/PROVIDERS.md.
     market_pricing_provider_enabled: bool = False
     market_pricing_provider_authorized: bool = False
     market_pricing_provider: str = "skinport"
     market_pricing_default_currency: str = "EUR"
-    market_pricing_refresh_interval_seconds: int = Field(330, ge=330)
-    market_pricing_max_requests_per_window: int = Field(8, ge=1, le=60)
-    market_pricing_window_seconds: float = Field(300.0, ge=60.0)
+    # Currencies the API will resolve. Each extra currency multiplies upstream
+    # traffic (one bulk snapshot per currency per dataset), so the allowlist
+    # starts as EUR-only and is opt-in. Requests for anything else are
+    # rejected explicitly instead of being silently coerced.
+    market_pricing_currency_allowlist: str = "EUR"
+    # Per-dataset freshness. Catalog (/v1/items) and sales history
+    # (/v1/sales/history) refresh independently; neither interval may drop
+    # below the documented 5-minute provider window.
+    market_pricing_catalog_refresh_seconds: int = Field(330, ge=300)
+    market_pricing_sales_refresh_seconds: int = Field(330, ge=300)
+    # Documented Skinport quota: 8 requests / 5 minutes shared by /v1/items
+    # and /v1/sales/history. The ceiling here cannot be raised above the
+    # documented limit (le=8 / ge=300), and the limiter clamps again.
+    market_pricing_max_requests_per_window: int = Field(8, ge=1, le=8)
+    market_pricing_window_seconds: float = Field(300.0, ge=300.0, le=3600.0)
+    # Last-known-good retention and memory bounds. Snapshots older than
+    # market_pricing_cache_max_stale_seconds are never served as "stale".
+    market_pricing_cache_max_stale_seconds: int = Field(3600, ge=300)
+    market_pricing_cache_max_entries: int = Field(6, ge=1, le=24)
+    market_pricing_max_refresh_concurrency: int = Field(2, ge=1, le=4)
+    market_pricing_max_items: int = Field(60000, ge=1000, le=200000)
+    market_pricing_max_key_length: int = Field(200, ge=32, le=512)
+    market_pricing_max_batch_keys: int = Field(100, ge=1, le=200)
+    market_pricing_max_batch_body_bytes: int = Field(16384, ge=1024, le=65536)
+    market_pricing_api_rate_limit_per_minute: int = Field(120, ge=1, le=600)
     market_pricing_timeout_seconds: float = Field(20.0, ge=5.0, le=60.0)
-    market_pricing_max_compressed_bytes: int = Field(16777216, ge=65536)
-    market_pricing_max_decompressed_bytes: int = Field(67108864, ge=65536)
+    market_pricing_max_compressed_bytes: int = Field(16777216, ge=65536, le=67108864)
+    market_pricing_max_decompressed_bytes: int = Field(67108864, ge=65536, le=268435456)
     skinport_client_id: str = ""
     skinport_client_secret: str = ""
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
-    def market_pricing_provider_state(self):
-        """Why the market pricing provider is or is not active. Fail closed."""
+    def market_pricing_provider_state(self) -> str:
+        """Why the market pricing provider is or is not active. Fail closed.
+
+        ``active`` requires both owner flags *and* a provider name this
+        build actually implements. An unknown provider name is
+        ``misconfigured`` — it can never report itself as active.
+        """
         if not self.market_pricing_provider_enabled:
             return "disabled"
         if not self.market_pricing_provider_authorized:
             return "unauthorized"
+        if self.market_pricing_provider.strip().lower() not in MARKET_PRICING_PROVIDERS:
+            return "misconfigured"
         return "active"
+
+    def market_pricing_allowed_currencies(self) -> frozenset[str]:
+        """Currencies clients may request, always including the default."""
+        allowed = {
+            part.strip().upper()
+            for part in (self.market_pricing_currency_allowlist or "").split(",")
+            if part.strip()
+        }
+        allowed = {code for code in allowed if code in MARKET_SUPPORTED_CURRENCIES}
+        default = self.market_pricing_default_currency.strip().upper()
+        if default not in MARKET_SUPPORTED_CURRENCIES:
+            default = "EUR"
+        allowed.add(default)
+        return frozenset(allowed)
 
     def inventory_provider_state(self):
         """Why the inventory provider is or is not active. Fail closed.

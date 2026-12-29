@@ -1,106 +1,228 @@
-# CS2 Companion — Phase 03.1: Market Data & Pricing Engine
+# CS2 Companion — Phase 03.1 / 03.1.1: Market Data & Pricing Engine
 
-**Branch:** `arena/044527d9-cs2-companion` (session branch fixed by environment; PR targets `main`)  
-**Base commit (`main`):** `070fdbeeca5bd1a4f502fcb8e6ef36c4171fd376` (PR #23)  
-**Provider state:** **Disabled & fail-closed by default** (`MARKET_PRICING_PROVIDER_ENABLED=false`, `MARKET_PRICING_PROVIDER_AUTHORIZED=false`).  
-**Steam Inventory provider:** Remains **disabled** and untouched.
-
----
-
-## 1. Architecture & Implementation Summary
-
-Created the modular backend pricing engine under `backend/app/services/pricing/`:
-
-- `money.py` — `Decimal`-based parser into integer minor units (`BIGINT`), zero binary float arithmetic, explicit currency codes (`EUR` default, `USD`, `GBP`), missing/invalid prices stay `None` (never `0`).
-- `identity.py` — Composite `skin_key` (`{market_hash_name}` or `{market_hash_name}::{variant_slug}`) supporting Doppler phases/gems, StatTrak™, Souvenir, wear exteriors, and weapon prefixes without inferring missing attributes.
-- `errors.py` — Typed `MarketError` with explicit HTTP status, `code`, `detail`, and `retryAfter`.
-- `schemas.py` — Pydantic v2 DTOs for capabilities, price points, paginated catalog, bounded batch lookup (max 100 keys), and aggregated sales stats (`isAggregatedOnly: true`).
-- `providers/base.py` — `MarketProvider` Protocol (`fetch_catalog`, `fetch_sales_history`).
-- `providers/disabled.py` — Default fail-closed provider.
-- `providers/skinport.py` — Official Skinport REST API adapter (`/v1/items`, `/v1/sales/history`), mandatory `Accept-Encoding: br`, bounded Brotli decompression (16 MiB compressed / 64 MiB decompressed caps), optional Basic auth, 5.5-minute minimum cooldown on HTTP 429.
-- `limiter.py` — `MemoryMarketLimiter` and `DbMarketLimiter` (no runtime DDL; fail-closed on DB errors; monotonic cooldown deadlines that are never shortened).
-- `cache.py` — Atomic `SnapshotCache` with single-flight request deduplication and last-known-good stale fallback.
-- `service.py` — `PricingService` orchestrator decoupled from Steam Inventory. Prevents silently substituting a variant price when a bare Doppler name is queried (`variantAmbiguous: true`).
-- `backend/app/api/market.py` — FastAPI router registered at `/v1/market/`.
-- `backend/alembic/versions/0008_market_pricing.py` — Migration adding `market_items`, `market_price_snapshots`, `market_sales_aggregates`, and `market_provider_limiter`.
+**Branch:** `arena/044527d9-cs2-companion` (session branch; PR #25 targets `main`)
+**Phase 03.1 reviewed HEAD:** `5e0f07c8079b1c431eb089a88bcbebb10610dccc`
+**Phase 03.1.1 HEAD:** see the final commit on PR #25 (recorded in the PR checks)
+**Approved base (`main`):** `070fdbeeca5bd1a4f502fcb8e6ef36c4171fd376`
+**Provider state:** **disabled, unauthorized and fail-closed by default** — `MARKET_PRICING_PROVIDER_ENABLED=false`, `MARKET_PRICING_PROVIDER_AUTHORIZED=false`
+**Steam Inventory provider:** unchanged and still disabled (`STEAM_INVENTORY_PROVIDER_ENABLED=false`, `STEAM_INVENTORY_PROVIDER_AUTHORIZED=false`)
+**Status:** PR #25 stays **Draft**. Not merged, no live provider request, no trading automation, Phase 03.2 not started.
 
 ---
 
-## 2. API Contracts (`/v1/market/`)
+## 1. Phase 03.1 — what shipped, and what this document corrects
 
-| Endpoint | Description |
+The pricing engine lives in `backend/app/services/pricing/` and is decoupled from the Steam Inventory provider:
+
+| Module | Responsibility |
 |---|---|
-| `GET /v1/market/capabilities` | Provider state (`disabled` / `unauthorized` / `active`), default currency (`EUR`), refresh interval, last sync timestamp, item count |
-| `GET /v1/market/catalog?currency=EUR&page=1&page_size=50&search=` | Paginated catalog (max `page_size=100`, `page<=500`), explicit `fresh` / `stale` status |
-| `GET /v1/market/items/{skin_key}?currency=EUR` | Individual item price point with composite `skin_key` support |
-| `POST /v1/market/prices/batch` | Bounded batch lookup (1–100 keys) returning per-key quotes |
-| `GET /v1/market/items/{skin_key}/sales?currency=EUR` | Rolling 24h / 7d / 30d / 90d sales aggregates (`isAggregatedOnly: true`, never presented as a price series) |
+| `money.py` | `Decimal` → integer minor units; strict currency validation; BIGINT-safe bounds; missing values stay `None` |
+| `identity.py` | Composite `skin_key` (`market_hash_name` or `market_hash_name::variant-slug`); StatTrak™/Souvenir/exterior/weapon without inference |
+| `errors.py` | Typed `MarketError` (`code`, `detail`, `status_code`, `retry_after`) and the code→status table |
+| `schemas.py` | Pydantic contracts for `/v1/market/*` |
+| `limiter.py` | Persistent provider limiter: shared quota, monotonic cooldown, per-dataset pacing; memory mirror for tests |
+| `cache.py` | Single-flight snapshot cache with validation, bounded stale retention and bounded memory |
+| `service.py` | Orchestrator: currency policy, per-dataset refresh, variant ambiguity, fail-closed gates |
+| `providers/base.py` | `MarketProvider` protocol + immutable snapshot types with precomputed indexes |
+| `providers/disabled.py` | Default fail-closed provider |
+| `providers/skinport.py` | Documented Skinport REST adapter (`/v1/items`, `/v1/sales/history`) |
+
+**Corrections to the Phase 03.1 report.** Three claims in the original delivery report were not accurate and are withdrawn here:
+
+1. *"Migration adds `market_items`, `market_price_snapshots`, `market_sales_aggregates` …"* — nothing ever wrote to those tables. Migration `0008` now creates only `market_provider_limiter` and `market_provider_pacing`; provider data storage is not authorized (§6) and snapshots are **memory-only** (`storageMode: "memory"`).
+2. *"Bounded Brotli decompression"* — the decoder called `brotli.Decompressor.finish()`, which does not exist in `brotli 1.1.0`, so **every** valid Brotli response was rejected as malformed. The provider could never have returned a price.
+3. *"Verification status: syntax compilation"* — that was not sufficient. The OpenAPI contract test failed in CI because the committed schema was not regenerated (CI run `52340607260`), and the migration/limiter tests were never executed locally. Both are fixed and executed now (§2, §7).
 
 ---
 
-## 3. Changed Files
+## 2. Repository and CI verification
 
-- `backend/app/services/pricing/__init__.py`
-- `backend/app/services/pricing/money.py`
-- `backend/app/services/pricing/identity.py`
-- `backend/app/services/pricing/errors.py`
-- `backend/app/services/pricing/schemas.py`
-- `backend/app/services/pricing/providers/__init__.py`
-- `backend/app/services/pricing/providers/base.py`
-- `backend/app/services/pricing/providers/disabled.py`
-- `backend/app/services/pricing/providers/skinport.py`
-- `backend/app/services/pricing/limiter.py`
-- `backend/app/services/pricing/cache.py`
-- `backend/app/services/pricing/service.py`
-- `backend/app/api/market.py`
-- `backend/alembic/versions/0008_market_pricing.py`
-- `backend/app/core/config.py` (fail-closed `market_pricing_*` settings)
-- `backend/app/main.py` (registered `market_router`)
-- `backend/requirements.txt` (added `brotli==1.1.0`)
-- `backend/tests/test_market_pricing.py`
-- `docs/PHASE03_MARKET_DATA_PRICING.md`
-- `docs/PHASE03_1_MARKET_PRICING.md`
+| Item | Value |
+|---|---|
+| `origin/main` at review start | `070fdbeeca5bd1a4f502fcb8e6ef36c4171fd376` (no upstream advance between review start and this commit) |
+| PR #25 head at review start | `5e0f07c8079b1c431eb089a88bcbebb10610dccc` |
+| Working tree on review start | byte-identical to `5e0f07c` (verified file-by-file, then reset onto the commit) |
+| `AGENTS.md` | **does not exist** in this repository (checked at root and within 3 levels) |
+| Phase architecture docs read | `docs/PHASE03_MARKET_DATA_PRICING.md`, `docs/ARCHITECTURE.md`, `docs/PROVIDERS.md`, `docs/API.md`, `docs/PHASE02_INVENTORY.md`, `docs/INVENTORY.md` |
+| Failed workflow | `Platform checks`, run `52340607260`, job `backend` (`161882675127`) |
 
----
+### Root cause of the CI failure
 
-## 4. Provider Permissions & Limitations
+Step 6 (`Backend syntax check and OpenAPI contract check`) failed; steps 7 (pytest) and 8 (Alembic) were skipped because the job aborts on the first failing step.
 
-- **Skinport REST API:** Only documented `/v1/items` and `/v1/sales/history` endpoints are used. Combined quota is **8 requests per 5 minutes**; default refresh interval is **330 seconds (5.5 min)**. Sending requests during a 429 block extends the block window, so cooldown deadlines are strictly monotonic.
-- **Permission note:** Confirm Skinport commercial display/storage terms and register a Skinport API key before enabling `MARKET_PRICING_PROVIDER_ENABLED=true` and `MARKET_PRICING_PROVIDER_AUTHORIZED=true` in production.
-- **Future providers:** CS2Cap (explicit commercial license from $19/mo) and DMarket (Ed25519) remain cleanly pluggable via `MarketProvider`. No undocumented Steam Market endpoints are used.
+- `python -m compileall -q app alembic tests` **passes** (compilation never imports the Brotli decoder).
+- `pytest -q tests/test_openapi_contract.py` **fails 2 tests**:
+  - `test_committed_openapi_matches_running_app` — `docs/openapi.json` was never regenerated after the five `/v1/market/*` routes were registered.
+  - `test_expected_api_surface_and_public_capabilities_contract` — the pinned route set was not updated.
+- Reproduced locally before changing anything: `2 failed in 0.78s`, same assertion (`Extra items in the left set: /v1/market/...`).
+
+Because step 7 never ran, three further failures were also hidden and are fixed here: `test_detector_events_migration.py::test_single_alembic_head_is_0007` (head is now `0008`) and `test_inventory_limiter_migration.py::test_limiter_migration_fresh_and_existing_sqlite` (the exact-table-set assertion compared against `head`, so `0008`'s tables broke it). The Inventory test keeps its strength: it now pins its upgrade target to `0007` — the revision it is actually testing — instead of weakening the assertion.
+
+CI was **not** simply re-run: the schema was regenerated with the repository's generator (`app.openapi()` → `docs/openapi.json`), the contract's route set was updated for the five new routes, and the migration tests were corrected.
 
 ---
 
-## 5. Verification Status (Sandbox Environment)
+## 3. Findings (adversarial review of `5e0f07c`)
 
-- Python syntax compilation (`py_compile`) executed on all new/modified backend files.
-- Note: The sandbox does not have `backend/.venv` / `fastapi` / `pytest` / PostgreSQL / Docker installed, so full runtime pytest (SQLite & PostgreSQL), OpenAPI regeneration, and Docker/Playwright suites must be run in CI or locally via:
+Reproduced before any fix. Every item below has a regression test named after it.
 
-```bash
-cd backend
-python3.12 -m venv .venv && source .venv/bin/activate
-pip install -r requirements.lock.txt -r requirements.txt
-alembic upgrade head
-pytest -q tests/test_market_pricing.py
-pytest -q
-```
+| ID | Severity | Finding | Reproduction (before fix) |
+|---|---|---|---|
+| **F1** | **Critical** | `DbMarketLimiter.reserve` did `SELECT` then an unconditional `UPDATE`, so simultaneous callers all passed the quota check | 16 threads, `budget=3` → **16 allowed**, stored `window_used=1` |
+| **F2** | **Critical** | `start_cooldown` computed `max()` in Python from a possibly stale read → a longer cooldown could be overwritten by a shorter one | interleaved statements: 3600 s deadline → final **1010** s |
+| **F3** | **Critical** | `brotli.Decompressor.finish()` does not exist in `brotli 1.1.0` → every valid Brotli body raised `provider_invalid_response`; the provider could never work | `_decode_brotli_bounded(brotli.compress(valid))` → `MarketError provider_invalid_response` |
+| **F4** | High | One global `next_refresh_at` was shared by catalog and sales history, so a catalog refresh made sales history unrefreshable for a full interval | `reserve(catalog)@1000` then `reserve(sales)@1010` → denied `pacing`, `retry_after=320` |
+| **F5** | High | Cancelling one waiting request cancelled the shared refresh (`await task` propagates cancellation) | caller A cancelled → caller B raised `CancelledError` |
+| **F6** | High | No validation of `requirements.lock.txt`: CI/Docker install from the lock, which did not contain `brotli` at all | lock/test mismatch; the image would raise `decoder_unavailable` |
+| **F7** | High | `to_minor_units` raised `decimal.InvalidOperation` on `1e30`/`1e400` (quantize before any bound check) → unhandled 500 on hostile provider data | `to_minor_units("1e30")` → traceback |
+| **F8** | High | Empty or invalid provider payloads replaced a valid snapshot; no maximum stale retention; unbounded entry growth | good snapshot replaced by `"EMPTY-INVALID"`; stale data served forever |
+| **F9** | High | `/v1/market/catalog\|items\|batch` were **unauthenticated**; only `/v1/capabilities`-style state should be public | `GET /v1/market/catalog` returned the provider error, not `401` |
+| **F10** | High | An unknown `MARKET_PRICING_PROVIDER` reported `state=active` (with `provider="none"`) | `state=active`, `provider=none` |
+| **F11** | Medium | Unsupported currencies were silently coerced to EUR (`XYZ` → EUR), mislabelling prices | `?currency=XYZ` accepted |
+| **F12** | Medium | No application-side rate limit, no body/key length bounds for market routes | 100 000-char batch key and 5 000-char path key accepted |
+| **F13** | Medium | Malformed `version` values (dict/int/empty) degraded to the **generic** key, merging distinct variants; `::` could be smuggled into a name/version making keys ambiguous | `parse_skin_identity(name, {"phase": 2})` → generic key; `"Weird::Name"` → `("Weird","Name")` |
+| **F14** | Medium | Provider-supplied `item_page`/`market_page` URLs were forwarded to clients unvalidated (e.g. `javascript:`) | `market_page="javascript:alert(1)"` → returned verbatim |
+| **F15** | Medium | Per-item currency was ignored, so a USD payload could be labelled EUR | `currency=USD` body with `?currency=EUR` accepted |
+| **F16** | Medium | Conflicting duplicate provider rows resolved by "last writer wins"; no item-count cap | duplicates silently overwrote |
+| **F17** | Medium | The whole catalog was re-sorted and re-lowercased for **every** request; Brotli decode + JSON parse ran on the event loop | O(n log n) per request |
+| **F18** | Medium | A lost cooldown (limiter failure after a 429) was silently swallowed with `pass`, so the next request walked back into an active block | `_start_cooldown` failure ignored |
+| **F19** | Low | `brotli` was imported lazily and never verified; `is_doppler_family` had a redundant clause; migration `0008` created three unused tables | static review |
+| **F20** | Low | Provider service was built at import time, so flipping the owner flags at runtime kept the disabled provider while `capabilities()` reported `active` | static review |
 
 ---
 
-## 6. Phase 03.2 Premium Market UI Specification
+## 4. Implemented fixes
 
-Preserves **Barlow Condensed**, **amber (`#f2a633`) / navy** tokens (`packages/ui/tokens.css`), **light & dark themes**, **44 px touch targets**, **reduced-motion accessibility**, and the **existing bottom navigation**.
+### 4.1 Persistent limiter (`limiter.py`) — F1, F2, F4, F18
+- **Atomic guarded reservation.** `reserve(dataset)` spends a quota unit with one statement: `UPDATE … SET window_used = window_used + 1 WHERE window_used < budget AND cooldown_until <= now`. The window roll is a second single statement. PostgreSQL serialises on the row lock; SQLite serialises writers. **No read-modify-write remains.**
+- **Pacing is claimed last, in the same transaction.** `UPDATE pacing SET next_refresh_at = now + interval WHERE next_refresh_at <= now`; if the claim loses, the transaction rolls back and **returns the quota unit** — a refused refresh never burns provider budget.
+- **Per-dataset pacing.** `market_provider_pacing` is keyed `(provider, dataset)`, so catalog and sales history refresh independently while the quota stays provider-wide (8 requests / 5 min across datasets, currencies, workers and replicas).
+- **Monotonic cooldown in SQL.** `start_cooldown` is one statement computing `max(existing_deadline, now + backoff_expr)` with a `CASE`-based backoff (330 s doubling, capped at 3600 s) and is always raised — never lowered — to a `Retry-After` value. Strikes are incremented in the same statement and reset on success.
+- **Configuration cannot weaken documented limits.** `Field(..., ge=300)` for windows and `le=8` for the budget, plus `effective_limits()` clamps again (`min(budget,8)`, `max(window,300)`), plus a 330 s floor on pacing. `Settings` rejects `MARKET_PRICING_MAX_REQUESTS_PER_WINDOW=50` outright.
+- **Fail closed.** Any database error → `MarketLimiterUnavailable` → the request is **not sent**. No runtime DDL: a missing table fails closed and works again once `0008` has run. All calls are dispatched through `asyncio.to_thread` by the service.
+- **No quiet cooldown loss.** If a cooldown cannot be persisted, the request is abandoned with `503 limiter_unavailable` instead of proceeding.
 
-- **Skin cards:** Rarity-lit stage, contained 4:3 image, StatTrak™/Souvenir badges, wear line, tabular-numeral price (`EUR` default, `"—"` when unavailable, subtle clock icon when `stale`).
-- **Views & discovery:** Grid/list toggle, 250 ms debounced search, filter bottom sheet (category, exterior, StatTrak/Souvenir, price range), sort by price/name/quantity.
-- **Details bottom sheet:** Native `<dialog>` with focus trap & Escape close, 16:10 stage, listing min/median/suggested prices, source timestamp, rolling 24h/7d/30d/90d **aggregated sales summary table** (explicitly labeled as period aggregates, not a time-series chart).
-- **Watchlist & alerts:** Future reuse of `/v1/notifications` with threshold rules.
-- **States:** Skeleton geometry-preserving cards, `provider_disabled` state (no retry button), empty/no-match, stale, and unavailable states.
+### 4.2 Refresh scheduling (`service.py`, `schemas.py`) — F4, F11, F20
+- Separate caches, freshness windows and pacing slots per dataset (`MARKET_PRICING_CATALOG_REFRESH_SECONDS`, `MARKET_PRICING_SALES_REFRESH_SECONDS`, both ≥ 300 s).
+- Authorization **and** cooldown are re-read immediately before the upstream call, not only at the start of the request.
+- `EUR` stays the default; `MARKET_PRICING_CURRENCY_ALLOWLIST` (default `EUR`) decides what is resolvable, and anything else is rejected with `400 unsupported_currency` — never coerced. Additional currencies therefore cannot multiply upstream traffic unless the owner opts in.
+- The service resolves its provider through a factory, so `capabilities()` reports the state the next request would actually use.
+
+### 4.3 Skinport adapter (`providers/skinport.py`) — F3, F7, F14, F15, F16, F17
+- **Correct Brotli API**: `Decompressor.process()` + `is_finished()`; a stream that ends before `is_finished()` is truncated (rejected), and trailing bytes after a finished stream are rejected. Verified against `Brotli 1.2.1` and `1.1.0` (identical API surface).
+- **Bounded streaming**: compressed cap enforced chunk-by-chunk while reading (`16 MiB` default) and decompressed cap enforced before every buffer extend (`64 MiB` default). Decode + JSON parse run in a worker thread (`asyncio.to_thread`).
+- **Encoding allowlist**: only `br` or identity; `gzip`, `deflate`, `zstd`, `br, gzip` and unknown tokens are rejected with `provider_encoding_unsupported` instead of being handed to the JSON parser.
+- **Decimal-aware JSON**: `json.loads(body, parse_float=Decimal)`; money never touches binary floats. Values above `10^15` minor units, non-finite values and exponent abuse (`1e400`) return `None` — never an exception.
+- **Payload validation**: must be a non-empty array; unusable entries are skipped (never merged onto a generic key); conflicting duplicates for one identity are rejected; `max_items` caps memory; per-entry currency must match the requested currency or the snapshot is refused.
+- **URL allowlist**: only `https://skinport.com/…` (the documented hosts for `item_page`/`market_page`), no userinfo, max 512 chars; everything else becomes `null`.
+- **429 handling**: cooldown = `max(330 s, Retry-After)` capped at 3600 s, never retried inline; every attempt is counted at reservation time — including timeouts and transport failures, because the unit is spent before the request is sent.
+
+### 4.4 Cache and snapshots (`cache.py`) — F5, F8, F17
+- Shared refreshes are awaited through `asyncio.shield`, so a cancelled caller only cancels its own wait.
+- `validate` runs before the store: an empty/invalid payload can never replace a good snapshot (and the old one is served as **stale**, with `lastSyncAt` from the original fetch).
+- `max_stale_seconds` bounds how long last-known-good data may be served; beyond it the error is surfaced.
+- Bounded entries (evicting the oldest non-in-flight snapshot) and a semaphore bounding concurrent refreshes.
+- Sorting/lowercasing happen **once** per snapshot (`ordered`, `ordered_lower`, `variant_prefixes`); requests only index into them.
+
+### 4.5 Skin identity (`identity.py`) — F13
+- `is_valid_market_hash_name` / `is_valid_variant` reject the `::` separator, control characters, empty values and over-long strings.
+- A `version` that is present but unusable raises `InvalidSkinIdentity`; provider rows are **skipped**, never collapsed onto the generic key.
+- `is_valid_skin_key` is idempotent on the canonical form, so client input cannot address a key the provider would never emit.
+- Generic-vs-variant: a bare family key returns the generic row only if one exists, flagged `variantAmbiguous` when sibling variants exist; a requested phase that the provider did not quote is `unavailable` (and not "ambiguous"). Sales aggregates follow the same rule — no aggregate is invented for an unverified phase identity.
+
+### 4.6 API security (`api/market.py`, `main.py`) — F9, F10, F11, F12, F18
+- **Access model decided and documented:** `GET /v1/market/capabilities` is public (state/policy only, no market data); every price/sales route requires a Steam session. Rationale: provider data is paid for out of one shared, rate-limited budget.
+- **Application-side rate limit** per account (`MARKET_PRICING_API_RATE_LIMIT_PER_MINUTE`, default 120/min, process-local) on top of the existing global 120/min/IP middleware guard.
+- **Bounds**: `skin_key` ≤ 200 chars and shape-validated; batch ≤ 100 keys with per-key validation and deduplication; category body cap of 16 KiB for `/v1/market` writes (`413 payload_too_large`); `page ≤ 500`, `page_size ≤ 100`, `search ≤ 120`; currency ≤ 8 chars before strict validation.
+- **Consistent typed errors**: one body shape `{detail, code, retryAfter}` for every market failure, including a market-scoped `RequestValidationError` handler (`422 invalid_request`) so structurally malformed input does not fall back to FastAPI's list-shaped body — other routes keep their existing shape.
+- **Unsupported provider names** resolve to `misconfigured` (never `active`), and `capabilities.provider` reports `none` for them.
+- **Capabilities reflect reality**: state, enabled currencies, both refresh intervals, stale ceiling, item counts, `storageMode: "memory"`, `decoderAvailable`.
 
 ---
 
-## 7. Remaining Risks & Next Steps
+## 5. Verification
 
-1. Run full CI suite (pytest SQLite + PostgreSQL, Alembic `0008` upgrade/downgrade, OpenAPI diff, Playwright).
-2. Owner confirmation of Skinport API key and commercial display terms before live activation.
-3. Proceed to **Phase 03.2** (Market UI) only after PR review and owner approval.
+### 5.1 Exact test counts (local, SQLite, Python 3.11)
+
+| Suite | Result |
+|---|---|
+| `tests/test_market_pricing.py` (money, identity, parsers, snapshots, limiter mirror, cache, service) | **55 passed** |
+| `tests/test_market_pricing_http.py` (adapter HTTP integration, fixture transport) | **27 passed** |
+| `tests/test_market_pricing_api.py` (auth, validation, rate limit, typed errors, defaults) | **28 passed** |
+| `tests/test_market_pricing_limiter_db.py` (SQLite atomicity, cooldown, pacing, fail-closed, cross-process, event loop) | **18 passed** |
+| `tests/test_market_pricing_limiter_pg.py` (PostgreSQL concurrency) | **5 skipped** locally (`PG_TEST_DATABASE_URL` unset) — run in CI |
+| `tests/test_market_pricing_migration.py` (Alembic `0008`, single head) | **4 passed, 1 skipped** locally (PostgreSQL case runs in CI) |
+| `tests/test_requirements_lock.py` (lock sync, Brotli API pinning) | **6 passed** |
+| **Full backend suite** | **529 passed, 23 skipped** (baseline before this work: 401 passed, 4 failed) |
+| `python -m compileall -q app alembic tests` | pass |
+| `ruff check --select E9,F` (new/changed backend files) | pass |
+
+### 5.2 Frontend and packaging
+
+| Check | Result |
+|---|---|
+| `pnpm typecheck` | pass (both apps) |
+| `pnpm lint` | pass (both apps) |
+| `pnpm test` | **40 passed** |
+| `pnpm build` (mobile SPA + website) | pass |
+| Playwright (`pnpm exec playwright test`) | **not run locally** — the browser binary cannot be downloaded in this sandbox (`Failed to download Chrome for Testing … Download failure`). CI runs the unchanged suite. |
+| Docker / compose packaging | **not run locally** — no Docker in this sandbox. `packaging.yml` runs on push (backend paths changed), and `backend/Dockerfile` installs `requirements.lock.txt`, which now contains `Brotli==1.2.1` |
+| PostgreSQL suite / Alembic on PostgreSQL | **not run locally** — no PostgreSQL in this sandbox; CI provides both (`PG_TEST_DATABASE_URL`, `SEEDED_PG_DATABASE_URL`) |
+
+### 5.3 Toolchain and dependency decisions
+
+- `Brotli==1.2.1` (upstream API `process`/`is_finished`, cp312 manylinux wheel verified by `pip download --python-version 312`). `1.1.0` also ships a cp312 wheel; `1.2.1` was chosen as the current release of an attacker-facing decoder. `requirements.txt` and `requirements.lock.txt` are now kept in sync, and `tests/test_requirements_lock.py` fails if they ever drift again.
+- Regenerating the lock from scratch today would also pull three unrelated transitive patch bumps (`annotated-types 0.8.0→0.9.0`, `Pygments 2.21.0→2.21.1`, `python-dotenv 1.2.4→1.2.5`). Those were **not** taken in this hardening change; the lock diff is exactly one added line. Re-run the workflow below when a dependency refresh is intended:
+  ```bash
+  cd backend && pip install -r requirements.txt && pip freeze | sort -f > requirements.lock.txt
+  ```
+
+---
+
+## 6. Provider authorization status
+
+- **Installed:** the two documented Skinport endpoints, `GET /v1/items` and `GET /v1/sales/history` (`app_id=730`), mandatory `Accept-Encoding: br`, optional HTTP Basic API key.
+- **Documented terms of use of the endpoints:** no authorization required, 5-minute cache, 8 requests / 5 minutes shared by both endpoints (1000/hour global), fixed windows that extend on retry.
+- **Not established — and not assumed:** commercial use, public price display, cache retention beyond the 5-minute provider cache, database storage, redistribution. Skinport's Terms of Service (last updated 2024-08-25) govern the marketplace relationship with registered users and do not address the API or reuse of its output; no separate API/data-licence page was found (`/terms`, `/terms-of-service`, `/legal/terms-and-conditions` → 404).
+- **Consequences enforced in code:** both flags default to `false`; snapshots are memory-only and expire; no market data is served anonymously; no credentials are committed. See `docs/PROVIDERS.md` for the full assessment and the pre-enable checklist.
+
+---
+
+## 7. Remaining risks
+
+1. **PostgreSQL concurrency, Alembic-on-PostgreSQL, Docker packaging and Playwright were not executed in this sandbox.** They are covered by CI on the pushed commit; the exact results are reported on PR #25. This is a verification gap, not a claim of success.
+2. **Single-call transient allocation of the Brotli decoder.** The Python binding emits a whole `process()` output at once, so an in-process output ceiling cannot cap one call's peak allocation; the accumulated buffer is capped before every extend, the compressed input is capped (16 MiB) and decompression runs off the event loop. A tighter bound would require decoding in a separate process with an address-space limit — deliberately out of scope here, and documented rather than glossed over.
+3. **Multi-replica snapshots.** Quota, cooldown and pacing are shared through the database, so replicas cannot exceed the provider limit; each replica still keeps its **own** in-memory snapshot, so replicas may refresh independently inside the shared budget. Fine for the shipped single-instance compose file; revisit if the deployment scales out.
+4. **Process-local API rate limiting.** The per-account budget is in-memory, like the existing global guard. A multi-process deployment multiplies it by the worker count.
+5. **Sales history granularity.** Skinport exposes rolling 24h/7d/30d/90d aggregates only. No price series is fabricated; `isAggregatedOnly` is always `true`.
+6. **Variant coverage is provider-driven.** A Doppler phase the provider does not quote stays `unavailable` (never a generic price). Phase-specific sales aggregates exist only where the provider supplies a `version`.
+7. **Skinport schema drift.** Shapes are pinned by fixtures taken from the documentation; a provider change surfaces as `provider_invalid_response` (fail closed) rather than wrong prices, but no live contract test exists because live requests are not authorized.
+
+---
+
+## 8. Merge readiness verdict
+
+**Not merge-ready yet — awaiting owner review and green CI.** The engineering state is internally consistent: 529 backend tests pass locally, OpenAPI matches the running app, the migration chain has a single head (`0008`) and round-trips on SQLite, the limiter is atomic and fail-closed, and both providers remain disabled. The blocking items are (a) owner approval of the provider-authorization position in §6, and (b) confirmation from CI for the checks this sandbox cannot run (PostgreSQL, Docker packaging, Playwright). PR #25 stays in **Draft**; nothing is merged and nobody is authorized to enable the provider.
+
+---
+
+## 9. Phase 03.2 — Premium Market UI specification (not started)
+
+Design language is fixed: **Barlow Condensed** (`packages/ui/fonts`, weights 400–800), **amber `#f2a633` / navy** tokens (`packages/ui/tokens.css`), light **and** dark themes, 44 px touch targets, reduced-motion support, the existing bottom navigation, and the existing Inventory/Home/FACEIT/Steam auth/Detector/Notification Center surfaces unchanged.
+
+**Data contract to build against** (`packages/types/index.ts`, `docs/openapi.json`):
+- `GET /v1/market/capabilities` (public) → render an honest "market data unavailable" state when `state !== "active"` or `decoderAvailable === false`. No retry button for `disabled`/`unauthorized`/`misconfigured`.
+- `GET /v1/market/catalog` — paginated (`page`, `page_size` ≤ 100), `search` ≤ 120 chars, `status` `fresh`/`stale`.
+- `GET /v1/market/items/{skin_key}` — `skinKey` is `market_hash_name` or `market_hash_name::variant-slug`.
+- `POST /v1/market/prices/batch` — ≤ 100 keys, one round trip per screen.
+- `GET /v1/market/items/{skin_key}/sales` — 24h/7d/30d/90d aggregates, always labelled as aggregates (no chart implying a series).
+
+**Screens and states**
+1. **Skins tab (new, approved navigation only):** rarity-lit stage, contained 4:3 image, StatTrak™/Souvenir badges, wear line, tabular-numeral price in the enabled currency (`EUR`), `—` for `null`, a subtle clock for `stale`.
+2. **Search & filters:** 250 ms debounce, filter bottom sheet (category, exterior, StatTrak/Souvenir, price range), sort by price/name/quantity; all filtering client-side over a fetched page, with the server `search` used only for text.
+3. **Detail bottom sheet:** native `<dialog>` with focus trap and Escape close, 16:10 stage, listing min/median/suggested, source timestamp, aggregated sales table. For `variantAmbiguous` keys, a phase picker built from the returned variant keys; never show a generic price as if it were that phase's.
+4. **States:** skeleton cards with preserved geometry; `unavailable` (no price) vs `stale` (last known good, timestamped) vs provider `disabled` (static explanation); empty search; typed API errors mapped by `code` (`provider_rate_limited` → "try again in Ns" from `retryAfter`, `api_rate_limited` → backoff, `unsupported_currency` → hide the selector, `invalid_skin_key` → an internal-error surface, never silent).
+5. **Money rendering:** integer minor units only (`Intl.NumberFormat` over `minor / 100`), never `parseFloat` of a provider string; `null` renders `—`.
+6. **Accessibility:** `role="alert"` for errors, `aria-live="polite"` for refreshes, 44 px targets, amber-on-navy contrast in both themes, `prefers-reduced-motion` respected.
+7. **Testing:** Playwright fixtures for each state (never a live provider), unit tests for the minor-unit formatter and the variant/ambiguity mapper.
+8. **Design-skill inputs for the next phase:** UI UX Pro Max and the installed design skills, evaluated against `packages/ui/tokens.css` and `typography.css` so Phase 03.2 ships no ad-hoc colors, type scales or spacing.

@@ -181,3 +181,15 @@ Before Phase 03.1 implementation begins, please confirm:
 3. **Commercial terms verification:** Whether you want to email Skinport to confirm commercial redistribution terms before public launch.
 4. **Inventory provider status:** Confirm `STEAM_INVENTORY_PROVIDER_ENABLED` stays `false` until separately authorized.
 5. **Phase 03.1 scope:** Confirm starting with **PR 1 (Core Contracts + Disabled Engine + Migration)** only, without activating any live external API calls.
+
+---
+
+## Addendum (Phase 03.1.1, 2026-12-28): decisions that changed after implementation review
+
+This research document recommended a normalized persistent store (`market_items`, `market_price_snapshots`, `market_sales_aggregates`). After the Phase 03.1.1 adversarial review, that recommendation is **deferred, not implemented**:
+
+- Skinport's terms do not establish database-storage or redistribution rights for its price data (§6 of `PHASE03_1_MARKET_PRICING.md`), so no provider data is written to the database in this phase. Migration `0008` creates only `market_provider_limiter` and `market_provider_pacing`.
+- Snapshots are held in process memory only, expire after `MARKET_PRICING_CACHE_MAX_STALE_SECONDS`, and disappear on restart. `GET /v1/market/capabilities` states `storageMode: "memory"` so nothing implies otherwise.
+- The persistent tables remain the right shape for a later phase *if* storage is authorized: `BIGINT` minor units (never floats), composite `skin_key` uniqueness, `(provider, currency)` snapshots and `(…, period)` aggregates. They should ship with their own migration and their own deletion/retention policy at that point.
+- The documented provider quota is enforced by a shared counter (`8 requests / 5 minutes` across datasets, currencies, workers and replicas) with an independent refresh slot per dataset, because a single global pacing value made the second dataset unrefreshable.
+- `EUR` is the only enabled currency by default; enabling another currency multiplies upstream traffic and is an explicit owner decision (`MARKET_PRICING_CURRENCY_ALLOWLIST`).
