@@ -159,7 +159,11 @@ export interface MarketCapabilities {
   state: MarketProviderState
   enabled: boolean
   defaultCurrency: string
-  /** Currencies enabled by this deployment (EUR-only by default). */
+  /**
+   * Currencies enabled by this deployment. This release serves exactly one;
+   * a second enabled currency reports `state: 'misconfigured'` instead of
+   * letting one currency starve the other's refresh pacing.
+   */
   supportedCurrencies: string[]
   catalogRefreshSeconds: number
   salesRefreshSeconds: number
@@ -170,6 +174,11 @@ export interface MarketCapabilities {
   salesItemCount: number
   /** Snapshots are held in process memory only in this phase. */
   storageMode: 'memory'
+  /**
+   * Where the shared provider quota lives. `persistent` is required when the
+   * provider is active; `memory` would let every worker spend the quota again.
+   */
+  limiterMode: 'persistent' | 'memory'
   /** False when the Brotli decoder is missing, so prices cannot be fetched. */
   decoderAvailable: boolean
   note: string | null

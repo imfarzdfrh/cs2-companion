@@ -20,6 +20,18 @@ Phase 03.1.1 hardening:
   a variant quote is never invented from a generic one (or vice versa).
 - **Memory only.** Snapshots live in this process. No provider data is written
   to the database in this phase (see docs/PHASE03_1_MARKET_PRICING.md).
+
+Phase 03.1.2 release gate:
+
+- The authorization gate is re-checked **after** a refresh completes and
+  before cached data is handed back, so revoking authorization stops an
+  in-flight refresh from delivering its snapshot.
+- The pre-send cooldown check is **authoritative** (reads the shared store),
+  so a cooldown recorded by another replica after our reservation still stops
+  the request. A store it cannot read means the request is not sent.
+- ``limiter_mode`` reports whether the shared quota is persistent; the
+  service factory refuses to run an active provider on a process-local
+  limiter.
 """
 
 import asyncio
@@ -159,6 +171,11 @@ class PricingService:
         return default if default in settings.market_pricing_allowed_currencies() else "EUR"
 
     # -- state ------------------------------------------------------------
+    @property
+    def limiter_mode(self) -> str:
+        """``persistent`` when the shared provider quota lives in the DB."""
+        return "persistent" if self._limiter_blocks() else "memory"
+
     def provider_state(self) -> str:
         return settings.market_pricing_provider_state()
 
@@ -235,13 +252,37 @@ class PricingService:
             lastSalesSyncAt=sales.data.fetched_at if sales else None,
             salesItemCount=len(sales.data) if sales else 0,
             storageMode="memory",
+            limiterMode=self.limiter_mode,  # type: ignore[arg-type]
             decoderAvailable=_decoder_available(),
-            note=(
-                "Market pricing provider is disabled by default. Live requests "
-                "require explicit owner authorization."
-                if state != "active"
-                else "Using documented Skinport REST endpoints (bulk snapshots, memory cache)."
-            ),
+            note=self._capabilities_note(state),
+        )
+
+    def _capabilities_note(self, state: str) -> str:
+        if state == "active":
+            return (
+                "Using documented Skinport REST endpoints (bulk snapshots, "
+                "memory cache, persistent provider limiter)."
+            )
+        problem = settings.market_pricing_configuration_problem()
+        if state == "misconfigured" and problem == "multi_currency":
+            currencies = ", ".join(sorted(settings.market_pricing_allowed_currencies()))
+            return (
+                "Misconfigured: this release supports a single currency only "
+                f"currency (got {currencies}). Multi-currency pacing under the "
+                "shared provider quota is not implemented, so no request is sent."
+            )
+        if state == "misconfigured":
+            return (
+                "Misconfigured: MARKET_PRICING_PROVIDER does not name an "
+                "implemented provider (skinport). No request is sent."
+            )
+        if state == "unauthorized":
+            return (
+                "Provider enabled but not authorized by the owner. No request is sent."
+            )
+        return (
+            "Market pricing provider is disabled by default. Live requests "
+            "require explicit owner authorization."
         )
 
     # -- limiter plumbing (never block the event loop) --------------------
@@ -282,10 +323,29 @@ class PricingService:
             retry_after=reservation.retry_after or None,
         )
 
-    async def _cooldown_remaining(self) -> int:
+    async def _cooldown_remaining(self, *, refresh: bool = False) -> int:
+        """Remaining cooldown.
+
+        ``refresh=True`` asks the shared store (authoritative) instead of the
+        process-local advisory cache. If the store cannot be read the request
+        is not sent — an unreadable cooldown is not the same as "no cooldown".
+        """
         if self._limiter is None:
             return 0
-        return int(self._limiter.cooldown_remaining() or 0)
+        try:
+            if self._limiter_blocks():
+                remaining = await asyncio.to_thread(
+                    self._limiter.cooldown_remaining, None, refresh=refresh
+                )
+            else:
+                remaining = self._limiter.cooldown_remaining(refresh=refresh)
+        except MarketLimiterUnavailable as exc:
+            raise MarketError(
+                "limiter_unavailable",
+                "Provider cooldown state could not be read; request not sent.",
+                status_code=503,
+            ) from exc
+        return int(remaining or 0)
 
     async def _start_cooldown(self, seconds: int | float | None) -> None:
         if self._limiter is None:
@@ -320,7 +380,7 @@ class PricingService:
         # Re-check authorization and cooldown immediately before upstream,
         # not only when this request began.
         self._require_active()
-        remaining = await self._cooldown_remaining()
+        remaining = await self._cooldown_remaining(refresh=True)
         if remaining > 0:
             raise MarketError(
                 "provider_rate_limited",
@@ -358,11 +418,16 @@ class PricingService:
                 and len(snapshot) > 0
             )
 
-        return await cache.get_or_refresh(
+        data, stale = await cache.get_or_refresh(
             key,
             lambda: self._refresh(dataset, currency),
             validate=_validate,
         )
+        # The provider may have been disabled or de-authorized while the
+        # shared refresh was in flight (or since the snapshot was cached).
+        # Serving it now would deliver provider data without authorization.
+        self._require_active()
+        return data, stale
 
     # -- queries ----------------------------------------------------------
     async def get_catalog(

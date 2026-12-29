@@ -96,7 +96,12 @@ class Settings(BaseSettings):
     market_pricing_cache_max_stale_seconds: int = Field(3600, ge=300)
     market_pricing_cache_max_entries: int = Field(6, ge=1, le=24)
     market_pricing_max_refresh_concurrency: int = Field(2, ge=1, le=4)
-    market_pricing_max_items: int = Field(60000, ge=1000, le=200000)
+    # Item ceiling per snapshot. Measured on this build: a catalog item costs
+    # ~3 KiB retained and a sales aggregate ~5.7 KiB, so the default bounds a
+    # full catalog plus a full sales snapshot to roughly 90 + 170 MB. Raising
+    # it trades memory for headroom; the provider fails closed (and keeps the
+    # last known snapshot) when a payload exceeds it.
+    market_pricing_max_items: int = Field(30000, ge=1000, le=200000)
     market_pricing_max_key_length: int = Field(200, ge=32, le=512)
     market_pricing_max_batch_keys: int = Field(100, ge=1, le=200)
     market_pricing_max_batch_body_bytes: int = Field(16384, ge=1024, le=65536)
@@ -108,18 +113,37 @@ class Settings(BaseSettings):
     skinport_client_secret: str = ""
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
+    def market_pricing_configuration_problem(self) -> str | None:
+        """Return why this configuration cannot be served, or ``None``.
+
+        Phase 03.1.2 restricts the MVP to **one** enabled currency. Refresh
+        pacing is claimed per ``(provider, dataset)`` under the single
+        documented provider quota; with two currencies enabled, one currency's
+        refresh consumed the pacing slot and users of the default currency got
+        ``provider_pacing`` 503s. Currency-aware pacing under the shared quota
+        is deferred, so more than one currency is refused rather than served
+        badly. The ordering also means an extra currency can never silently
+        multiply upstream traffic.
+        """
+        if self.market_pricing_provider.strip().lower() not in MARKET_PRICING_PROVIDERS:
+            return "unknown_provider"
+        if len(self.market_pricing_allowed_currencies()) != 1:
+            return "multi_currency"
+        return None
+
     def market_pricing_provider_state(self) -> str:
         """Why the market pricing provider is or is not active. Fail closed.
 
-        ``active`` requires both owner flags *and* a provider name this
-        build actually implements. An unknown provider name is
-        ``misconfigured`` — it can never report itself as active.
+        ``active`` requires both owner flags, a provider name this build
+        actually implements, and a supported deployment shape (one enabled
+        currency). Anything else is ``misconfigured`` and can never report
+        itself as active.
         """
         if not self.market_pricing_provider_enabled:
             return "disabled"
         if not self.market_pricing_provider_authorized:
             return "unauthorized"
-        if self.market_pricing_provider.strip().lower() not in MARKET_PRICING_PROVIDERS:
+        if self.market_pricing_configuration_problem() is not None:
             return "misconfigured"
         return "active"
 

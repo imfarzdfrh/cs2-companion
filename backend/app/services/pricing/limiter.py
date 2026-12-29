@@ -29,6 +29,17 @@ Design (Phase 03.1.1):
   shortened a 3600 s cooldown to 10 s).
 - Cooldown backoff escalates per 429 (330 s doubling, capped at 3600 s) and is
   always raised to a provider ``Retry-After``, never lowered to it.
+- **Lost cooldowns are remembered locally (Phase 03.1.2).** A 429 whose
+  cooldown write fails used to leave nothing behind: the first request after
+  the store recovered went straight back into the active provider block. The
+  local deadline is now recorded *before* the database write and consulted
+  before every reservation, so a failed persist still blocks upstream for the
+  full backoff. This is a safety net, not a replacement for the shared state.
+- **Cross-process cooldowns are read authoritatively before sending.** The
+  process-local cache is advisory only; :meth:`cooldown_remaining` can refresh
+  it from the store (``refresh=True``), which the service does immediately
+  before the upstream call, so a cooldown recorded by another replica after
+  our reservation still stops the request.
 - Fail closed: every database error becomes :class:`MarketLimiterUnavailable`
   and the caller must not send the request. This module never issues DDL; the
   tables are owned by Alembic migration ``0008``. The synchronous API must be
@@ -214,7 +225,11 @@ class MemoryMarketLimiter:
             self._cooldown_until = max(self._cooldown_until, t + delay)
             return self._cooldown_until
 
-    def cooldown_remaining(self, now: float | None = None) -> int:
+    def cooldown_remaining(
+        self, now: float | None = None, *, refresh: bool = False
+    ) -> int:
+        """Remaining cooldown. ``refresh`` is accepted for interface parity;
+        this limiter has no other process to read from."""
         t = time.time() if now is None else float(now)
         with self._lock:
             return max(0, int(math.ceil(self._cooldown_until - t)))
@@ -258,6 +273,12 @@ class DbMarketLimiter:
         # the non-blocking cooldown_remaining(); reserve() always re-checks
         # the database before a request is allowed.
         self._cache_until = 0.0
+        # Local safety net. Set before any cooldown write is attempted, so a
+        # failed persist still blocks this process for the full backoff
+        # (Phase 03.1.2 finding: the lost cooldown permitted an immediate
+        # retry once the store recovered).
+        self._local_cooldown_until = 0.0
+        self._local_strikes = 0
 
     # -- infrastructure ---------------------------------------------------
     def _db(self):
@@ -326,6 +347,11 @@ class DbMarketLimiter:
         """Atomically claim one upstream request (quota + cooldown + pacing)."""
         dataset = _check_dataset(dataset)
         t = time.time() if now is None else float(now)
+        with self._lock:
+            local_until = self._local_cooldown_until
+        if t < local_until:
+            # A cooldown this process recorded but may not have persisted.
+            return Reservation(False, "cooldown", _retry_after(local_until, t))
         interval = self._intervals[dataset]
         limiter_table = market_provider_limiter
         pacing_table = market_provider_pacing
@@ -372,6 +398,10 @@ class DbMarketLimiter:
                     select(limiter_table).where(limiter_table.c.provider == self._provider)
                 ).mappings().one()
                 self._cache_until = max(self._cache_until, float(row["cooldown_until"]))
+                with self._lock:
+                    self._local_cooldown_until = max(
+                        self._local_cooldown_until, float(row["cooldown_until"])
+                    )
                 if float(row["cooldown_until"]) > t:
                     return Reservation(
                         False, "cooldown", _retry_after(float(row["cooldown_until"]), t)
@@ -402,6 +432,12 @@ class DbMarketLimiter:
         t = time.time() if now is None else float(now)
         requested = max(0.0, float(seconds or 0.0))
         table = market_provider_limiter
+        # Local guard first: if the store is unavailable, this process still
+        # refuses to retry into the active provider block.
+        with self._lock:
+            delay = cooldown_delay(self._local_strikes, requested)
+            self._local_strikes = next_strikes(self._local_strikes)
+            self._local_cooldown_until = max(self._local_cooldown_until, t + delay)
         self._ensure_rows()
         backoff = case(
             (table.c.strikes >= MAX_STRIKES, literal(MAX_COOLDOWN_SECONDS)),
@@ -436,10 +472,14 @@ class DbMarketLimiter:
                 ).scalar_one()
             )
         self._cache_until = max(self._cache_until, deadline)
+        with self._lock:
+            self._local_cooldown_until = max(self._local_cooldown_until, deadline)
         return deadline
 
     @_fail_closed
     def note_success(self) -> None:
+        with self._lock:
+            self._local_strikes = 0
         self._ensure_rows()
         with self._db().begin() as conn:
             conn.execute(
@@ -451,9 +491,40 @@ class DbMarketLimiter:
                 .values(strikes=0)
             )
 
-    def cooldown_remaining(self, now: float | None = None) -> int:
-        """Advisory remaining cooldown from the local cache (never blocks)."""
+    @_fail_closed
+    def _read_cooldown(self) -> float:
+        """Authoritative cooldown read. Raises when the store is unavailable."""
+        self._ensure_rows()
+        with self._db().connect() as conn:
+            row = conn.execute(
+                select(market_provider_limiter.c.cooldown_until).where(
+                    market_provider_limiter.c.provider == self._provider
+                )
+            ).first()
+        return float(row[0]) if row else 0.0
+
+    def cooldown_remaining(
+        self, now: float | None = None, *, refresh: bool = False
+    ) -> int:
+        """Remaining cooldown.
+
+        ``refresh=False`` answers from the process-local cache and never
+        blocks (used for reporting). ``refresh=True`` re-reads the shared
+        store, which is what the service does immediately before an upstream
+        request so that a cooldown recorded by another replica is honoured.
+        """
         t = time.time() if now is None else float(now)
+        if refresh:
+            try:
+                deadline = self._read_cooldown()
+            except MarketLimiterUnavailable:
+                # Cannot prove we are clear of a cooldown: fail closed.
+                raise
+            with self._lock:
+                self._local_cooldown_until = max(self._local_cooldown_until, deadline)
+                self._cache_until = max(self._cache_until, deadline)
+                deadline = max(self._local_cooldown_until, self._cache_until)
+            return max(0, int(math.ceil(deadline - t)))
         with self._lock:
-            deadline = self._cache_until
+            deadline = max(self._cache_until, self._local_cooldown_until)
         return max(0, int(math.ceil(deadline - t)))

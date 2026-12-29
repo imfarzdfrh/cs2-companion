@@ -105,13 +105,41 @@ def market_access(user: User = Depends(current_user)) -> User:
 
 
 _service: PricingService | None = None
+# Signature of the configuration the auto-built service was created for.
+# ``None`` means the current service was installed explicitly (tests) and must
+# not be replaced.
+_service_signature: tuple | None = None
 _service_lock = threading.Lock()
+
+
+def _configuration_signature() -> tuple:
+    return (
+        settings.market_pricing_provider_state(),
+        (settings.market_pricing_provider or "").strip().lower(),
+        int(settings.market_pricing_max_requests_per_window),
+        float(settings.market_pricing_window_seconds),
+        int(settings.market_pricing_catalog_refresh_seconds),
+        int(settings.market_pricing_sales_refresh_seconds),
+        int(settings.market_pricing_cache_max_stale_seconds),
+    )
+
+
+def _dispose_service(service: PricingService | None) -> None:
+    limiter = getattr(service, "_limiter", None)
+    dispose = getattr(limiter, "dispose", None)
+    if callable(dispose):
+        try:
+            dispose()
+        except Exception:  # pragma: no cover - disposal is best effort
+            pass
 
 
 def _build_service() -> PricingService:
     state = settings.market_pricing_provider_state()
     provider_name = (settings.market_pricing_provider or "").strip().lower()
     if state == "active":
+        # Active operation must never run on a process-local limiter: every
+        # worker/replica would spend the documented provider quota again.
         limiter = DbMarketLimiter(
             settings.database_url,
             provider=provider_name,
@@ -120,6 +148,7 @@ def _build_service() -> PricingService:
             catalog_refresh_seconds=settings.market_pricing_catalog_refresh_seconds,
             sales_refresh_seconds=settings.market_pricing_sales_refresh_seconds,
         )
+        assert not isinstance(limiter, MemoryMarketLimiter)  # fail closed
     else:
         # Disabled/unauthorized/misconfigured: no database work is needed
         # because no upstream request can happen.
@@ -134,19 +163,38 @@ def _build_service() -> PricingService:
 
 
 def get_market_service() -> PricingService:
-    global _service
-    if _service is None:
-        with _service_lock:
-            if _service is None:
-                _service = _build_service()
-    return _service
+    """Return the service for the *current* configuration.
+
+    A service built while the provider was disabled used to be cached forever:
+    enabling the provider afterwards kept its process-local limiter while
+    ``capabilities()`` reported ``active``. The configuration signature is
+    therefore re-checked on every lookup and the service is rebuilt (and the
+    old limiter's engine disposed) when it no longer matches.
+    """
+    global _service, _service_signature
+    signature = _configuration_signature()
+    with _service_lock:
+        if (
+            _service is not None
+            and _service_signature is not None
+            and _service_signature != signature
+        ):
+            _dispose_service(_service)
+            _service = None
+        if _service is None:
+            _service = _build_service()
+            _service_signature = _configuration_signature()
+        return _service
 
 
 def reset_market_service(service: PricingService | None = None) -> None:
     """Test hook: install a specific service (or force a rebuild)."""
-    global _service
+    global _service, _service_signature
     with _service_lock:
+        if _service is not None and _service is not service:
+            _dispose_service(_service)
         _service = service
+        _service_signature = None
 
 
 def _validate_paging(page: int, page_size: int, search: str | None) -> None:

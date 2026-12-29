@@ -2,7 +2,8 @@
 
 **Branch:** `arena/044527d9-cs2-companion` (session branch; PR #25 targets `main`)
 **Phase 03.1 reviewed HEAD:** `5e0f07c8079b1c431eb089a88bcbebb10610dccc`
-**Phase 03.1.1 code HEAD:** `63eb669b38a72c27c8124c12f12e7ad0b43ccd56` (this document adds a follow-up documentation commit on top of it)
+**Phase 03.1.1 code HEAD:** `63eb669b38a72c27c8124c12f12e7ad0b43ccd56`
+**Phase 03.1.2 reviewed HEAD:** `15d5c0e60996d3e40561148cdeffd64a64b8e170`
 **Approved base (`main`):** `070fdbeeca5bd1a4f502fcb8e6ef36c4171fd376`
 **Provider state:** **disabled, unauthorized and fail-closed by default** — `MARKET_PRICING_PROVIDER_ENABLED=false`, `MARKET_PRICING_PROVIDER_AUTHORIZED=false`
 **Steam Inventory provider:** unchanged and still disabled (`STEAM_INVENTORY_PROVIDER_ENABLED=false`, `STEAM_INVENTORY_PROVIDER_AUTHORIZED=false`)
@@ -153,7 +154,8 @@ Reproduced before any fix. Every item below has a regression test named after it
 | `tests/test_market_pricing_limiter_pg.py` (PostgreSQL concurrency) | **5 skipped** locally (`PG_TEST_DATABASE_URL` unset) — run in CI |
 | `tests/test_market_pricing_migration.py` (Alembic `0008`, single head) | **4 passed, 1 skipped** locally (PostgreSQL case runs in CI) |
 | `tests/test_requirements_lock.py` (lock sync, Brotli API pinning) | **6 passed** |
-| **Full backend suite** | **529 passed, 23 skipped** (baseline before this work: 401 passed, 4 failed) |
+| `tests/test_market_pricing_release_gate.py` (Phase 03.1.2: chunked bodies, lost cooldowns, revocation, cross-process cooldown, currency policy, limiter mode, resource bounds) | **18 passed** |
+| **Full backend suite** | **547 passed, 23 skipped** (Phase 03.1 baseline: 401 passed, 4 failed) |
 | `python -m compileall -q app alembic tests` | pass |
 | `ruff check --select E9,F` (new/changed backend files) | pass |
 
@@ -217,23 +219,134 @@ PR #25 stays in **Draft**. Nothing is merged, no provider is enabled, and Phase 
 
 ---
 
-## 9. Phase 03.2 — Premium Market UI specification (not started)
+## 9. Phase 03.1.2 — final release gate
 
-Design language is fixed: **Barlow Condensed** (`packages/ui/fonts`, weights 400–800), **amber `#f2a633` / navy** tokens (`packages/ui/tokens.css`), light **and** dark themes, 44 px touch targets, reduced-motion support, the existing bottom navigation, and the existing Inventory/Home/FACEIT/Steam auth/Detector/Notification Center surfaces unchanged.
+Reviewed HEAD `15d5c0e`. Scope: reproduce the six remaining edge cases, bound
+resource usage, and separate *technical* merge readiness from *authorization*
+to activate the provider. No architecture was restarted and no feature was
+added.
 
-**Data contract to build against** (`packages/types/index.ts`, `docs/openapi.json`):
-- `GET /v1/market/capabilities` (public) → render an honest "market data unavailable" state when `state !== "active"` or `decoderAvailable === false`. No retry button for `disabled`/`unauthorized`/`misconfigured`.
-- `GET /v1/market/catalog` — paginated (`page`, `page_size` ≤ 100), `search` ≤ 120 chars, `status` `fresh`/`stale`.
-- `GET /v1/market/items/{skin_key}` — `skinKey` is `market_hash_name` or `market_hash_name::variant-slug`.
-- `POST /v1/market/prices/batch` — ≤ 100 keys, one round trip per screen.
-- `GET /v1/market/items/{skin_key}/sales` — 24h/7d/30d/90d aggregates, always labelled as aggregates (no chart implying a series).
+### 9.1 Findings — six requested probes, all confirmed
 
-**Screens and states**
-1. **Skins tab (new, approved navigation only):** rarity-lit stage, contained 4:3 image, StatTrak™/Souvenir badges, wear line, tabular-numeral price in the enabled currency (`EUR`), `—` for `null`, a subtle clock for `stale`.
-2. **Search & filters:** 250 ms debounce, filter bottom sheet (category, exterior, StatTrak/Souvenir, price range), sort by price/name/quantity; all filtering client-side over a fetched page, with the server `search` used only for text.
-3. **Detail bottom sheet:** native `<dialog>` with focus trap and Escape close, 16:10 stage, listing min/median/suggested, source timestamp, aggregated sales table. For `variantAmbiguous` keys, a phase picker built from the returned variant keys; never show a generic price as if it were that phase's.
-4. **States:** skeleton cards with preserved geometry; `unavailable` (no price) vs `stale` (last known good, timestamped) vs provider `disabled` (static explanation); empty search; typed API errors mapped by `code` (`provider_rate_limited` → "try again in Ns" from `retryAfter`, `api_rate_limited` → backoff, `unsupported_currency` → hide the selector, `invalid_skin_key` → an internal-error surface, never silent).
-5. **Money rendering:** integer minor units only (`Intl.NumberFormat` over `minor / 100`), never `parseFloat` of a provider string; `null` renders `—`.
-6. **Accessibility:** `role="alert"` for errors, `aria-live="polite"` for refreshes, 44 px targets, amber-on-navy contrast in both themes, `prefers-reduced-motion` respected.
-7. **Testing:** Playwright fixtures for each state (never a live provider), unit tests for the minor-unit formatter and the variant/ambiguity mapper.
-8. **Design-skill inputs for the next phase:** UI UX Pro Max and the installed design skills, evaluated against `packages/ui/tokens.css` and `typography.css` so Phase 03.2 ships no ad-hoc colors, type scales or spacing.
+Each item was reproduced against `15d5c0e` **before** the fix; the test named
+in the evidence column is the permanent regression test.
+
+| # | Probe | Verdict | Reproduction at `15d5c0e` | Fix |
+|---|---|---|---|---|
+| **G1** | Oversized **chunked** body without `Content-Length` | **Confirmed** | Both guards only read `Content-Length`. An 8× cap body sent chunked reached FastAPI's parser: the response was `422` (body parsed, then rejected for shape), never `413`, and the whole body was buffered first | New ASGI `RequestBodyLimitMiddleware` (`app/api/body_limit.py`) counts received bytes before the parser, rejects with the typed `413 payload_too_large`, replays bodies within the cap. Declared length is still rejected without reading a byte. Registered inside the per-IP guard (so oversized attempts are still rate limited) and outside CORS (so the 413 carries CORS headers). Evidence: `TestChunkedBodyLimit` (3 tests) |
+| **G2** | Cooldown persistence failure after 429, then the database recovers | **Confirmed** | With the limiter tables gone, the 429's `start_cooldown` raised `limiter_unavailable` and recorded nothing. Once the tables were restored, `reserve()` returned **allowed** — the very next request would have walked back into the active provider block | The local deadline is now recorded **before** the database write and consulted before every reservation, so a failed persist still blocks this process for the full backoff. Evidence: `TestCooldownPersistenceFailure::test_send_is_blocked_after_a_lost_cooldown` (provider calls stay at **1** across the failure and two post-recovery attempts) and `::test_lost_cooldown_still_blocks_upstream_after_recovery` (reason `cooldown`, `retry_after >= 300`) |
+| **G3** | Authorization revoked while a shared refresh is in flight | **Confirmed** | The gate ran once on entry. A snapshot whose fetch completed *after* `MARKET_PRICING_PROVIDER_AUTHORIZED` was flipped was returned to the waiting caller, and a cached snapshot would have been served the same way | The gate is re-checked after `get_or_refresh`, covering fresh data, the stale fallback and coalesced waiters. Evidence: `TestRevokedDuringRefresh` (in-flight → `503 provider_unauthorized`; cached → `503 provider_unauthorized`) |
+| **G4** | Cooldown established by **another process** after our reservation | **Confirmed** | The pre-send check read a process-local cache that only this process updates, so a cooldown recorded by a peer between `reserve()` and the send was invisible and the request went out | The pre-send check is now an **authoritative** store read (`cooldown_remaining(refresh=True)`) and fails closed if the store cannot be read. Evidence: `TestCrossProcessCooldown` (replica B's cooldown aborts replica A's send, provider never called; authoritative read sees 900 s). Residual window documented in §9.4(4) |
+| **G5** | Dataset pacing with multiple currencies enabled | **Confirmed** | Pacing is claimed per `(provider, dataset)` while caches are keyed per `(dataset, currency)`. A second currency consumed the only pacing slot, so users of the default currency received `provider_pacing` 503s, and each extra currency silently multiplied upstream traffic | The MVP is explicitly restricted to **one** enabled currency (`market_pricing_configuration_problem() == "multi_currency"`). More than one reports `state: "misconfigured"` with an explanatory note and sends nothing; a single non-default currency (USD only, USD default) remains supported. Evidence: `TestCurrencyPolicy` (2 tests) and the rewritten `test_currency_policy` |
+| **G6** | Memory-only limiter retained across disabled → active | **Confirmed** | The service was built once and cached forever. Starting disabled and then enabling the provider kept `MemoryMarketLimiter` while `capabilities()` reported `active` — every worker and replica would have spent the documented quota again | The configuration signature is re-checked on every `get_market_service()`; a mismatch rebuilds the service (disposing the old engine), active state always builds the database limiter, and `capabilities().limiterMode` publishes which one is in use. Evidence: `TestLimiterModeTransition` (2 tests) |
+
+No probe was disproven. Two were narrower than they first appeared: cached
+data was already gated for *new* requests (G3's hole was the in-flight path),
+and catalog/sales pacing was already independent (G5's hole was the currency
+dimension, not the dataset one).
+
+### 9.2 Resource bounds — measured, not assumed
+
+| Measurement (CPython 3.11, `tracemalloc`, this build) | Result |
+|---|---|
+| Catalog snapshot, retained per item | **≈ 3.0 KiB** (20 000 items → 61.8 MB; parse peak 59.4 MB) |
+| Sales snapshot (4 periods), retained per item | **≈ 5.7 KiB** (20 000 items → 115.9 MB) |
+| Two concurrent refreshes, 4 000 items each | retained **33.3 MB**, peak **33.4 MB**, 1.0 s (`TestResourceBounds::test_concurrent_max_size_refreshes_are_memory_bounded`) |
+| Concurrent upstream retrievals | capped at `MARKET_PRICING_MAX_REFRESH_CONCURRENCY` (2); 6 simultaneous callers ⇒ **peak 2** retrievals (`test_pending_refreshes_are_bounded`) |
+| Stale fallback | served within `MARKET_PRICING_CACHE_MAX_STALE_SECONDS`, then the typed error surfaces (`test_stale_fallback_expires`) |
+| Brotli decompression bomb | 14 compressed bytes → 8 MiB expansion **rejected** with `provider_payload_too_large`, measured peak **8.4 MB** |
+
+The bomb measurement is the honest version of the documented risk: the
+decoder hands back a whole metablock at once, so the configured cap decides
+*acceptance*, not the transient allocation (peak ≈ full expansion). Two
+consequences are now explicit:
+
+- `MARKET_PRICING_MAX_ITEMS` default lowered **60 000 → 30 000**. At the
+  measured per-item costs that bounds a full catalog (~90 MB) plus a full
+  sales snapshot (~170 MB) to roughly **260 MB retained**, and a refresh
+  transient of the same order. A payload above the cap is rejected (503) and
+  the last known snapshot stays in place.
+- Deployments should run the backend under an explicit container memory limit
+  (≥ 1 GiB recommended for the defaults). Peak allocation for one
+  decompression is bounded by the provider's payload, not by the cap; a
+  hostile compressed payload can therefore cost roughly one metablock of
+  memory before it is rejected.
+
+### 9.3 Production defaults (conservative)
+
+| Setting | Default | Bound it enforces |
+|---|---|---|
+| `MARKET_PRICING_MAX_REQUESTS_PER_WINDOW` / `..._WINDOW_SECONDS` | 8 / 300 s | Documented Skinport quota; `Field(le=8, ge=300)` and a second clamp in the limiter |
+| `MARKET_PRICING_CATALOG_REFRESH_SECONDS` / `..._SALES_REFRESH_SECONDS` | 330 s each | Never below the documented 5-minute window |
+| `MARKET_PRICING_CACHE_MAX_STALE_SECONDS` | 3600 s | Upper bound on serving last-known-good |
+| `MARKET_PRICING_CACHE_MAX_ENTRIES` | 6 | Snapshot retention |
+| `MARKET_PRICING_MAX_REFRESH_CONCURRENCY` | 2 | Simultaneous upstream retrievals |
+| `MARKET_PRICING_MAX_ITEMS` | 30 000 | ~260 MB worst-case retained (measured) |
+| `MARKET_PRICING_MAX_COMPRESSED_BYTES` | 16 MiB | Streamed body ceiling |
+| `MARKET_PRICING_MAX_DECOMPRESSED_BYTES` | 64 MiB | Decoded payload ceiling (acceptance, not peak) |
+| `MARKET_PRICING_MAX_BATCH_BODY_BYTES` | 16 KiB | Chunked **and** declared request bodies |
+| `MARKET_PRICING_MAX_BATCH_KEYS` / `..._MAX_KEY_LENGTH` | 100 / 200 | Batch size and key shape |
+| `MARKET_PRICING_API_RATE_LIMIT_PER_MINUTE` | 120 | Per-account, per-process |
+| `MARKET_PRICING_TIMEOUT_SECONDS` | 20 s | Upstream timeout |
+
+### 9.4 Unsupported deployment configurations (explicit)
+
+1. **More than one enabled currency.** Refused as `misconfigured` (G5). Currency-aware pacing under the shared quota is not implemented; a deployment that needs two currencies needs that work first.
+2. **Replicas with separate databases.** The limiter fails closed when it cannot reach the store, but two independent stores cannot enforce one provider quota. One shared database is required while the provider is active.
+3. **Memory-constrained containers.** No container memory limit ⇒ a hostile compressed payload can allocate up to one metablock before rejection. Run under a limit (§9.2).
+4. **The last pre-send race.** A cooldown recorded by another replica in the window between the authoritative read and the provider receiving the request cannot be prevented without a lease/claim protocol; the request that slips through is the one already in flight. What is guaranteed: the cooldown is authoritative at reservation, re-verified immediately before the send, and the shared store blocks every subsequent request. Documented rather than papered over.
+5. **A missing Brotli decoder.** `capabilities().decoderAvailable` is `false` and every refresh fails closed (`provider_decoder_unavailable`); no prices are served from an in-process fallback.
+6. **Multiple backend workers with the per-account API rate limit.** It is intentionally process-local (like the existing global guard), so N workers multiply it by N. Undocumented before, documented now.
+7. **Persistent market data.** Not implemented in any configuration: snapshots remain memory-only and `storageMode: "memory"`.
+
+### 9.5 Provider authorization (unchanged by this phase)
+
+All four flags remain **false** everywhere (`.env.example`, `compose.yaml`, code defaults), and no live Steam Inventory or Skinport request was made during this review:
+
+- `MARKET_PRICING_PROVIDER_ENABLED`
+- `MARKET_PRICING_PROVIDER_AUTHORIZED`
+- `STEAM_INVENTORY_PROVIDER_ENABLED`
+- `STEAM_INVENTORY_PROVIDER_AUTHORIZED`
+
+Technical readiness and authorization readiness are separate decisions: this
+document can certify the former, and only the owner can grant the latter. The
+open question is unchanged from §6 — written confirmation from Skinport (or a
+licensed aggregator) covering commercial use, public price display, cache
+retention, database storage and redistribution.
+
+### 9.6 Verification and CI
+
+| Check | Result |
+|---|---|
+| Backend, SQLite (full suite) | **547 passed, 23 skipped** (`test_market_pricing_release_gate.py` adds 18) |
+| `ruff check --select E9,F` on changed backend files | clean (the 12 pre-existing `F401`s in untracked-by-this-change detector files are untouched) |
+| OpenAPI contract | regenerated (`limiterMode`, currency-policy note); `docs/openapi.json` diff is additive |
+| Frontend `pnpm typecheck` / `lint` / `test` / `build` | pass / pass / **40 passed** / pass (both apps) |
+| `packages/types/index.ts` | `MarketCapabilities` gains `limiterMode` and the single-currency rule |
+| PostgreSQL suite, Alembic round-trip, Playwright, Docker packaging | not runnable in this sandbox — executed by CI on the exact commit and reported in §9.7 |
+
+### 9.7 CI on the final commit
+
+_Recorded from the workflow run for this commit; see the PR checks for the live state._
+
+### 9.8 Merge-readiness verdict
+
+**Technically merge-ready** (pending the CI run recorded above), **not
+authorized to activate**. The implementation is internally consistent: the
+six probes are closed with regression tests, resource use is measured and
+bounded, defaults are conservative, unsupported configurations are refused
+instead of degraded, and both providers remain disabled with no persisted
+provider data. Merging the *disabled* implementation is an owner decision that
+does not depend on the external authorization; enabling the provider does.
+
+The PR stays in **Draft**; nothing is merged, no provider is switched on, and
+Phase 03.2 remains unimplemented.
+
+---
+
+## 10. Phase 03.2 — Premium Market UI (planned, not implemented)
+
+The implementation plan lives in [PHASE03_2_MARKET_UI_PLAN.md](PHASE03_2_MARKET_UI_PLAN.md).
+It depends on the contract published here (`/v1/market/capabilities` with
+`limiterMode` and the single-currency rule), keeps the approved design
+language, and starts only after explicit owner approval.

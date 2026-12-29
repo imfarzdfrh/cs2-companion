@@ -783,7 +783,22 @@ class TestPricingService:
         with pytest.raises(MarketError) as exc:
             asyncio.run(service.get_catalog(currency="USD"))
         assert exc.value.code == "unsupported_currency"
+
+        # Phase 03.1.2: this MVP serves exactly one currency. Enabling a second
+        # one used to let either currency consume the single per-dataset pacing
+        # slot and starve the other, so the configuration is refused outright
+        # instead of being served badly.
         monkeypatch.setattr(settings, "market_pricing_currency_allowlist", "EUR,USD")
+        assert settings.market_pricing_configuration_problem() == "multi_currency"
+        with pytest.raises(MarketError) as exc:
+            asyncio.run(service.get_catalog(currency="USD"))
+        assert exc.value.code == "provider_misconfigured"
+        assert service.capabilities().state == "misconfigured"
+        assert provider.calls["catalog"] == 0
+
+        # One non-default currency is a supported configuration.
+        monkeypatch.setattr(settings, "market_pricing_currency_allowlist", "USD")
+        monkeypatch.setattr(settings, "market_pricing_default_currency", "USD")
         assert asyncio.run(service.get_catalog(currency="USD")).currency == "USD"
 
     def test_invalid_skin_keys_are_rejected_before_any_fetch(self, active_market):

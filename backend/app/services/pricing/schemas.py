@@ -40,6 +40,14 @@ class MarketCapabilities(BaseModel):
     lastSalesSyncAt: str | None = None
     salesItemCount: int = 0
     storageMode: StorageMode = "memory"
+    limiterMode: Literal["persistent", "memory"] = Field(
+        "memory",
+        description=(
+            "Where the shared provider quota lives. ``persistent`` is required "
+            "whenever the provider is active: an in-process limiter would let "
+            "every worker and replica spend the documented quota again."
+        ),
+    )
     decoderAvailable: bool = True
     note: str | None = None
 

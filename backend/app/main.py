@@ -37,6 +37,7 @@ from app.services.steam.schemas import InventoryErrorResponse, InventoryResponse
 from app.services.faceit import players, statistics, matches, matchmaking
 from app.services.faceit.webhooks import verify_header, SUPPORTED_EVENTS
 from app.services.elo import record_snapshot
+from app.api.body_limit import RequestBodyLimitMiddleware
 from app.services.pricing.errors import MarketError
 
 class AuthAccessLogFilter(logging.Filter):
@@ -139,6 +140,13 @@ async def validation_error_handler(request, exc):
 # configured in apps/mobile/capacitor.config.ts; see docs/ANDROID.md), so
 # native-side API requests carry Origin: https://localhost. Removing this
 # entry would break the installed mobile app while web/dev stay unaffected.
+# Byte-accurate body limit for market writes. Registered before CORS so a
+# rejected chunked body still carries CORS headers, and inside the per-IP
+# guard so oversized attempts are still rate limited.
+app.add_middleware(
+    RequestBodyLimitMiddleware,
+    max_bytes=settings.market_pricing_max_batch_body_bytes,
+)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[settings.mobile_url, "https://localhost"],
@@ -164,19 +172,6 @@ async def guards(request, call_next):
             status_code=429,
             headers={"Retry-After": "60"},
         )
-    # Bound request bodies at the edge: the market batch endpoint accepts a
-    # bounded key list, and nothing in /v1/market needs a large body.
-    if request.url.path.startswith("/v1/market") and request.method in {"POST", "PUT", "PATCH"}:
-        declared = request.headers.get("content-length")
-        if declared and declared.isdigit() and int(declared) > settings.market_pricing_max_batch_body_bytes:
-            return JSONResponse(
-                {
-                    "detail": "Request body is too large.",
-                    "code": "payload_too_large",
-                    "retryAfter": None,
-                },
-                status_code=413,
-            )
     q.append(now)
     response = await call_next(request)
     response.headers["X-Content-Type-Options"] = "nosniff"
