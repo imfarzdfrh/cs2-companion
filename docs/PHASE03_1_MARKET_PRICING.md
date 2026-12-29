@@ -2,7 +2,7 @@
 
 **Branch:** `arena/044527d9-cs2-companion` (session branch; PR #25 targets `main`)
 **Phase 03.1 reviewed HEAD:** `5e0f07c8079b1c431eb089a88bcbebb10610dccc`
-**Phase 03.1.1 HEAD:** see the final commit on PR #25 (recorded in the PR checks)
+**Phase 03.1.1 code HEAD:** `63eb669b38a72c27c8124c12f12e7ad0b43ccd56` (this document adds a follow-up documentation commit on top of it)
 **Approved base (`main`):** `070fdbeeca5bd1a4f502fcb8e6ef36c4171fd376`
 **Provider state:** **disabled, unauthorized and fail-closed by default** — `MARKET_PRICING_PROVIDER_ENABLED=false`, `MARKET_PRICING_PROVIDER_AUTHORIZED=false`
 **Steam Inventory provider:** unchanged and still disabled (`STEAM_INVENTORY_PROVIDER_ENABLED=false`, `STEAM_INVENTORY_PROVIDER_AUTHORIZED=false`)
@@ -159,15 +159,20 @@ Reproduced before any fix. Every item below has a regression test named after it
 
 ### 5.2 Frontend and packaging
 
-| Check | Result |
-|---|---|
-| `pnpm typecheck` | pass (both apps) |
-| `pnpm lint` | pass (both apps) |
-| `pnpm test` | **40 passed** |
-| `pnpm build` (mobile SPA + website) | pass |
-| Playwright (`pnpm exec playwright test`) | **not run locally** — the browser binary cannot be downloaded in this sandbox (`Failed to download Chrome for Testing … Download failure`). CI runs the unchanged suite. |
-| Docker / compose packaging | **not run locally** — no Docker in this sandbox. `packaging.yml` runs on push (backend paths changed), and `backend/Dockerfile` installs `requirements.lock.txt`, which now contains `Brotli==1.2.1` |
-| PostgreSQL suite / Alembic on PostgreSQL | **not run locally** — no PostgreSQL in this sandbox; CI provides both (`PG_TEST_DATABASE_URL`, `SEEDED_PG_DATABASE_URL`) |
+| Check | Local | CI (`52340607260` → `52543706116`) |
+|---|---|---|
+| `pnpm typecheck` | pass (both apps) | pass |
+| `pnpm lint` | pass (both apps) | pass |
+| `pnpm test` | **40 passed** | pass |
+| `pnpm build` (mobile SPA + website) | pass | pass |
+| Playwright (`pnpm exec playwright test`) | **not run** — the browser binary cannot be downloaded in this sandbox (`Failed to download Chrome for Testing … Download failure`) | **pass** (117 tests, `pnpm exec playwright install --with-deps chromium`) |
+| PostgreSQL test suite | **not run** — no PostgreSQL in this sandbox | **pass** (`postgres:17-alpine` service) |
+| Alembic `upgrade head && downgrade base && upgrade head` on PostgreSQL | **not run** | **pass** |
+| OpenAPI contract check | pass | **pass** (this was the failing step in `52340607260`) |
+| `pip install -r requirements.lock.txt` in a clean container | verified in a throwaway venv | **pass** |
+| Docker / compose packaging (`packaging.yml`) | **not run** — no Docker in this sandbox | **pass** |
+
+CI run `52543706116` (pull_request, commit `63eb669`): `backend` **success** — every step green, including the previously failing "Backend syntax check and OpenAPI contract check" and the steps that had been skipped after it (pytest, Alembic). `frontend` **success**, including `playwright install` and `playwright test`. `packaging.yml` run `52543690186` on the same commit: **success**. Individual log lines could not be downloaded from this sandbox (the log archive redirects to a host outside its network allowlist), so CI's own pytest summary line is quoted as a step result rather than a count; the local counts in §5.1 stand.
 
 ### 5.3 Toolchain and dependency decisions
 
@@ -190,7 +195,7 @@ Reproduced before any fix. Every item below has a regression test named after it
 
 ## 7. Remaining risks
 
-1. **PostgreSQL concurrency, Alembic-on-PostgreSQL, Docker packaging and Playwright were not executed in this sandbox.** They are covered by CI on the pushed commit; the exact results are reported on PR #25. This is a verification gap, not a claim of success.
+1. **Local-only verification gap, closed by CI.** PostgreSQL, Alembic-on-PostgreSQL, Docker packaging and Playwright cannot run in this sandbox; all four pass in CI on `63eb669` (§5.2). Their logs are not retrievable locally, so the evidence is the green step list on PR #25.
 2. **Single-call transient allocation of the Brotli decoder.** The Python binding emits a whole `process()` output at once, so an in-process output ceiling cannot cap one call's peak allocation; the accumulated buffer is capped before every extend, the compressed input is capped (16 MiB) and decompression runs off the event loop. A tighter bound would require decoding in a separate process with an address-space limit — deliberately out of scope here, and documented rather than glossed over.
 3. **Multi-replica snapshots.** Quota, cooldown and pacing are shared through the database, so replicas cannot exceed the provider limit; each replica still keeps its **own** in-memory snapshot, so replicas may refresh independently inside the shared budget. Fine for the shipped single-instance compose file; revisit if the deployment scales out.
 4. **Process-local API rate limiting.** The per-account budget is in-memory, like the existing global guard. A multi-process deployment multiplies it by the worker count.
@@ -202,7 +207,13 @@ Reproduced before any fix. Every item below has a regression test named after it
 
 ## 8. Merge readiness verdict
 
-**Not merge-ready yet — awaiting owner review and green CI.** The engineering state is internally consistent: 529 backend tests pass locally, OpenAPI matches the running app, the migration chain has a single head (`0008`) and round-trips on SQLite, the limiter is atomic and fail-closed, and both providers remain disabled. The blocking items are (a) owner approval of the provider-authorization position in §6, and (b) confirmation from CI for the checks this sandbox cannot run (PostgreSQL, Docker packaging, Playwright). PR #25 stays in **Draft**; nothing is merged and nobody is authorized to enable the provider.
+**Engineering work complete and verified; merge still gated on the owner.** Local: 529 backend tests pass (23 environment-gated skips), OpenAPI matches the running app, migration chain has a single head (`0008`) and round-trips on SQLite, the limiter is atomic and fail-closed, both providers stay disabled. CI on `63eb669`: `Platform checks` backend **success** (including the step that failed in `52340607260`) and frontend **success** (typecheck, lint, 40 unit tests, both builds, 117 Playwright tests); `Nuxt and Docker packaging checks` **success**.
+
+Open items before merge, both owned by the user, not by this change:
+1. **Provider authorization** (§6) — no written confirmation from Skinport or a licensed aggregator, so both market flags remain `false` and snapshots remain memory-only.
+2. **Review** of this document and of the diff by the owner.
+
+PR #25 stays in **Draft**. Nothing is merged, no provider is enabled, and Phase 03.2 is not started.
 
 ---
 
