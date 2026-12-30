@@ -4,6 +4,11 @@ import { isProtectedRoutePath, isWelcomePath, normalizeRoutePath } from './utils
 
 const store = useCompanion()
 const router = useRouter()
+function sessionChanged(event: StorageEvent) {
+  if (event.key === "cs2:session-change") window.location.reload()
+}
+onMounted(() => window.addEventListener("storage", sessionChanged))
+onUnmounted(() => window.removeEventListener("storage", sessionChanged))
 
 const tabs = [
   { to: '/', label: 'Home', icon: House },

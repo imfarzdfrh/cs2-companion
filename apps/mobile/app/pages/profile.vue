@@ -163,6 +163,7 @@ watch(() => store.profile?.settings, syncPreferences)
       </div>
     </div>
 
+    <SteamAccounts v-if="store.profile" />
     <div class="section-title"><h2>Connected accounts</h2></div>
     <div class="panel accounts">
       <div class="settings-row">
