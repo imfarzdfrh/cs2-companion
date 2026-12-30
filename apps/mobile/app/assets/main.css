@@ -1519,43 +1519,7 @@ select { min-height: 48px; font-size: 16px; }
   75% { opacity: 1; transform: scale(1); }
   100% { opacity: 1; transform: scale(1.03); }
 }
-.login-screen {
-  min-height: 100svh; position: relative; overflow: hidden; color: #f5f3ef;
-  background: radial-gradient(ellipse 85% 42% at 50% 27%, #302316 0%, #151511 45%, #0b0e10 100%);
-  padding: calc(24px + env(safe-area-inset-top, 0px)) 28px calc(22px + env(safe-area-inset-bottom, 0px));
-  display: flex; flex-direction: column;
-}
-.login-screen::before {
-  content: ''; pointer-events: none; position: absolute; inset: 0;
-  background: repeating-linear-gradient(90deg, transparent 0, transparent calc(25% - 1px), #ffffff08 25%);
-  opacity: .45;
-}
-.login-topline, .login-hero, .login-content { position: relative; z-index: 1; }
-.login-topline { display: flex; justify-content: space-between; gap: 12px; color: #756e61; font-size: 8px; font-weight: 750; letter-spacing: 1.5px; }
-.login-topline span:first-child { color: #d1b98f; }
-.login-hero { min-height: 265px; flex: 1; display: flex; align-items: center; justify-content: center; }
-.hero-mark-wrap { z-index: 1; width: 210px; filter: drop-shadow(0 14px 34px #e3972840); animation: login-mark-in .8s ease-out both; }
-.login-mark { display: block; width: 100%; height: auto; }
-.hero-orbit { position: absolute; border: 1px solid #d6a15c25; border-radius: 50%; width: 245px; height: 245px; }
-.orbit-two { width: 330px; height: 330px; border-color: #d6a15c12; }
-.hero-cross { position: absolute; color: #b98b4d; opacity: .5; font-size: 16px; font-weight: 300; }
-.cross-one { top: 22%; left: 12%; }.cross-two { right: 12%; bottom: 24%; }
-.hero-caption { position: absolute; bottom: 12%; display: flex; align-items: center; gap: 10px; color: #ab8d62; font-size: 8px; font-weight: 700; letter-spacing: 2px; }
-.hero-caption span { width: 21px; height: 1px; background: #9b744c70; }
-.login-content { max-width: 380px; width: 100%; margin: 0 auto; }
-.login-kicker { display: flex; align-items: center; gap: 8px; color: #d8a25a; font-size: 9px; font-weight: 800; letter-spacing: 1.7px; }
-.login-kicker span { height: 5px; width: 5px; background: #edae58; border-radius: 50%; box-shadow: 0 0 9px #f5a83e; }
-.login-content h1 { margin: 13px 0 12px; color: #faf9f5; font-size: clamp(32px, 9vw, 42px); line-height: 1.12; letter-spacing: -1.8px; font-weight: 800; }
-.login-content h1 em { color: #eeb25e; }
-.login-description { color: #9d9d98; font-size: 13px; line-height: 1.65; margin-bottom: 25px; }
-.steam-button { min-height: 58px; display: flex; align-items: center; gap: 14px; padding: 0 17px; border: 1px solid #4b7aa3; border-radius: 10px; background: linear-gradient(110deg, #1a4166, #285e88 70%, #3477a5); color: white; box-shadow: 0 9px 25px #0005, inset 0 1px #ffffff1f; font-size: 14px; font-weight: 750; }
-.steam-button span { flex: 1; }.steam-icon { width: 26px; height: 26px; flex: none; }
-.login-secure { display: flex; justify-content: center; align-items: center; gap: 6px; margin-top: 12px; font-size: 10px; color: #969a9a; }
-.login-disclaimer { margin-top: 22px; text-align: center; color: #747876; font-size: 9px; line-height: 1.5; }
-.login-content .offline-notice { margin-bottom: 14px; }
-@keyframes login-mark-in { from { opacity: 0; transform: translateY(12px) scale(.96); } to { opacity: 1; transform: translateY(0) scale(1); } }
-@media (max-height: 700px) { .login-hero { min-height: 185px; } .hero-mark-wrap { width: 160px; } .hero-orbit { width: 175px; height: 175px; } .orbit-two { width: 230px; height: 230px; } .hero-caption { bottom: 3%; } .login-description { margin-bottom: 16px; } .login-content h1 { font-size: 32px; } }
-@media (prefers-reduced-motion: reduce) { .splash-mark, .hero-mark-wrap { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .splash-mark { animation: none; } }
 
 /* Tactical interface: an original visual language inspired by competitive FPS HUDs. */
 :root {
@@ -1730,7 +1694,3 @@ select { min-height: 48px; font-size: 16px; }
 .faceit-matches-note { padding: 22px 14px; }
 
 .login-error { margin-bottom: 14px; padding: 11px 13px; border: 1px solid #e06c5d55; border-radius: 10px; background: #e06c5d18; color: #ffb4a9; font-size: 12px; line-height: 1.45; }
-.steam-button-pending { opacity: .88; }
-.steam-spinner { width: 18px; height: 18px; flex: none; border: 2px solid #ffffff44; border-top-color: #ffffff; border-radius: 50%; animation: steam-spin .8s linear infinite; }
-@keyframes steam-spin { to { transform: rotate(360deg); } }
-.login-progress { margin: 10px 0 0; text-align: center; font-size: 12px; color: #d8a25a; }

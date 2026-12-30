@@ -61,7 +61,9 @@
   padding: 14px 16px;
   text-align: left;
   border-top: 2px solid var(--profile-gold);
-  background: var(--profile-surface);
+  background:
+    linear-gradient(100deg, var(--profile-surface) 8%, color-mix(in srgb, var(--profile-surface) 92%, transparent) 55%, color-mix(in srgb, var(--profile-surface) 45%, transparent)),
+    url('/banners/mirage.webp') center / cover var(--profile-surface);
 }
 .profile-page .identity .avatar.large {
   flex: none;
@@ -79,7 +81,12 @@
 }
 .profile-page .identity > div:last-child {
   min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 8px;
+  align-items: center;
 }
+.profile-page .identity :is(h2, .steam-id) { width: 100%; }
 .profile-page .identity h2 {
   font-size: 22px;
   overflow-wrap: anywhere;
@@ -98,7 +105,8 @@
   margin-top: 8px;
 }
 .profile-page .identity .profile-refresh {
-  margin-top: 10px;
+  min-height: 44px;
+  margin-top: 4px;
 }
 .profile-page .pill {
   border-radius: var(--profile-radius-sm);

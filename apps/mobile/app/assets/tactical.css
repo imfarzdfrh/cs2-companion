@@ -44,7 +44,7 @@
   --rank-level-glow: color-mix(in srgb, var(--rank-level-color) 25%, transparent);
   position: relative; isolation: isolate; overflow: hidden; color: #f9f8f3;
   padding: 16px 17px 15px; border: 1px solid color-mix(in srgb, var(--rank-level-color) 48%, #9db1c9); border-radius: 17px;
-  background: linear-gradient(105deg, #101722f9 6%, #131d2be8 46%, #172334bc 100%), url('/banners/dust2.jpg') center 53%/cover;
+  background: linear-gradient(0deg,#0b111ffa,transparent 58%,#0b111fa8), linear-gradient(100deg,#0b111ff5 10%,#101927b8 62%,#11182740), url('/banners/dust2.jpg') center 53%/cover;
   box-shadow: 0 14px 35px #0005, inset 0 1px #ffffff12;
 }
 .rank-display::before {
@@ -83,11 +83,16 @@
 .dashboard-section h2 { font-size: 17px; font-weight: 800; letter-spacing: -.4px; }
 .dashboard-section a { min-height: 44px; font-size: 12px; }
 .dashboard-metrics { gap: 8px; }
-.dashboard-metrics .stat-card { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; min-height: 100px; padding: 12px 11px; border-radius: 13px; }
+.dashboard-metrics .stat-card { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; min-height: 100px; padding: 12px 11px; background: radial-gradient(circle at 100% 0, color-mix(in srgb, var(--metric) 15%, transparent), transparent 76%), var(--surface); border-radius: 13px; }
 .dashboard-metrics .stat-card::before { display: none; }
-.dashboard-metrics .stat-card svg { color: var(--gold); }
+.dashboard-metrics .stat-card { --metric: var(--gold); }
+.dashboard-metrics .stat-card:first-child { --metric: #78baff; }
+.dashboard-metrics .stat-card:last-child { --metric: #67d8c0; }
+:root[data-theme='light'] .dashboard-metrics .stat-card:first-child { --metric: #165ba0; }
+:root[data-theme='light'] .dashboard-metrics .stat-card:last-child { --metric: #00695b; }
+.dashboard-metrics .stat-card svg { color: var(--metric); }
 .dashboard-metrics .stat-card strong { color: var(--text); font-size: clamp(23px, 6.7vw, 29px); line-height: 1; }
-.dashboard-metrics .stat-card small { font-size: 12px; min-height: 0; line-height: 1.35; }
+.dashboard-metrics .stat-card small { font-size: 14px; min-height: 0; line-height: 1.35; }
 .match-row.match-card { min-height: 70px; padding: 8px; border-radius: 12px; gap: 10px; border-left-width: 1px; }
 .match-row.match-card .map-icon { width: 81px; height: 51px; flex: 0 0 81px; border: 0; border-radius: 8px; }
 .match-name strong { font-size: 14px; overflow-wrap: anywhere; }
@@ -99,13 +104,13 @@
 .catalog-promo {
   position: relative; isolation: isolate; overflow: hidden; display: flex; align-items: center; min-height: 115px; padding: 16px;
   color: #faf7ef; border: 1px solid #dcb06a3f; border-radius: 14px; margin: 18px 0;
-  background: radial-gradient(ellipse at 90% 50%, #78512e90, transparent 65%), #1a2534;
+  background: linear-gradient(116deg,#131e30 48%,transparent 48%), repeating-linear-gradient(116deg, #0000000c 0 3px, transparent 3px 8px), #ffc33b;
 }
-.catalog-promo > div { z-index: 1; width: 62%; }
+.catalog-promo > div { z-index: 1; width: 46%; }
 .catalog-promo > div > span { color: #f4ba73; font-size: 10px; font-weight: 700; letter-spacing: 1px; }
-.catalog-promo h2 { margin: 5px 0; font-size: 17px; }
-.catalog-promo p { font-size: 11px; color: #d2d7e0; display: flex; align-items: center; gap: 5px; }
-.catalog-promo img { position: absolute; width: 62%; right: -17%; top: 50%; transform: translateY(-50%) rotate(-12deg); filter: drop-shadow(0 10px 10px #0008); pointer-events: none; }
+.catalog-promo h2 { margin: 5px 0; font-size: 20px; line-height: 1.1; }
+.catalog-promo p { font-size: 14px; color: #d2d7e0; display: flex; align-items: center; gap: 5px; }
+.catalog-promo img { position: absolute; width: 54%; right: -4%; top: 50%; transform: translateY(-50%) rotate(-12deg); filter: drop-shadow(0 10px 10px #0008); pointer-events: none; }
 
 .bottom-nav {
   width: min(calc(100% - 20px), 460px); max-width: none; min-height: 66px; bottom: calc(9px + env(safe-area-inset-bottom, 0px));
@@ -126,8 +131,6 @@
 .bottom-nav a:active .nav-icon { transform: scale(.85); }
 .splash-mark { width: 192px; height: 96px; }
 .brand-splash { background: #0c111b; }
-.login-screen { background: radial-gradient(ellipse 100% 50% at 50% 28%, #28364b 0%, #141e2c 42%, #0c111b 100%); }
-.steam-button { background: linear-gradient(105deg,#175f99,#247eb5); border-color: #499dd1; }
 .chart-panel { border-radius: 15px; }
 .chart-panel .section-title { margin-top: 0; }
 @media (max-width: 355px) {

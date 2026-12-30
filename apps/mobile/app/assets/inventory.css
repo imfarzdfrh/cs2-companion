@@ -20,7 +20,13 @@
   white-space: nowrap;
 }
 .inventory-link {
-  display: inline-flex;
+  display: flex;
+  justify-content: space-between;
+  margin-top: 16px;
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
   align-items: center;
   gap: 6px;
   min-height: 44px;
@@ -386,7 +392,8 @@
   width: 100%;
   border-bottom: 2px solid var(--rarity);
   background:
-    radial-gradient(62% 52% at 50% 66%, color-mix(in srgb, var(--rarity) 24%, transparent), transparent 78%),
+    linear-gradient(125deg, transparent 56%, #ffffff08 56% 64%, transparent 64% 67%, #ffffff08 67% 71%, transparent 71%),
+    radial-gradient(88% 75% at 52% 76%, color-mix(in srgb, var(--rarity) 37%, transparent), transparent 85%),
     linear-gradient(165deg, #ffffff0d, #ffffff00 42%),
     var(--panel);
 }
@@ -413,7 +420,7 @@
   gap: 3px;
   min-width: 0;
   padding: 0 11px;
-  margin-top: 6px;
+  margin-top: 10px;
 }
 .is-list .inventory-card-copy {
   flex: 1;
@@ -423,7 +430,7 @@
   max-width: 100%;
   padding: 0;
   overflow-wrap: anywhere;
-  font-size: 15px;
+  font-size: 17px;
   font-weight: 600;
   line-height: 1.25;
 }

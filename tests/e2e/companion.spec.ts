@@ -182,10 +182,10 @@ test('brand splash leads to Steam sign in only (never a demo button)', async ({ 
   gate.resolve()
   await expect(page).toHaveURL(/\/welcome$/)
   await expect(page.getByRole('heading', { name: /Your game/ })).toBeVisible()
-  const loginLogo = page.locator('.login-mark')
-  await expect(loginLogo).toBeVisible()
-  await expect(loginLogo).toHaveAttribute('src', '/brand/cs2-logo.webp')
-  await expect(loginLogo).toHaveJSProperty('naturalWidth', 660)
+  const operator = page.locator('.login-hero img')
+  await expect(operator).toBeVisible()
+  await expect(operator).toHaveAttribute('src', '/brand/operator.webp')
+  await expect(operator).toHaveJSProperty('naturalWidth', 960)
   await expect(page.getByRole('link', { name: 'Continue with Steam' })).toHaveAttribute('href', /\/v1\/auth\/steam$/)
   await expectNoDemoText(page)
 })
@@ -717,4 +717,31 @@ test('Profile linked FACEIT name falls back honestly when the lookup fails', asy
   await expect(identity.locator('strong')).toHaveText('Name unavailable')
   await expect(identity.getByRole('link', { name: /View on FACEIT/ })).toHaveCount(0)
   await expect(page.locator('.accounts')).toContainText('Public account associated')
+})
+
+test('match report preserves provider order, missing stats and repeated players', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 740 })
+  await mockSessionUser(page, aliceProfile)
+  await mockAppData(page)
+  const player = { id: 'alice', nickname: 'Alice Steam', kills: '18', deaths: '12', assists: '0', kd: '1.50', hs: null }
+  await page.route('**/v1/matches/report', route => fulfillJson(route, 200, {
+    id: 'report', map: 'de_mirage', result: 'Victory', score: { faction2: 13, faction1: 8 },
+    players: [player, { ...player, map: 'de_nuke' }],
+  }))
+  await page.goto('/matches/report')
+  await expect(page.locator('.scoreboard')).toHaveText('8 : 13')
+  await expect(page.getByText('Side unknown')).toBeVisible()
+  await expect(page.getByRole('rowheader')).toHaveCount(2)
+  await expect(page.getByRole('cell', { name: '—' })).toHaveCount(2)
+  await expect(page.getByRole('cell', { name: '0', exact: true })).toHaveCount(2)
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+})
+
+test('Match companion features link to the notification center', async ({ page }) => {
+  await mockSessionUser(page, aliceProfile)
+  await mockAppData(page)
+  await page.goto('/companion')
+  await expect(page.getByText('Remote acceptance is not available')).toBeVisible()
+  await page.getByRole('link', { name: 'Open notification center' }).click()
+  await expect(page.getByRole('heading', { name: 'Notifications' })).toBeVisible()
 })
