@@ -132,11 +132,11 @@ onMounted(() => {
     </AsyncState>
 
     <NuxtLink to="/inventory/catalog" class="catalog-promo">
-      <div><span>SKIN CATALOG</span><h2>Explore the collection</h2><p>Browse CS2 weapon skins <ArrowUpRight :size="14" /></p></div>
+      <div><span>SKIN CATALOG</span><h2>Explore the collection</h2><p>Browse skins <ArrowUpRight :size="14" /></p></div>
       <img src="/skins/ak47-redline.png" alt="" loading="lazy" />
     </NuxtLink>
     <NuxtLink class="companion-callout" to="/companion">
-      <span class="status-dot muted" /><div><strong>Match companion</strong><p>See connection & supported features</p></div><ChevronRight :size="18" />
+      <span class="status-dot muted" /><div><strong>Match companion</strong><p>Check available features</p></div><ChevronRight :size="18" />
     </NuxtLink>
   </section>
 </template>
