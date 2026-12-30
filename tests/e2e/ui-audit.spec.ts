@@ -318,7 +318,7 @@ test('approved navigation honors light theme and mobile safe-area insets', async
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'light')
   await navigate(page, '/', '.rank-level strong')
   await expect(nav).toHaveCSS('bottom', '42px')
-  await expect(nav).toHaveCSS('--nav-surface', '#ffffff')
+  await expect(nav).toHaveCSS('--nav-surface', /^#fff(?:fff)?$/i)
   await expect(nav).toHaveCSS('border-color', 'rgb(182, 191, 206)')
   await expect(nav.locator('a.selected')).toHaveCSS('color', 'rgb(133, 80, 0)')
   await expect(nav.locator('a.selected .nav-label')).toHaveCSS('color', 'rgb(133, 80, 0)')
