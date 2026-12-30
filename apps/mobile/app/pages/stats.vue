@@ -57,14 +57,15 @@ watch(days, load)
 </script>
 <template>
   <section class="page">
-    <span class="eyebrow">THE BIGGER PICTURE</span>
+    <span class="eyebrow">FACEIT</span>
     <h1>Your progress</h1>
-    <p class="subtitle">Every match tells a story.</p>
+
     <template v-if="unlinked && !loading && !error">
       <FaceitEmpty />
     </template>
     <template v-else>
-      <div class="segmented">
+      <p class="period-label">ELO history period</p>
+      <div class="segmented" role="group" aria-label="ELO history period">
         <button
           v-for="period in [
             { v: 7, t: '7 days' },
@@ -116,10 +117,11 @@ watch(days, load)
             {{ points.length === 1 ? 'First ELO snapshot recorded. The chart appears after another observation.' : 'No snapshots in this period yet.' }}
           </p>
           <p class="fine-print">
-            Recorded observations over time, not per-match ELO changes. Open the app later or run the sync worker to collect more.
+            ELO is recorded at sync time, not after every match.
           </p>
         </div>
-        <div class="stat-grid stats-six">
+        <h2 class="lifetime">Lifetime stats</h2>
+        <div class="stat-grid lifetime-grid">
           <div
             v-for="metric in [
               { label: 'K/D ratio', value: data?.kd },
@@ -127,7 +129,6 @@ watch(days, load)
               { label: 'Headshots', value: data?.hs != null ? data.hs + '%' : null },
               { label: 'Matches', value: data?.matches },
               { label: 'Win streak', value: data?.streak },
-              { label: 'K/R', value: null },
             ]"
             :key="metric.label"
             class="stat-card"
@@ -136,15 +137,35 @@ watch(days, load)
             ><strong>{{ metric.value ?? '—' }}</strong>
           </div>
         </div>
-        <div class="panel">
-          <h2>Keep the momentum</h2>
-          <p class="subtitle">Your next milestone: build a history worth learning from.</p>
-          <p class="note">
-            Lifetime metrics come from FACEIT. Period filters apply to saved ELO snapshots only.
-            Unavailable metrics remain blank.
-          </p>
-        </div></AsyncState
-      >
+      </AsyncState>
     </template>
   </section>
 </template>
+
+<style scoped>
+.period-label, .lifetime {
+  margin: 22px 0 10px;
+  font-weight: 700;
+  font-size: 17px;
+  color: var(--text);
+}
+.segmented {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  padding: 4px;
+  gap: 2px;
+  background: var(--surface);
+  border-radius: 14px;
+}
+.segmented button { min-height: 44px; padding: 4px 2px; font-size: 14px; border-radius: 10px; }
+.segmented button:not(.active) { background: transparent; color: var(--muted); border-color: transparent; }
+.segmented button.active { background: #ffce32; border-color: transparent; color: #14171c; }
+.chart-panel { background: linear-gradient(155deg, color-mix(in srgb, var(--gold) 7%, var(--surface)), var(--surface) 60%); }
+.chart-dates, .fine-print { font-size: 13px; color: var(--muted); }
+.lifetime-grid { grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 8px; }
+.stat-card { grid-column: span 2; border-radius: 13px; padding: 14px 8px; }
+.stat-card:nth-child(n+4) { grid-column: span 3; }
+.stat-card::before { display: none; }
+.stat-card small { font-size: 14px; }
+.stat-card strong { font-size: clamp(20px, 6vw, 28px); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+</style>

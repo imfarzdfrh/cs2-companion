@@ -126,8 +126,6 @@
 .bottom-nav a:active .nav-icon { transform: scale(.85); }
 .splash-mark { width: 192px; height: 96px; }
 .brand-splash { background: #0c111b; }
-.login-screen { background: radial-gradient(ellipse 100% 50% at 50% 28%, #28364b 0%, #141e2c 42%, #0c111b 100%); }
-.steam-button { background: linear-gradient(105deg,#175f99,#247eb5); border-color: #499dd1; }
 .chart-panel { border-radius: 15px; }
 .chart-panel .section-title { margin-top: 0; }
 @media (max-width: 355px) {
