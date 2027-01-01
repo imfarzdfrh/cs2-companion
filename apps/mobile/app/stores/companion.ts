@@ -93,10 +93,15 @@ export const useCompanion = defineStore('companion', () => {
   // A 401 from an earlier session must not expire a newer one.
   function sessionApi(timeout: number) {
     const request = createApi(apiBase, () => profile.value?.csrf || '', timeout)
-    return async function <T>(path: string, method = 'GET', body?: unknown): Promise<T> {
+    return async function <T>(
+      path: string,
+      method = 'GET',
+      body?: unknown,
+      signal?: AbortSignal
+    ): Promise<T> {
       const epoch = sessionEpoch
       try {
-        return await request<T>(path, method, body)
+        return await request<T>(path, method, body, signal)
       } catch (error) {
         if (epoch === sessionEpoch && error instanceof ApiError && error.status === 401) {
           handleUnauthorized()
@@ -111,6 +116,9 @@ export const useCompanion = defineStore('companion', () => {
   const profileApi = sessionApi(16000)
   // A large Steam inventory is several upstream pages; the backend allows 45 s.
   const inventoryApi = sessionApi(60000)
+  // Market requests can wait for the backend's 20 s provider timeout. The
+  // market store also supplies an AbortSignal for search/logout cancellation.
+  const marketApi = sessionApi(25000)
   const checkClient = createApi(apiBase, () => profile.value?.csrf || '', 10000)
 
   function isValidSessionPayload(value: unknown): value is Profile {
@@ -595,6 +603,7 @@ export const useCompanion = defineStore('companion', () => {
     syncProfile,
     api,
     inventoryApi,
+    marketApi,
     message,
     initTheme,
     init,

@@ -3,7 +3,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # Provider adapters this build implements. An unset/unknown value must never
 # be able to describe itself as an active provider (fail closed).
-MARKET_PRICING_PROVIDERS = frozenset({"skinport"})
+MARKET_PRICING_PROVIDERS = frozenset({"skinport", "cs2cap"})
 # Currencies the market engine understands (Skinport documents 16; this
 # application only implements the ones its contracts cover).
 MARKET_SUPPORTED_CURRENCIES = frozenset({"EUR", "USD", "GBP"})
@@ -109,6 +109,10 @@ class Settings(BaseSettings):
     market_pricing_timeout_seconds: float = Field(20.0, ge=5.0, le=60.0)
     market_pricing_max_compressed_bytes: int = Field(16777216, ge=65536, le=67108864)
     market_pricing_max_decompressed_bytes: int = Field(67108864, ge=65536, le=268435456)
+    cs2cap_api_key: str = ""
+    cs2cap_artwork_authorized: bool = False
+    cs2cap_private_preview: bool = False
+    cs2cap_preview_steam_id: str = ""
     skinport_client_id: str = ""
     skinport_client_secret: str = ""
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
@@ -129,6 +133,14 @@ class Settings(BaseSettings):
             return "unknown_provider"
         if len(self.market_pricing_allowed_currencies()) != 1:
             return "multi_currency"
+        if self.market_pricing_provider.strip().lower() == "cs2cap":
+            if (
+                not self.cs2cap_api_key.strip() or not self.cs2cap_private_preview
+                or len(self.cs2cap_preview_steam_id) != 17
+                or not self.cs2cap_preview_steam_id.isascii()
+                or not self.cs2cap_preview_steam_id.isdecimal()
+            ):
+                return "cs2cap_preview_credentials"
         return None
 
     def market_pricing_provider_state(self) -> str:

@@ -6,6 +6,7 @@ export const PROTECTED_PATHS: readonly string[] = [
   '/matches',
   '/inventory',
   '/inventory/catalog',
+  '/market',
   '/profile',
   '/notifications',
   '/companion',

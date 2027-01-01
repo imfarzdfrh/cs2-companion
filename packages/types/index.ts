@@ -208,6 +208,9 @@ export interface MarketPricePoint {
   marketPage: string | null
   /** Provider-side timestamp of the underlying numbers. */
   sourceUpdatedAt: string | null
+  /** Optional, server-authorized CS2Cap artwork and verified rarity color. */
+  imageUrl?: string | null
+  rarityColor?: string | null
   /** When this server fetched the snapshot the point came from. */
   fetchedAt: string | null
 }

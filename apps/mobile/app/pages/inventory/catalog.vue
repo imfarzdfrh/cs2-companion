@@ -64,6 +64,9 @@ onUnmounted(() => {
       </button>
     </div>
     <p class="fine-print">Curated CS2 skins · not your Steam inventory</p>
+    <NuxtLink to="/market" class="inventory-link" aria-label="Open Market prices">
+      Market prices <ChevronRight :size="16" aria-hidden="true" />
+    </NuxtLink>
     <div v-if="tab === 'Loadouts'" class="panel empty">
       <Box :size="36" />
       <h2>Your loadout, coming later</h2>

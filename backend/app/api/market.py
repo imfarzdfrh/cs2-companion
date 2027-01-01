@@ -37,6 +37,7 @@ from app.services.pricing.schemas import (
     SalesHistoryResponse,
 )
 from app.services.pricing.service import PricingService
+from app.services.pricing.providers.cs2cap import PREVIEW_REFRESH_SECONDS
 
 router = APIRouter(prefix="/v1/market", tags=["market"])
 
@@ -93,6 +94,12 @@ api_rate_limiter = MarketApiRateLimiter()
 
 def market_access(user: User = Depends(current_user)) -> User:
     """Authenticated access plus the market-specific per-identity budget."""
+    if (
+        settings.market_pricing_provider.strip().lower() == "cs2cap"
+        and settings.market_pricing_provider_state() == "active"
+        and user.steam_id != settings.cs2cap_preview_steam_id
+    ):
+        raise MarketError("provider_unauthorized", "Steam price preview is restricted to the configured owner.", status_code=503)
     retry_after = api_rate_limiter.hit(f"user:{user.id}")
     if retry_after is not None:
         raise MarketError(
@@ -121,6 +128,10 @@ def _configuration_signature() -> tuple:
         int(settings.market_pricing_catalog_refresh_seconds),
         int(settings.market_pricing_sales_refresh_seconds),
         int(settings.market_pricing_cache_max_stale_seconds),
+        settings.cs2cap_api_key,
+        settings.cs2cap_private_preview,
+        settings.cs2cap_preview_steam_id,
+        settings.cs2cap_artwork_authorized,
     )
 
 
@@ -145,7 +156,7 @@ def _build_service() -> PricingService:
             provider=provider_name,
             max_per_window=settings.market_pricing_max_requests_per_window,
             window_seconds=settings.market_pricing_window_seconds,
-            catalog_refresh_seconds=settings.market_pricing_catalog_refresh_seconds,
+            catalog_refresh_seconds=max(settings.market_pricing_catalog_refresh_seconds, PREVIEW_REFRESH_SECONDS) if provider_name == "cs2cap" else settings.market_pricing_catalog_refresh_seconds,
             sales_refresh_seconds=settings.market_pricing_sales_refresh_seconds,
         )
         assert not isinstance(limiter, MemoryMarketLimiter)  # fail closed
