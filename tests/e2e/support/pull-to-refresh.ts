@@ -28,11 +28,19 @@ export async function pullDown(page: Page, options: PullOptions = {}): Promise<v
   } else {
     const root = page.locator('.ptr-root').first()
     await expect(root).toBeVisible()
-    const box = await root.evaluate((element) => {
-      const rect = element.getBoundingClientRect()
-      return { x: rect.x, y: rect.y, width: rect.width, height: rect.height }
-    })
-    if (!box.width) throw new Error('pull-to-refresh root has no bounding box')
+    // Right after a navigation the leaving page's root can still be the
+    // first match while it collapses (width 0); poll until the settled
+    // page's root has a real box instead of sampling that one frame.
+    let box = { x: 0, y: 0, width: 0, height: 0 }
+    await expect
+      .poll(async () => {
+        box = await root.evaluate((element) => {
+          const rect = element.getBoundingClientRect()
+          return { x: rect.x, y: rect.y, width: rect.width, height: rect.height }
+        })
+        return box.width
+      })
+      .toBeGreaterThan(0)
     startX = box.x + box.width / 2
     // When the page is scrolled, the root's box starts above the viewport:
     // begin at a visible point of the scrolled content instead.
