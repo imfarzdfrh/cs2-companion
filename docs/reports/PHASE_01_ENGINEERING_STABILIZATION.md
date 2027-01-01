@@ -27,7 +27,7 @@ Phase 01 was implemented on the active Arena branch from the recorded base. No e
 | Current Alembic head on this branch | `0008` |
 | PR #28 proposed migration | `0009_account_switching.py`; not present on this branch |
 
-The final commit and draft PR head are recorded by the pushed branch/PR. Historical SHAs below identify the exact code and CI evidence reviewed; they are not represented as the new Phase 01 head.
+The validated implementation SHA is `acf73f0789e15892472bb9666bf1d5bff5aaf98d`; subsequent commits only update this report. The current pushed head and its exact CI evidence are recorded on draft PR #30. Historical SHAs below identify the exact code and CI evidence reviewed; they are not represented as the implementation head.
 
 ## 2. Findings and fixes
 
@@ -50,7 +50,7 @@ The delivered remediation uses targeted selectors in `pnpm-workspace.yaml` and t
 | `postcss-selector-parser` | **7.1.8** |
 | `tar` | **8.2.2**, including the additional low-severity advisory found during remediation |
 
-No direct application dependency was major-version upgraded and `package.json` was not changed. `pnpm install --frozen-lockfile` succeeds. The final `pnpm audit --audit-level=low` reports **No known vulnerabilities found**, with 903 total locked dependency instances and zero advisories at execution time.
+No direct application dependency was major-version upgraded and `package.json` was not changed. Two **transitive** patches cross major lines (`minimatch` 11 and `glob` 15) because the affected ranges lacked a compatible patched release; the compatible import-x update and full frontend verification were required. `pnpm install --frozen-lockfile` succeeds. The final `pnpm audit --audit-level=low` reports **No known vulnerabilities found**, with 903 total locked dependency instances and zero advisories at execution time.
 
 ### 2.2 CI failure investigation
 
@@ -87,7 +87,7 @@ Divergence is **`PR ahead / main ahead`** against current `main` (`83b5e1d…`),
 | #4 | `8ef7738cfab27ea78d2d1ad9b12c7950ca9c753e` | `main` | 12/116 | draft, CONFLICTING; backend/frontend/compose/demo pass | Large rewrite with demo/art/workflow changes; outside this stabilization scope |
 | #14 | `6a45ca9fd6c7030a4eee54f702bf6b6702121b35` | `main` | 2/49 | draft, CONFLICTING; backend/frontend/docker pass | Experimental redesign; conflicts and competes with other design directions |
 | #15 | `defae0033a7e2570db79f3082c4518f2c6bb6b66` | `ui/farzad-ui-ux-pro-max` | 8/49 vs main; 6/0 vs its base | draft, MERGEABLE vs base; backend/frontend/docker pass | Experimental design-system/API work; not directly main-ready; owner must select design direction |
-| #16 | `9667373b28655d44656f16882b3b8a13b5342234` | `main` | 17/43 | draft, MERGEABLE; backend/frontend and Ubuntu/Windows detector checks pass | Detection POC includes capture/monitoring and explicit no-real-game-validation caveats; remote game-input work is outside authorized Phase 01 scope |
+| #16 | `9667373b28655d44656f16882b3b8a13b5342234` | `main` | 17/43 | draft, MERGEABLE; backend/frontend and Ubuntu/Windows detector checks pass | Detection/capture POC with explicit no-real-game-validation caveats; outside Phase 01 stabilization scope and requiring separate authorization; no remote input automation was implemented |
 | #19 | `2e322fd46d9a95a5e0fe4ab6cab0d689a3d8cf24` | `ui/farzad-app-redesign` | 7/43 vs main; 7/0 vs its base | non-draft, MERGEABLE vs base; backend/frontend pass; Kilo insufficient credits | FACEIT badge simplification awaiting owner visual approval; not directly main-ready |
 | #24 | `cae2773c44ff0405c5da2e17992de5b12b72b66f` | `main` | 1/10 | draft, MERGEABLE/UNSTABLE; frontend fails, backend/docker pass | CTA/test contract mismatch described above |
 | #26 | `2da5956a70d3093dc8b51b04ca67a06324586117` | `main` | 1/4 | draft, MERGEABLE; backend/frontend/docker pass | Market UI; #27 contains this exact head |
@@ -98,7 +98,7 @@ Merge bases with `main` were also verified: #2 `962a2270b4905641596aaaa036363832
 
 ### #26/#27 dependency
 
-PR #27's history contains PR #26's exact head `2da5956a70d3093dc8b51b04ca67a06324586117`; #27 then adds `bc7761e9a11973014e0d9503d369878b9a8937d5`. Thus #27 is a superset containing the market UI and the gated CS2Cap preview/artwork work. Integrating #26 independently and then #27 would duplicate or conflict with the same market UI. They must be reviewed/integrated as a deliberate dependency chain, not as independent ready-to-merge changes. No PR was changed.
+PR #27's history contains PR #26's exact head `2da5956a70d3093dc8b51b04ca67a06324586117`; #27 then adds `bc7761e9a11973014e0d9503d369878b9a8937d5`. Thus #27 is a superset containing the market UI and the gated CS2Cap preview/artwork work. Treating #26 and #27 as independent ready-to-merge changes risks duplicate or conflicting integration of the same market UI. Review #27 as the superset and make any integration decision as a deliberate dependency chain. No PR was changed.
 
 ## 4. Security, secrets, migrations, and CI safeguards
 
@@ -106,14 +106,14 @@ PR #27's history contains PR #26's exact head `2da5956a70d3093dc8b51b04ca67a0632
 - `pip-audit -r backend/requirements.lock.txt` with pip-audit **2.10.1**: **pass, no known vulnerabilities**.
 - A tracked-file scan found **0** private-key blocks, GitHub token patterns, AWS key patterns, or tracked env/key files. Seven broad assigned-secret regex hits were manually reviewed as test-only literals in backend tests, not credentials.
 - Compose inspects show backend/website/mobile ports bound to `127.0.0.1`; provider keys remain server-side environment configuration. The backend Dockerfile runs `alembic upgrade head` before Uvicorn.
-- Alembic has a single head `0008`. A disposable SQLite `upgrade head → downgrade base → upgrade head` round trip passed. PostgreSQL-specific migration and concurrency tests remain gated until CI supplies their URLs.
+- Alembic has a single head `0008`. A disposable SQLite `upgrade head → downgrade base → upgrade head` round trip passed locally. PostgreSQL-specific tests were skipped locally for lack of URLs; exact-head CI supplied those URLs, ran the backend job, and passed its PostgreSQL service/tests and Alembic round-trip step.
 - `.github/workflows/ci.yml` now audits npm dependencies and runs pinned `pip-audit==2.10.1` in the backend job.
 - `.github/workflows/packaging.yml` now runs for pull requests as well as pushes and includes `pnpm-workspace.yaml` in its path filters, preventing dependency-only changes from bypassing Compose checks.
 - Branch protection/settings APIs returned 403 or no rulesets; `main` reported `protected: false`. No settings were changed. This is an audit limitation, not an authorization to alter protection.
 
 ## 5. Exact verification matrix
 
-All results below were executed in this sandbox unless explicitly labeled historical CI.
+Local results below were executed in this sandbox; exact-head GitHub Actions results are separately identified in the CI subsection.
 
 | Check | Exact result |
 | --- | --- |
@@ -146,7 +146,7 @@ Draft PR #30's pull-request runs on implementation commit `acf73f0789e15892472bb
 | Platform checks / backend | run `53168181897`, job `164643933632` | **Pass**; PostgreSQL service, pip audit, compilation/OpenAPI, backend tests, and `alembic upgrade head && alembic downgrade base && alembic upgrade head` steps all passed |
 | Nuxt and Docker packaging / docker-compose | run `53168181841`, job `164643933431` | **Pass**; `docker compose up -d --build --wait` and backend/mobile/website HTTP response checks passed |
 
-The corresponding push runs `53168158945` (Platform checks) and `53168158332` (packaging) also completed successfully on the same implementation commit. GitHub log-blob downloads returned `EOF` in this sandbox, so raw CI logs could not be saved; the results above come from check annotations and job/step APIs, not inferred log claims. The follow-up commit contains only this report's CI/verdict update and does not change source or tests.
+The corresponding push runs `53168158945` (Platform checks) and `53168158332` (packaging) also completed successfully on the same implementation commit. GitHub log-blob downloads returned `EOF` in this sandbox, so raw CI logs could not be saved; the results above come from check annotations and job/step APIs, not inferred log claims. Subsequent commits contain only this report's updates and do not change source or tests.
 
 Standard Playwright browser installation could not complete locally because Debian package indexes were unreachable and the Playwright CDN download failed with `ECONNRESET`. E2E therefore used a temporary, uncommitted Pixel 7 config and Chromium `158.0.8127.0` from `@sparticuz/chromium`, with the required local library path. `playwright.local.config.ts` and `.arena/` evidence are not committed. The portable committed Playwright config remains unchanged; the successful CI frontend job used its normal browser installation.
 
@@ -184,7 +184,7 @@ No backend source, migration, provider gate, approved UI component, or existing 
 
 ## 8. Risks and Phase 02 prerequisites
 
-1. **Exact-head CI:** **pass** for implementation commit `acf73f0789e15892472bb9666bf1d5bff5aaf98d` in runs `53168181897` and `53168181841` (with successful push runs `53168158945` and `53168158332`). The 23 PostgreSQL-gated tests and PostgreSQL Alembic round trip ran in CI rather than being treated as local passes. The follow-up commit is report-only; final PR #30 checks remain the delivery evidence.
+1. **Exact-head CI:** **pass** for implementation commit `acf73f0789e15892472bb9666bf1d5bff5aaf98d` in runs `53168181897` and `53168181841` (with successful push runs `53168158945` and `53168158332`). CI supplied the PostgreSQL test URLs; the backend job and its PostgreSQL Alembic round-trip step passed rather than treating local skips as passes. Subsequent commits are report-only; final PR #30 checks remain the delivery evidence.
 2. **Independent owner review:** review the dependency overrides and the E2E timing change; do not merge into `main` under this phase's authorization.
 3. **Open PR decisions:** resolve conflicts in #2/#4/#14; choose design direction for #14/#15/#19/#24; handle #24's CTA test and #28's storage assertion/migration `0009`; treat #26 and #27 as one dependency chain; obtain explicit authorization before any #16 remote-input/detector work or the rewrite/demo surface in #4.
 4. **Release validation:** owner-supervised live Steam/FACEIT testing with real accounts, physical Android/iOS and native authentication/push testing, secure production secrets, HTTPS/proxy query-log redaction, backup/restore testing, and operational monitoring remain outstanding.
