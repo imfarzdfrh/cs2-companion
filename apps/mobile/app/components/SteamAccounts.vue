@@ -2,9 +2,10 @@
 import { UsersRound, Plus, ChevronDown, Check, Trash2 } from 'lucide-vue-next'
 import { avatarInitial } from '../utils/profile'
 type Account = { steamId: string; nickname: string; avatar: string }
-// Mirrors backend STEAM_ACCOUNTS_MAX_PER_SESSION (default 5). The server
-// enforces the bound in the OpenID callback; this only labels the list.
-const MAX_ACCOUNTS = 5
+// Server-enforced bound (STEAM_ACCOUNTS_MAX_PER_SESSION), reported by
+// GET /v1/accounts/steam as maxAccounts. The pre-load fallback only covers
+// the first paint before the list arrives; the server value always wins.
+const maxAccounts = ref(5)
 const store = useCompanion()
 const route = useRoute()
 const router = useRouter()
@@ -35,7 +36,12 @@ async function load() {
   pending.value = 'list'
   error.value = ''
   try {
-    const rows = await store.api<Account[]>('/v1/accounts/steam')
+    const result = await store.api<{ accounts: Account[]; maxAccounts?: number }>(
+      '/v1/accounts/steam'
+    )
+    const rows = Array.isArray(result?.accounts) ? result.accounts : []
+    if (typeof result?.maxAccounts === 'number' && result.maxAccounts > 0)
+      maxAccounts.value = result.maxAccounts
     if (identity === store.profile?.steamId && rows.some((row) => row.steamId === identity))
       accounts.value = rows
     else window.location.reload()
@@ -119,7 +125,7 @@ onMounted(() => {
       result === 'added'
         ? 'Steam account added'
         : result === 'limit'
-          ? `This session already remembers ${MAX_ACCOUNTS} accounts. Remove one before adding another.`
+          ? 'This session already remembers the maximum number of accounts. Remove one before adding another.'
           : 'That account was already saved — it is now active. To add a different one, choose another account on Steam.'
     )
     void router.replace('/profile')
@@ -156,7 +162,7 @@ watch(
       <p v-if="pending === 'list'" role="status">Loading accounts…</p>
       <template v-else>
         <p v-if="accounts.length" class="count">
-          {{ accounts.length }} of {{ MAX_ACCOUNTS }} accounts saved
+          {{ accounts.length }} of {{ maxAccounts }} accounts saved
         </p>
         <div v-for="row in accounts" :key="row.steamId" class="steam-row">
           <button

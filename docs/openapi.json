@@ -1056,6 +1056,7 @@
     "/v1/accounts/steam": {
       "get": {
         "summary": "Steam Accounts",
+        "description": "Remembered identities in collection order, plus the configured bound.\n\n``maxAccounts`` is the server-enforced limit for this deployment so the\nclient never hardcodes (and can never drift from) the bound that the\nadd callback actually applies. Rows whose user record no longer exists\nare omitted; the active identity is always present (see ``_accounts``).",
         "operationId": "steam_accounts_v1_accounts_steam_get",
         "responses": {
           "200": {

@@ -76,15 +76,14 @@ async function routeAccounts(page: Page, state: SwitchState) {
   await page.route(
     (url) => url.pathname === '/v1/accounts/steam',
     (route) =>
-      fulfillJson(
-        route,
-        200,
-        state.accounts.map((row) => ({
+      fulfillJson(route, 200, {
+        accounts: state.accounts.map((row) => ({
           steamId: row.steamId,
           nickname: row.nickname,
           avatar: row.avatar,
-        }))
-      )
+        })),
+        maxAccounts: 5,
+      })
   )
   await page.route(
     (url) => url.pathname === '/v1/accounts/steam/add',
@@ -380,4 +379,52 @@ test('an expired session after switching clears the new identity to Welcome', as
   await expect(page).toHaveURL(/\/welcome/)
   await expect(page.getByText('Bob Second')).toHaveCount(0)
   await expect(page.getByText('AWP | Bob Asiimov')).toHaveCount(0)
+})
+
+test('returning with account=limit explains the bound and opens the saved list', async ({
+  page,
+}) => {
+  const state: SwitchState = {
+    current: ALICE,
+    accounts: [ALICE, BOB],
+    expired: false,
+    removed: [],
+    switches: [],
+  }
+  await routeAccounts(page, state)
+  await page.goto('/profile?account=limit')
+  await expect(page.getByText(/maximum number of accounts/)).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Switch account' })).toHaveAttribute(
+    'aria-expanded',
+    'true'
+  )
+  await expect(page.getByRole('button', { name: /Bob Second.*Switch/ })).toBeVisible()
+  await expect(page.getByText('2 of 5 accounts saved')).toBeVisible()
+  // The outcome query is cleaned from the URL after handling.
+  await expect(page).toHaveURL(/\/profile$/)
+})
+
+test('a logout answered 409 (session consumed by another tab) clears deterministically', async ({
+  page,
+}) => {
+  const state: SwitchState = {
+    current: ALICE,
+    accounts: [ALICE, BOB],
+    expired: false,
+    removed: [],
+    switches: [],
+  }
+  await routeAccounts(page, state)
+  await page.route('**/v1/auth/logout', (route) =>
+    fulfillJson(route, 409, { detail: 'Session changed' })
+  )
+  await page.goto('/profile')
+  await expect(page.locator('.profile-card h2')).toHaveText('Alice Prime')
+  await page.getByRole('button', { name: 'Sign out' }).click()
+  await expect(page).toHaveURL(/\/welcome/)
+  await expect(page.locator('.profile-card h2')).toHaveCount(0)
+  await expect(page.getByText('Alice Prime')).toHaveCount(0)
+  // 409 is a known outcome — never the "unconfirmed" uncertainty notice.
+  await expect(page.getByText(/Sign-out status unconfirmed/)).toHaveCount(0)
+  await expect(page.getByText(/Session changed in another tab/)).toBeVisible()
 })

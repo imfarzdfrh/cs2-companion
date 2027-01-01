@@ -442,7 +442,7 @@ test('Profile switches verified accounts and starts an additional Steam login', 
   const other = profile({ id: 2, steamId: '76561198000000022', nickname: 'Second', csrf: 'second' })
   let current = profile()
   await routeSession(page, { me: () => current, refresh: () => ({ status: 200, body: current }) })
-  await page.route('**/v1/accounts/steam', route => fulfillJson(route, 200, [profile(), other]))
+  await page.route('**/v1/accounts/steam', route => fulfillJson(route, 200, { accounts: [profile(), other], maxAccounts: 5 }))
   await page.route('**/v1/accounts/steam/*/switch', route => {
     expect(route.request().method()).toBe('POST')
     expect(route.request().headers()['x-csrf-token']).toBe(current.csrf)

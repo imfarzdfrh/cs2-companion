@@ -41,13 +41,18 @@ def clean_name(value):
 
 
 def clean_avatar(value):
-    """Return an http(s) avatar URL within the storage bound, else an empty string."""
+    """Return an https avatar URL within the storage bound, else an empty string.
+
+    HTTPS-only: stored avatars are rendered as <img> sources on secure
+    pages, and Steam's avatarfull URLs are https. An http value would be
+    blocked as mixed content there and must never downgrade a secure page.
+    """
     if not isinstance(value, str):
         return ""
     url = value.strip()
     if not url or len(url) > MAX_AVATAR_LENGTH:
         return ""
-    if not url.startswith(("https://", "http://")):
+    if not url.startswith("https://"):
         return ""
     return url
 

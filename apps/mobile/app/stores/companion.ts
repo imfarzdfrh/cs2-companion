@@ -501,6 +501,20 @@ export const useCompanion = defineStore('companion', () => {
         // Session was already invalid server-side; handleUnauthorized cleared it.
         return
       }
+      if (error instanceof ApiError && error.status === 409) {
+        // Deterministic outcome, not an unknown one: another tab already
+        // consumed (revoked or rotated) this exact session, so the cookie
+        // this tab holds is dead. Clear like a confirmed sign-out and tell
+        // other tabs instead of claiming the response was unavailable.
+        notifySessionChange()
+        clearLocalSessionData()
+        authStatus.value = 'anonymous'
+        authError.value = ''
+        sessionChecked.value = true
+        message('Session changed in another tab. Please sign in again.')
+        void navigateTo('/welcome', { replace: true })
+        return
+      }
       if (error instanceof ApiError && error.status === 403) {
         // Known outcome: a 403 is a definitive pre-revocation rejection,
         // so the session is known to still be active. No uncertainty.

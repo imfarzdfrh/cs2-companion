@@ -425,11 +425,27 @@ def _issue_session(db, response, user, accounts, expires):
 
 @app.get("/v1/accounts/steam")
 def steam_accounts(request: Request, user: User = Depends(current_user), db: DBSession = Depends(db_session)):
+    """Remembered identities in collection order, plus the configured bound.
+
+    ``maxAccounts`` is the server-enforced limit for this deployment so the
+    client never hardcodes (and can never drift from) the bound that the
+    add callback actually applies. Rows whose user record no longer exists
+    are omitted; the active identity is always present (see ``_accounts``).
+    """
     ids = _accounts(request.state.session, user)
-    return [
-        {"steamId": row.steam_id, "nickname": row.nickname, "avatar": row.avatar}
-        for row in db.scalars(select(User).where(User.steam_id.in_(ids)).order_by(User.id))
-    ]
+    rows = {
+        row.steam_id: row
+        for row in db.scalars(select(User).where(User.steam_id.in_(ids)))
+    } if ids else {}
+    return {
+        "accounts": [
+            {"steamId": rows[steam_id].steam_id, "nickname": rows[steam_id].nickname,
+             "avatar": rows[steam_id].avatar}
+            for steam_id in ids
+            if steam_id in rows
+        ],
+        "maxAccounts": settings.steam_accounts_max_per_session,
+    }
 
 
 @app.post("/v1/accounts/steam/{steam_id}/switch")

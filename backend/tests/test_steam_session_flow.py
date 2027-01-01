@@ -543,7 +543,9 @@ def test_explicit_add_switch_and_logout(api, monkeypatch):
         profile = client.get("/v1/me").json()
         assert profile["steamId"] == STEAM_B
         headers = {"x-csrf-token": profile["csrf"]}
-    assert [a["steamId"] for a in client.get(path).json()] == [STEAM_A, STEAM_B]
+    listed = client.get(path).json()
+    assert [a["steamId"] for a in listed["accounts"]] == [STEAM_A, STEAM_B]
+    assert listed["maxAccounts"] == 5
     assert client.post(switch).status_code == 403
     assert client.post(switch, headers=headers).status_code == 200
     assert client.post(switch, headers=headers).status_code == 403
@@ -587,7 +589,7 @@ def _csrf(client):
 
 
 def _account_ids(client):
-    return [row["steamId"] for row in client.get(ACCOUNTS_PATH).json()]
+    return [row["steamId"] for row in client.get(ACCOUNTS_PATH).json()["accounts"]]
 
 
 def test_account_limit_refuses_new_identity_but_keeps_existing_session(
@@ -603,6 +605,8 @@ def test_account_limit_refuses_new_identity_but_keeps_existing_session(
     with factory() as db:
         expires_before = db.get(Session, digest(token_before)).expires
 
+    # The reported bound follows configuration, never a client constant.
+    assert client.get(ACCOUNTS_PATH).json()["maxAccounts"] == 2
     refused = _add_account(client, STEAM_C)
     assert refused.status_code == 307
     target = urlparse(refused.headers["location"])
