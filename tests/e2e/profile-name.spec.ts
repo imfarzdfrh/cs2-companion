@@ -437,3 +437,31 @@ test('a refresh response for a different Steam account never replaces the identi
   await expect(page.locator('.profile-card h2')).toHaveText('Account One')
   await expect(page.getByText('Wrong Account')).toHaveCount(0)
 })
+
+test('Profile switches verified accounts and starts an additional Steam login', async ({ page }) => {
+  const other = profile({ id: 2, steamId: '76561198000000022', nickname: 'Second', csrf: 'second' })
+  let current = profile()
+  await routeSession(page, { me: () => current, refresh: () => ({ status: 200, body: current }) })
+  await page.route('**/v1/accounts/steam', route => fulfillJson(route, 200, [profile(), other]))
+  await page.route('**/v1/accounts/steam/*/switch', route => {
+    expect(route.request().method()).toBe('POST')
+    expect(route.request().headers()['x-csrf-token']).toBe(current.csrf)
+    current = other
+    return fulfillJson(route, 200, { ok: true })
+  })
+  await page.route('**/v1/accounts/steam/add', route => {
+    expect(route.request().headers()['x-csrf-token']).toBe(other.csrf)
+    return fulfillJson(route, 200, { url: 'https://steamcommunity.com/openid/login' })
+  })
+  await page.route('https://steamcommunity.com/**', route => route.fulfill({ body: 'Steam' }))
+  await page.goto('/profile')
+  const toggle = page.getByRole('button', { name: 'Switch account' })
+  await toggle.click()
+  await expect(page.getByRole('button', { name: /m0NESY.*Active/ })).toBeDisabled()
+  await page.getByRole('button', { name: /Second.*Switch/ }).click()
+  await expect(page.locator('.identity h2')).toHaveText('Second')
+  await expect(page.locator('.identity')).not.toContainText('m0NESY')
+  await toggle.click()
+  await page.getByRole('button', { name: 'Add Steam account' }).click()
+  await expect(page).toHaveURL('https://steamcommunity.com/openid/login')
+})

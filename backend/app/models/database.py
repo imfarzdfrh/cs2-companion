@@ -46,6 +46,7 @@ class User(Base):
 
 
 class Session(Base):
+    steam_accounts: Mapped[list[str] | None] = mapped_column(JSON, nullable=True)
     __tablename__ = "sessions"
     token_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
     user_id: Mapped[int] = mapped_column(
@@ -56,6 +57,7 @@ class Session(Base):
 
 
 class LoginState(Base):
+    add_to_session: Mapped[str | None] = mapped_column(String(64), nullable=True)
     __tablename__ = "login_states"
     token_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
     expires: Mapped[datetime] = mapped_column(DateTime(timezone=True))

@@ -521,3 +521,40 @@ def test_user_owned_records_are_isolated_between_sessions(api):
             == 404
         )
         assert client_a.get("/v1/notifications").json()[0]["read"] is False
+
+
+def test_explicit_add_switch_and_logout(api, monkeypatch):
+    client, factory = api
+    _patch_openid_transport(monkeypatch, _valid_transport_handler)
+    _callback(client, _openid_params(_start_login(client)[0]))
+    path = "/v1/accounts/steam"
+    first = client.cookies["cs2_session"]
+    headers = {"x-csrf-token": client.get("/v1/me").json()["csrf"]}
+    with factory() as db:
+        expires = db.get(Session, digest(first)).expires
+    assert client.post(path + "/add").status_code == 403
+    switch = f"{path}/{STEAM_A}/switch"
+    assert client.post(f"{path}/{STEAM_B}/switch", headers=headers).status_code == 404
+    for _ in range(2):
+        result = client.post(path + "/add", headers=headers)
+        assert result.json()["url"].startswith(ENDPOINT)
+        state = client.cookies["cs2_login"]
+        assert _callback(client, _openid_params(state, STEAM_B)).status_code == 307
+        profile = client.get("/v1/me").json()
+        assert profile["steamId"] == STEAM_B
+        headers = {"x-csrf-token": profile["csrf"]}
+    assert [a["steamId"] for a in client.get(path).json()] == [STEAM_A, STEAM_B]
+    assert client.post(switch).status_code == 403
+    assert client.post(switch, headers=headers).status_code == 200
+    assert client.post(switch, headers=headers).status_code == 403
+    profile = client.get("/v1/me").json()
+    assert profile["steamId"] == STEAM_A
+    with factory() as db:
+        assert db.get(Session, digest(first)) is None
+        assert db.get(Session, digest(client.cookies["cs2_session"])).expires == expires
+    headers = {"x-csrf-token": profile["csrf"]}
+    client.post(path + "/add", headers=headers)
+    state = client.cookies["cs2_login"]
+    assert client.post("/v1/auth/logout", headers=headers).status_code == 200
+    assert _login_url_reason(_callback(client, _openid_params(state, STEAM_B))) == "expired"
+    assert client.get(path).status_code == 401
