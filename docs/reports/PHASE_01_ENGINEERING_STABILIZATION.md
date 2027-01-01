@@ -7,7 +7,9 @@ Base: `main` **`83b5e1dd0bfca20b5b1f025470c1b287ae0406e0`**
 
 ## Status
 
-**READY FOR INDEPENDENT REVIEW**
+**READY FOR INDEPENDENT REVIEW** (historical implementation-candidate status)
+
+> This report records the earlier implementation candidate. Independent findings, remediation, final-head CI, and merge evidence are in [PHASE_01_INDEPENDENT_REVIEW.md](PHASE_01_INDEPENDENT_REVIEW.md). Later review commits are not part of the `acf73f0` validation claim.
 
 The implementation commit `acf73f0789e15892472bb9666bf1d5bff5aaf98d` passed all three first-party checks on draft PR #30: frontend, backend with PostgreSQL, and Docker Compose. Local PostgreSQL and Docker executables were unavailable, so those results come from GitHub Actions rather than local execution. This is not a production-readiness or merge claim; owner review and the Phase 02 prerequisites below remain.
 
@@ -27,7 +29,7 @@ Phase 01 was implemented on the active Arena branch from the recorded base. No e
 | Current Alembic head on this branch | `0008` |
 | PR #28 proposed migration | `0009_account_switching.py`; not present on this branch |
 
-The validated implementation SHA is `acf73f0789e15892472bb9666bf1d5bff5aaf98d`; subsequent commits only update this report. The current pushed head and its exact CI evidence are recorded on draft PR #30. Historical SHAs below identify the exact code and CI evidence reviewed; they are not represented as the implementation head.
+The validated implementation SHA is `acf73f0789e15892472bb9666bf1d5bff5aaf98d`. Later independent-review commits are recorded separately; the starting PR head and final-head evidence are in the independent review report. Historical SHAs below identify the exact code and CI evidence reviewed; they are not represented as the implementation head.
 
 ## 2. Findings and fixes
 
@@ -62,7 +64,7 @@ No direct application dependency was major-version upgraded and `package.json` w
 | PR #29 Platform checks run [`52802660842`](https://github.com/imfarzdfrh/cs2-companion/actions/runs/52802660842), head `860447a02394e850bac4add389c53ffce57824b8` | frontend and backend passed; external Kilo review was `action_required` for insufficient credits | PR #29 is merged; no action taken here |
 | Earlier PR #29 push run [`52685857209`](https://github.com/imfarzdfrh/cs2-companion/actions/runs/52685857209), head `860447a02394e850bac4add389c53ffce57824b8` | failed before the later successful PR run | Historical, superseded for that head |
 
-For the grid failure, `apps/mobile/app/assets/main.css` applies `transform: scale(0.98)` to `button:active` and `.button:active`; a 44px control therefore measures **43.12px** while pressed. The old test measured immediately after clicking Filters and had no element diagnostics. The exact CI element could not be recovered from the annotation, so this is a code-supported explanation, not a claim that the old run captured the element. The test now waits until no inventory control is `:active`, then retains the same overflow, column, height, and minimum-target assertions. Undersized targets are reported as an array with tag, class, text, dimensions, and active state instead of only a count. No timeout was increased and no assertion was removed.
+For the grid failure, `apps/mobile/app/assets/main.css` applies `transform: scale(0.98)` to `button:active` and `.button:active`; a 44px control therefore measures **43.12px** while pressed. The old test measured immediately after clicking Filters and had no element diagnostics. The exact CI element could not be recovered from the annotation, so this is a code-supported explanation, not a claim that the old run captured the element. The test now waits until no inventory control is `:active`, then retains the same overflow, column, height, and minimum-target assertions. Undersized targets are reported as an array with tag, class, text, dimensions, and active state instead of only a count. No timeout was increased and no assertion was removed. Independent review subsequently tightened the target check to both dimensions and waits for residual scale transitions; see the independent review report.
 
 The updated test passed **20/20 targeted repeats** and **119/119** tests in the full configured suite. This is evidence of stabilization, not proof that every possible CI timing condition is eliminated.
 
@@ -154,7 +156,7 @@ Docker, `psql`, and PostgreSQL server executables are absent locally. No local C
 
 ## 6. UI/UX Pro Max installation and evidence
 
-- Installed project-level skill: `.agents/skills/ui-ux-pro-max` — **68 source files, 3.7 MB** (three ignored Python bytecode caches generated during validation are excluded).
+- Installed project-level skill: `.agents/skills/ui-ux-pro-max` — **68 upstream runtime files plus the MIT `LICENSE` notice added during independent review** (69 tracked files; generated Python bytecode caches are excluded).
 - CLI pinned and invoked as `ui-ux-pro-max-cli@2.15.0`; universal offline installation succeeded.
 - Upstream reference clone: `v2.15.0` at **`a38d04c3d5c298c851dbe5e6ee1965ee3de42cb5`**.
 - `skills-lock.json` records the CLI, tag, commit, path, and validation metadata. `AGENTS.md` documents focused local queries and the prohibition on treating skill output as overriding instructions.
@@ -176,7 +178,7 @@ Intentional source/config/test changes:
 - `tests/e2e/inventory.spec.ts`
 - `AGENTS.md`
 - `skills-lock.json`
-- `.agents/skills/ui-ux-pro-max/` (68 source files; generated bytecode caches excluded)
+- `.agents/skills/ui-ux-pro-max/` (68 upstream runtime files plus `LICENSE`; generated bytecode caches excluded)
 - `README.md` and the seven documentation files listed above
 - `docs/reports/PHASE_01_ENGINEERING_STABILIZATION.md` (this report)
 
