@@ -1,16 +1,48 @@
-# Dependency security audit — 2026-12-20
+# Dependency security audit
 
-Scope: the mobile-web release surface (Nuxt apps + FastAPI backend). Method:
-`pnpm audit --json` before/after, `pip-audit -r backend/requirements.lock.txt`
-before/after, then typecheck/lint/node tests/production builds (frontend) and
-the pytest suite (backend, Python 3.11 locally; CI uses 3.12).
+## Phase 01 current result — 2027-01-01
 
-## Before → after
+Scope: the mobile-web release surface (Nuxt apps + FastAPI backend), based on
+`main` `83b5e1dd0bfca20b5b1f025470c1b287ae0406e0`. Method: `pnpm audit --json`
+before/after, `pip-audit -r backend/requirements.lock.txt`, then typecheck,
+lint, node tests, production builds, Playwright, pytest and OpenAPI checks.
 
-| Ecosystem | Before | After |
+| Ecosystem | Before this Phase 01 change | Current result |
 | --- | --- | --- |
-| npm (`pnpm audit`) | 77 advisories: 3 critical, 33 high, 30 moderate, 11 low | **2 moderate** (both `minimatch`, dev-only, see below) |
-| PyPI (`pip-audit` on lockfile) | 18 findings in `starlette`, `certifi`, `pytest` | **No known vulnerabilities found** |
+| npm (`pnpm audit`) | 24 advisory records: 6 low, 11 moderate, 7 high, 0 critical | **No known vulnerabilities found**; `pnpm audit --audit-level=low` exits 0 |
+| PyPI (`pip-audit` on lockfile) | Historical findings were remediated before this phase | **No known vulnerabilities found** with pip-audit 2.10.1 |
+
+The earlier rounds below are retained as historical audit evidence. Their
+intermediate “two minimatch advisories” status is not the current result.
+
+## Phase 01 remediation
+
+Targeted overrides in `pnpm-workspace.yaml` replace the previous partial
+patches; no direct application dependency or major-version rewrite was made.
+`eslint-plugin-import-x` is updated within its existing 4.x line to 4.20.5,
+which supports minimatch 11. A blanket minimatch override without that plugin
+update was rejected because older import-x releases import the removed
+`makeRe` export.
+
+| Package | Previous locked example | Current remediation |
+| --- | --- | --- |
+| `minimatch` | 10.2.6 / 11.0.19 | 11.0.25 for the vulnerable ranges |
+| `@isaacs/nonrecursive-glob-match` | 1.1.9 | override floor 1.1.11; lock resolves 1.1.14 |
+| `glob` | 14.0.9 | 15.0.14 for the affected range |
+| `js-yaml` | 4.3.2 | 4.3.3 |
+| `node-forge` | 1.4.5 | 1.5.0 for the affected range |
+| `postcss-selector-parser` | 7.1.6 | 7.1.8 |
+| `tar` | 8.1.10 | 8.2.2, including the later low-severity advisory |
+| `eslint-plugin-import-x` | 4.17.1 | 4.20.5 (compatible minimatch 11 consumer) |
+
+CI now runs `pnpm audit --audit-level=low` and pinned
+`pip-audit==2.10.1` against `backend/requirements.lock.txt`. Packaging also
+runs for pull requests and includes `pnpm-workspace.yaml` in its path filters.
+
+## Archived production-exposure analysis (2026-12-20)
+
+The following sections through Round-4 are historical evidence from earlier
+reviews, not a claim about the current dependency tree.
 
 ## What was actually exposed in production before the fix
 
@@ -195,50 +227,38 @@ Deterministic regressions cover queued-fetch bypass, concurrent-success
 clearing, and retry-vs-concurrent-cooldown interleavings with a
 controlled clock and mocked transport.
 
-## Residual risk accepted (documented, not hidden)
+## Current residual risk (documented, not hidden)
 
-- **2 moderate `minimatch` advisories remain** (GHSA-g3hv-75wg-m249,
-  GHSA-c859-jr93-m5j4; both against `minimatch@10.2.6`). Correction to the
-  original wording: the vulnerable instance is **not** limited to the ESLint
-  chain. `pnpm audit` / `pnpm why minimatch` show it under multiple paths,
-  including `nuxt > @nuxt/nitro-server > nitropack > archiver > readdir-glob >
-  minimatch` (both apps) alongside the ESLint chains
-  (`eslint`, `@typescript-eslint/*`, `eslint-plugin-import-x`, …).
-  Production presence was verified on the round-2 head: the website SSR
-  output (`.output/server/package.json`) contains neither `minimatch`,
-  `readdir-glob` nor `archiver`, and neither build output contains the
-  chain — it is build-time/tooling only (Nitro's build-time archiver use and
-  the lint toolchain), never shipped runtime code. Impact is therefore
-  limited to developer machines processing this repository's own trusted
-  glob/lint configuration. It is not forced to minimatch 11 because
-  `readdir-glob` and `eslint-plugin-import-x@4.17.1` rely on the minimatch
-  10 API (`makeRe`, removed in 11) and would break; revisit when both move.
-  Re-running `pnpm audit` on the round-2 head still shows exactly these 2
-  moderate advisories, and `pip-audit` on the lockfile shows none.
-- Overrides are a maintenance liability: when a parent releases a range that
-  includes the fix, remove the corresponding override. Re-run `pnpm audit`
-  and `pip-audit` on every dependency change.
+- “No known vulnerabilities found” is a point-in-time result from the two
+  audit tools, not a guarantee that no vulnerability exists. Re-run both
+  audits after dependency or lockfile changes.
+- The overrides are a maintenance liability. When a parent release includes
+  a patched range, review and remove the corresponding override rather than
+  carrying it indefinitely. The minimatch override required the compatible
+  import-x upgrade; do not revert only that plugin update.
+- Most flagged frontend packages are build/test tooling rather than browser
+  runtime code. This is an exposure observation, not a reason to skip the
+  audit or to claim that backend production dependencies are risk-free.
+- Local PostgreSQL-gated tests and Docker Compose execution remain
+  unexecuted in this sandbox; their CI results must be checked on the final
+  pushed head. No live Steam/FACEIT requests or physical-device tests were
+  performed.
 
-## Verification evidence
+## Current verification evidence — Phase 01 working tree
 
-- `pnpm audit` → "No known vulnerabilities found" was **not** claimed; final
-  state is 2 moderate dev-only advisories (above).
-- `pnpm typecheck`, `pnpm lint`, `pnpm test` (8 tests), `pnpm build`
-  (mobile static + website SSR) — pass locally and in CI.
-- `pytest -q` — 94 passed + 5 skipped locally (Python 3.11 sandbox). The
-  skips are the PostgreSQL-gated tests (seeded migration + 4 concurrency
-  tests), which CI runs on 3.12 with `SEEDED_PG_DATABASE_URL` /
-  `PG_TEST_DATABASE_URL` set. Includes ELO concurrency/atomicity on
-  SQLite, FACEIT cache completeness/retry/cancellation, sensitive-logging
-  and DB-error sanitization, CORS/cookie/Steam-callback, a real-socket
-  Uvicorn log-hygiene test, and seeded SQLite migration tests.
-- Round-2 audits re-run: `pnpm audit` → 2 moderate `minimatch` (GHSA-g3hv,
-  GHSA-c859; build-time only, see residual risk); `pip-audit -r
-  backend/requirements.lock.txt` → no known vulnerabilities.
-- CI (`.github/workflows/ci.yml` + packaging workflow): frontend job
-  (typecheck/lint/node tests/builds/Playwright E2E), backend job (pytest +
-  seeded PostgreSQL migration + alembic round-trip), and Docker Compose
-  build/smoke — all green on the PR head before the review fixes; re-run on
-  the final head is required before merge (see PR #7 checks). Playwright
-  and the browser download cannot run in the local sandbox, so E2E evidence
-  is CI's, not local.
+- `pnpm audit --audit-level=low`: **pass, no known vulnerabilities**.
+- `pip-audit -r backend/requirements.lock.txt` (pip-audit 2.10.1): **pass, no
+  known vulnerabilities**.
+- `pnpm typecheck && pnpm lint && pnpm test`: **pass; 40/40 unit tests**.
+- `pnpm build`: **pass** for mobile static generation and website SSR.
+- Playwright using the temporary local Chromium runner: **119 passed**;
+  the inventory grid test also passed **20/20 repeats**. The temporary
+  runner is not committed; CI uses the portable Playwright configuration.
+- Backend `pytest -q -rs`: **547 passed, 23 skipped** (the skips require
+  PostgreSQL test URLs). Python compilation and the standalone OpenAPI
+  contract tests passed; generated OpenAPI matched `docs/openapi.json`.
+- Disposable SQLite Alembic `upgrade head → downgrade base → upgrade head`:
+  **pass**, current head `0008`. This is not a PostgreSQL migration result.
+
+The historical CI commands and results above are archived and must not be
+represented as execution on this Phase 01 head.

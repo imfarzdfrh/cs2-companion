@@ -57,9 +57,11 @@ pnpm typecheck
 pnpm lint
 pnpm test
 pnpm build
+pnpm audit --audit-level=low
 cd backend
 source .venv/bin/activate
 pytest -q
+pip-audit -r requirements.lock.txt
 ```
 
 Browser tests (require supported browser tooling):
@@ -80,6 +82,9 @@ pnpm exec playwright test
 - [Architecture and notifications](docs/ARCHITECTURE.md)
 - [Verification and known limitations](docs/VERIFICATION.md)
 - [Dependency security audit](docs/SECURITY_AUDIT.md)
+- [Phase 01 engineering stabilization report](docs/reports/PHASE_01_ENGINEERING_STABILIZATION.md)
+- [Agent and skill guide](AGENTS.md)
+- [UI/UX Pro Max pin](skills-lock.json)
 - [چک‌لیست انتشار وب موبایل](docs/MOBILE_WEB_RELEASE_CHECKLIST_FA.md)
 - [بررسی امکانات آینده](docs/FEATURE_PLANNING_FA.md)
 

@@ -9,6 +9,18 @@ on:
       - 'compose.yaml'
       - 'deployment/**'
       - 'pnpm-lock.yaml'
+      - 'pnpm-workspace.yaml'
+      - '.github/workflows/packaging.yml'
+  pull_request:
+    paths:
+      - 'apps/**'
+      - 'backend/**'
+      - 'packages/**'
+      - 'Dockerfile'
+      - 'compose.yaml'
+      - 'deployment/**'
+      - 'pnpm-lock.yaml'
+      - 'pnpm-workspace.yaml'
       - '.github/workflows/packaging.yml'
   workflow_dispatch:
 permissions:

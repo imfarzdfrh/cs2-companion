@@ -439,6 +439,14 @@ test('the grid fits every width in both themes and keeps two columns on phones',
   await page.getByRole('button', { name: /^Filters/ }).click()
   for (const [width, columns] of [[320, 2], [360, 2], [390, 2], [430, 2], [1280, 3]] as const) {
     await page.setViewportSize({ width, height: 844 })
+    // The global pressed-state transform temporarily scales a 44px control to
+    // 43.12px. Wait for the click's transient :active state to finish before
+    // measuring the resting touch targets; do not hide a persistent failure.
+    await page.waitForFunction(() =>
+      [...document.querySelectorAll('.inventory button, .inventory a, .inventory select')].every(
+        (element) => !element.matches(':active')
+      )
+    )
     const layout = await page.evaluate(() => ({
       overflow: document.documentElement.scrollWidth - window.innerWidth,
       columns: getComputedStyle(document.querySelector('.inventory-grid')!).gridTemplateColumns.split(' ').length,
@@ -451,11 +459,22 @@ test('the grid fits every width in both themes and keeps two columns on phones',
           .filter((height) => height > 0)
         return values.length ? Math.max(...values) - Math.min(...values) : 0
       })(),
-      small: [...document.querySelectorAll('.inventory button, .inventory a, .inventory select')]
-        .map((element) => element.getBoundingClientRect())
-        .filter((box) => box.width > 0 && box.height < 44).length,
+      smallTargets: [...document.querySelectorAll('.inventory button, .inventory a, .inventory select')]
+        .map((element) => {
+          const box = element.getBoundingClientRect()
+          return {
+            tag: element.tagName.toLowerCase(),
+            className: element.className,
+            text: (element.textContent || '').trim().slice(0, 80),
+            width: box.width,
+            height: box.height,
+            active: element.matches(':active'),
+          }
+        })
+        .filter((target) => target.width > 0 && target.height < 44),
     }))
-    expect(layout).toMatchObject({ overflow: 0, columns, small: 0 })
+    expect(layout).toMatchObject({ overflow: 0, columns })
+    expect(layout.smallTargets, JSON.stringify(layout.smallTargets)).toEqual([])
     expect(layout.heights).toBeLessThanOrEqual(1)
     await page.screenshot({ path: `artifacts/inventory-${width}.png`, animations: 'disabled' })
   }

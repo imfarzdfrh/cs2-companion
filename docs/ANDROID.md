@@ -34,3 +34,9 @@ Expected output after a successful local build: `app/build/outputs/apk/debug/app
 - Native Steam login: deliberately disabled in the UI. A system-browser callback cannot simply reuse its cookies in the Capacitor WebView. Implement and test an HTTPS-associated-link/one-use PKCE exchange and secure native credential storage before enabling it.
 - Native push: not configured. FCM setup, token registration, dispatch and delivery receipts are still required.
 - iOS: preparation only. Add `@capacitor/ios`, run `cap add ios` on an appropriate environment, and validate using macOS/Xcode. No iOS build was performed.
+
+## Phase 01 verification — 2027-01-01
+
+- The current Phase 01 run did **not** execute Gradle, an Android emulator, a physical device, or release signing. The historical CI links above are not evidence for the current head.
+- Current frontend typecheck, production build, and the 119-test mobile-web Playwright run passed; these verify the Nuxt web surface, not native WebView authentication or device behavior.
+- Before any native release, rebuild `assembleDebug` from this head with a reachable HTTPS `NUXT_PUBLIC_API_BASE`, then perform owner-supervised device/emulator validation and signing. No public APK is claimed.

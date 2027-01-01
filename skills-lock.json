@@ -1,0 +1,22 @@
+{
+  "skill": "ui-ux-pro-max",
+  "version": "2.15.0",
+  "installedAt": "2027-01-01",
+  "path": ".agents/skills/ui-ux-pro-max",
+  "installation": {
+    "cli": "ui-ux-pro-max-cli@2.15.0",
+    "mode": "universal",
+    "offline": true
+  },
+  "upstream": {
+    "repository": "https://github.com/nextlevelbuilder/ui-ux-pro-max-skill",
+    "tag": "v2.15.0",
+    "commit": "a38d04c3d5c298c851dbe5e6ee1965ee3de42cb5"
+  },
+  "validation": {
+    "command": "python .agents/skills/ui-ux-pro-max/scripts/validate_data.py",
+    "result": "passed",
+    "domains": 12,
+    "stacks": 22
+  }
+}

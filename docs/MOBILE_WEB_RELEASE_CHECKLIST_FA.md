@@ -97,12 +97,12 @@ www.example.com {
 
 ```bash
 docker compose exec backend alembic current
-# باید نشان دهد: 0002 (head)
+# باید نشان دهد: 0008 (head)
 ```
 
 - [ ] قبل از اولین انتشار این نسخه از branch جدید، بکاپ بگیرید (بخش ۴)؛
-  migration ‏0002 ستون‌های جدید اضافه می‌کند و برگشت‌پذیر است، ولی بکاپ
-  ارزان‌تر از پشیمانی است.
+  migrations ‏0002 تا 0008 schema را تغییر می‌دهند و برخی downgrade‌ها
+  metadata را حذف می‌کنند؛ بکاپ مطمئن از پشیمانی ارزان‌تر است.
 
 ## ۴) پشتیبان‌گیری (بکاپ) — حیاتی‌ترین بخش داده
 
@@ -207,5 +207,15 @@ curl -fsI https://www.example.com/ | head -1
 - Push notification و پذیرش خودکار مسابقه (capability آن صریحاً
   `unsupported` گزارش می‌شود؛ هیچ داده ساختگی نمایش داده نمی‌شود).
 
+## وضعیت Phase 01 (۲۰۲۷-۰۱-۰۱)
+
+- head فعلی Alembic در این branch **0008** است؛ migration پیشنهادی PR #28
+  یعنی 0009 در این branch نیست.
+- تست‌های محلی Frontend و SQLite migration اجرا شدند، اما PostgreSQL و
+  Docker Compose در sandbox اجرا نشدند. نتیجه CI روی HEAD نهایی لازم است.
+- providerهای خارجی و detector/market gates غیرفعال باقی مانده‌اند؛ هیچ
+  درخواست زنده Steam/FACEIT یا انتشار production انجام نشده است.
+
 مرتبط: `docs/SECURITY_AUDIT.md` (وضعیت وابستگی‌ها)، `docs/SETUP.md`
-(آماده‌سازی تولید)، `docs/MOBILE_TESTING.md` (تست روی گوشی در شبکه محلی).
+(آماده‌سازی تولید)، `docs/MOBILE_TESTING.md` (تست روی گوشی در شبکه محلی)،
+`docs/reports/PHASE_01_ENGINEERING_STABILIZATION.md`.
