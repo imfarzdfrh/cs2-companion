@@ -304,3 +304,12 @@ configuration, two-real-account switch/isolation checks, inventory
 checks, troubleshooting): `docs/PHASE02_UBUNTU_TESTING_FA.md`. Secrets
 belong only in the owner’s local `backend/.env`; never paste them into
 chat or commits.
+
+## 10. Review addendum
+
+An independent adversarial review (`docs/reports/PHASE_02_INDEPENDENT_REVIEW.md`,
+fix commit `b65bf57…`) supersedes three details above: the accounts list
+is now `{accounts, maxAccounts}` in collection order with the bound
+reported by the server (the §8 frontend-label residual is fixed);
+logout `409` is handled deterministically; stored avatars are
+https-only. Test counts became 556 backend / 127 Playwright.
