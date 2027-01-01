@@ -8,8 +8,7 @@ import {
   Smartphone,
   ArrowRight,
 } from 'lucide-vue-next'
-const config = useRuntimeConfig(),
-  light = ref(false)
+const config = useRuntimeConfig()
 useSeoMeta({
   title: 'CS2 Companion — Your next level starts here',
   description:
@@ -23,7 +22,11 @@ const features = [
     title: 'Every match.\nA little better.',
     copy: 'Connect your public FACEIT account, inspect lifetime statistics and build an ELO history from recorded snapshots.',
     icon: ChartNoAxesCombined,
-    image: '/art/map.svg',
+    image: '/art/stats-mirage.webp',
+    alt: 'Mirage bombsite in Counter-Strike 2, showing the crates and archway at A site',
+    media: 'map',
+    width: 1000,
+    height: 563,
     to: '/stats',
   },
   {
@@ -33,7 +36,11 @@ const features = [
     title: 'Style that\nstands apart.',
     copy: 'See the CS2 items in your public Steam inventory, with search and filters. Live pricing and trading are not enabled.',
     icon: Box,
-    image: '/art/sniper.svg',
+    image: '/art/awp-lightning-strike.webp',
+    alt: 'AWP sniper rifle with the purple Lightning Strike finish',
+    media: 'weapon',
+    width: 512,
+    height: 384,
     to: '/inventory',
   },
   {
@@ -43,7 +50,11 @@ const features = [
     title: 'Closer to\nyour next match.',
     copy: 'Read configured FACEIT status updates in the app. Remote match acceptance and Android push are not available.',
     icon: Target,
-    image: '/art/operative.svg',
+    image: '/art/companion.webp',
+    alt: 'Tactical operative in a dim corridor, lit by warm amber light',
+    media: 'character',
+    width: 1000,
+    height: 1333,
     to: '/companion',
   },
 ]
@@ -83,9 +94,8 @@ const faqs = [
           your game.
         </p>
         <div class="hero-actions">
-          <NuxtLink to="/download" class="button primary"
-            >Get the app <ArrowUpRight :size="18" /></NuxtLink
-          ><a href="#features" class="button ghost">Explore features <ArrowRight :size="17" /></a>
+          <NuxtLink to="/download" class="button primary">Download App</NuxtLink
+          ><a href="#features" class="button ghost">Explore features <ArrowRight :size="18" /></a>
         </div>
         <div class="hero-footnote">
           <ShieldCheck :size="14" /> STEAM SIGN-IN <span>•</span> PUBLIC FACEIT STATS
@@ -103,9 +113,7 @@ const faqs = [
         </div>
         <div class="preview-stats">
           <div><small>K/D RATIO</small><b>—</b></div>
-          <div>
-            <small>WIN RATE</small><b>—</b>
-          </div>
+          <div><small>WIN RATE</small><b>—</b></div>
           <div><small>FACEIT ELO</small><b>—</b></div>
         </div>
         <svg viewBox="0 0 360 90" aria-hidden="true">
@@ -152,7 +160,15 @@ const faqs = [
           <div class="feature-number">
             <component :is="feature.icon" :size="21" /><span>{{ feature.number }}</span>
           </div>
-          <img :src="feature.image" alt="Original companion concept artwork" />
+          <figure class="feature-media" :class="feature.media">
+            <img
+              :src="feature.image"
+              :alt="feature.alt"
+              :width="feature.width"
+              :height="feature.height"
+              loading="lazy"
+            />
+          </figure>
           <div class="feature-content">
             <span class="eyebrow">{{ feature.label }}</span>
             <h3>{{ feature.title }}</h3>
@@ -177,52 +193,20 @@ const faqs = [
           <li><ChartNoAxesCombined :size="18" /> FACEIT stats, with clear data sources</li>
           <li><Smartphone :size="18" /> Dark, light and system appearance</li>
         </ul>
-        <div class="theme-switch">
-          <button :class="{ active: !light }" @click="light = false">Dark mode</button
-          ><button :class="{ active: light }" @click="light = true">Light mode</button>
-        </div>
-        <p class="fine">Theme illustration · dark and light appearance</p>
+        <NuxtLink to="/download" class="button primary download-cta">Download App</NuxtLink>
+        <p class="fine">
+          Android app in development — open the web app today and sign in with Steam.
+        </p>
       </div>
-      <div class="phone-mock" :class="{ light }">
-        <div class="phone-camera" />
-        <div class="mock-top">9:41 <span>▰ ▰ ▰</span></div>
-        <div class="mock-greeting">
-          <small>CS2 COMPANION</small>
-          <h3>Your game <em>✦</em></h3>
-        </div>
-        <div class="mock-banner">
-          <small>SKIN CATALOG</small><b>Explore<br />the collection.</b
-          ><img src="/art/sniper.svg" alt="CS2 weapon artwork" />
-        </div>
-        <div class="mock-modes">
-          <span>◇<small>Stats</small></span
-          ><span>♢<small>ELO history</small></span
-          ><span>✧<small>Matches</small></span
-          ><span>◎<small>Catalog</small></span>
-        </div>
-        <h4>Real account stats</h4>
-        <div class="mock-stats">
-          <span><small>K/D ratio</small><b>—</b></span
-          ><span><small>Win rate</small><b>—</b></span
-          ><span><small>Headshots</small><b>—</b></span>
-        </div>
-        <h4>Insights</h4>
-        <div class="mock-match">
-          <span>◈</span>
-          <div>Match history<small>Your FACEIT rounds</small></div>
-          <b>›</b>
-        </div>
-        <div class="mock-match">
-          <span>◈</span>
-          <div>ELO progress<small>Saved snapshots</small></div>
-          <b>›</b>
-        </div>
-        <div class="mock-nav">
-          <span>⌂<small>Home</small></span
-          ><span>▥<small>Stats</small></span
-          ><span>◎<small>Matches</small></span
-          ><span>◇<small>Inventory</small></span
-          ><span>♙<small>Profile</small></span>
+      <div class="phone-mock">
+        <div class="phone-camera" aria-hidden="true" />
+        <div class="phone-screen">
+          <img
+            src="/art/app-screenshot.webp"
+            alt="Real CS2 Companion mobile app screenshot showing an AK-47 Redline item detail page"
+            width="780"
+            height="1587"
+          />
         </div>
       </div>
     </section>
@@ -241,9 +225,7 @@ const faqs = [
     <section class="closing">
       <span class="eyebrow">THE NEXT ROUND STARTS WITH YOU.</span>
       <h2>KNOW YOUR GAME.<br /><em>OWN YOUR PROGRESS.</em></h2>
-      <NuxtLink to="/download" class="button primary"
-        >Explore CS2 Companion <ArrowUpRight :size="18"
-      /></NuxtLink>
+      <NuxtLink to="/download" class="button primary">Download App</NuxtLink>
       <p>Free foundation. No payments. No invented live data.</p>
     </section>
   </div>
