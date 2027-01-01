@@ -13,6 +13,11 @@ class Settings(BaseSettings):
     database_url: str = "sqlite:///./companion.db"
     faceit_api_key: str = ""
     steam_api_key: str = ""
+    # Verified Steam identities remembered by one browser session
+    # (migration 0009). Re-verifying an already remembered identity is a
+    # switch, not an addition, and is allowed at the limit; remembering a
+    # new identity beyond this bound is refused in the OpenID callback.
+    steam_accounts_max_per_session: int = Field(5, ge=1, le=25)
     faceit_webhook_secret: str = ""
     app_base_url: str = "http://localhost:8000"
     mobile_url: str = "http://localhost:3000"

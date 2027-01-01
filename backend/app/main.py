@@ -232,6 +232,15 @@ def _steam_login_failure(
 
 @app.get("/v1/auth/steam")
 def steam_login(db: DBSession = Depends(db_session)):
+    return _begin_login(db)
+
+
+@app.post("/v1/accounts/steam/add")
+def add_steam(request: Request, user: User = Depends(current_user), db: DBSession = Depends(db_session)):
+    return _begin_login(db, request.state.session.token_hash)
+
+
+def _begin_login(db, add_to_session=None):
     now = datetime.now(timezone.utc)
     # Opportunistically remove expired login states while issuing a fresh one.
     db.execute(delete(LoginState).where(LoginState.expires <= now))
@@ -239,13 +248,15 @@ def steam_login(db: DBSession = Depends(db_session)):
     db.add(
         LoginState(
             token_hash=digest(state),
+            add_to_session=add_to_session,
             expires=now + timedelta(minutes=5),
         )
     )
     db.commit()
     callback = _steam_callback_url(state)
     realm = f"{_app_origin(settings.app_base_url)}/"
-    response = RedirectResponse(auth.login_url(callback, realm))
+    url = auth.login_url(callback, realm)
+    response = JSONResponse({"url": url}) if add_to_session else RedirectResponse(url)
     response.set_cookie(
         "cs2_login",
         state,
@@ -277,6 +288,7 @@ async def steam_callback(request: Request, db: DBSession = Depends(db_session)):
     if not secrets.compare_digest(digest(state), digest(cookie_state)):
         # Do not consume someone else's state on a cookie mismatch.
         return _steam_login_failure("invalid")
+    add_to_session = saved.add_to_session
     # Consume atomically and before network verification: a callback may only
     # be used once, even when two identical callbacks race concurrently.
     result = db.execute(
@@ -309,37 +321,204 @@ async def steam_callback(request: Request, db: DBSession = Depends(db_session)):
     await _apply_steam_profile(db, user)
     db.flush()
 
-    # Session rotation / account switching: if the browser arrived with an
-    # older session cookie, revoke that server session so only the newly
-    # verified identity remains usable from this browser.
-    previous_token = request.cookies.get("cs2_session", "")
-    if previous_token:
-        previous = db.get(Session, digest(previous_token))
-        if previous is not None:
-            db.delete(previous)
+    previous_hash = digest(request.cookies.get("cs2_session", ""))
+    previous = db.get(Session, previous_hash)
+    accounts = [steam_id]
+    expires = now + timedelta(days=7)
+    destination = "/"
+    if add_to_session:
+        if not previous or previous_hash != add_to_session:
+            db.rollback()
+            return _steam_login_failure("expired", clear_login_cookie=True)
+        if utc(previous.expires) <= now:
+            # The session that began the add has since expired (the 5-minute
+            # login-state window straddled the original expiry). Fail like
+            # every other expired callback instead of rotating into a
+            # session that is already dead.
+            db.rollback()
+            return _steam_login_failure("expired", clear_login_cookie=True)
+        owner = db.get(User, previous.user_id)
+        accounts = _accounts(previous, owner)
+        duplicate = steam_id in accounts
+        if not duplicate and len(accounts) >= settings.steam_accounts_max_per_session:
+            # Refuse to remember a new identity beyond the bound. The
+            # existing session is left completely untouched (no rotation,
+            # no consumption): only the verified profile sync flushed above
+            # is persisted, and the browser returns to the still-active
+            # account with an explicit limit outcome.
+            db.commit()
+            response = RedirectResponse(
+                f"{_app_origin(settings.mobile_url)}/profile?account=limit"
+            )
+            response.delete_cookie("cs2_login", path="/")
+            return response
+        if not duplicate:
+            accounts.append(steam_id)
+        expires = utc(previous.expires)
+        destination = "/profile?account=" + ("existing" if duplicate else "added")
+        # The collection being extended belongs to the session that began
+        # the add; a concurrent switch/logout must win exactly once.
+        if not _consume_session(db, previous):
+            db.rollback()
+            return _steam_login_failure("expired", clear_login_cookie=True)
+    elif previous:
+        # Plain sign-in revokes the superseded session when it is still
+        # present. If a concurrent rotation already removed it, this login
+        # still proceeds: the login state was consumed atomically above, so
+        # exactly one callback can reach this point for a given sign-in.
+        db.execute(
+            delete(Session).where(Session.token_hash == previous.token_hash)
+        )
 
+    response = RedirectResponse(f"{_app_origin(settings.mobile_url)}{destination}")
+    response.delete_cookie("cs2_login", path="/")
+    return _issue_session(db, response, user, accounts, expires)
+
+
+def _accounts(session, user):
+    """The session's remembered SteamIDs, de-duplicated in insertion order.
+
+    The active identity is always a member: legacy sessions predating
+    migration 0009 (NULL collection) and any defensively repaired rows get
+    the session's own user prepended, so the active account can never be
+    missing from (or duplicated in) its own collection.
+    """
+    result = list(dict.fromkeys(session.steam_accounts or []))
+    if user.steam_id not in result:
+        result.insert(0, user.steam_id)
+    return result
+
+
+def _consume_session(db, session):
+    # A concurrent switch or logout must win at most once.
+    result = db.execute(delete(Session).where(Session.token_hash == session.token_hash))
+    return result.rowcount == 1
+
+
+def _issue_session(db, response, user, accounts, expires):
+    remaining = (expires - datetime.now(timezone.utc)).total_seconds()
+    if remaining <= 0:
+        db.rollback()
+        raise HTTPException(401, "Session expired")
     token = secrets.token_urlsafe(40)
     db.add(
         Session(
             token_hash=digest(token),
             user_id=user.id,
             csrf=secrets.token_urlsafe(32),
-            expires=now + timedelta(days=7),
+            expires=expires,
+            steam_accounts=accounts,
         )
     )
     db.commit()
-    response = RedirectResponse(f"{_app_origin(settings.mobile_url)}/")
-    response.delete_cookie("cs2_login", path="/")
     response.set_cookie(
         "cs2_session",
         token,
         httponly=True,
         secure=settings.secure_cookies,
         samesite="lax",
-        max_age=604800,
+        max_age=int(remaining) + 1,
         path="/",
     )
     return response
+
+
+@app.get("/v1/accounts/steam")
+def steam_accounts(request: Request, user: User = Depends(current_user), db: DBSession = Depends(db_session)):
+    """Remembered identities in collection order, plus the configured bound.
+
+    ``maxAccounts`` is the server-enforced limit for this deployment so the
+    client never hardcodes (and can never drift from) the bound that the
+    add callback actually applies. Rows whose user record no longer exists
+    are omitted; the active identity is always present (see ``_accounts``).
+    """
+    ids = _accounts(request.state.session, user)
+    rows = {
+        row.steam_id: row
+        for row in db.scalars(select(User).where(User.steam_id.in_(ids)))
+    } if ids else {}
+    return {
+        "accounts": [
+            {"steamId": rows[steam_id].steam_id, "nickname": rows[steam_id].nickname,
+             "avatar": rows[steam_id].avatar}
+            for steam_id in ids
+            if steam_id in rows
+        ],
+        "maxAccounts": settings.steam_accounts_max_per_session,
+    }
+
+
+@app.post("/v1/accounts/steam/{steam_id}/switch")
+def switch_steam(steam_id: str, request: Request, user: User = Depends(current_user),
+                 db: DBSession = Depends(db_session)):
+    session = request.state.session
+    ids = _accounts(session, user)
+    target = db.scalar(select(User).where(User.steam_id == steam_id)) if steam_id in ids else None
+    if not target:
+        raise HTTPException(404, "Account unavailable")
+    expires = utc(session.expires)
+    if not _consume_session(db, session):
+        raise HTTPException(409, "Session changed")
+    return _issue_session(db, JSONResponse({"ok": True}), target, ids, expires)
+
+
+@app.delete("/v1/accounts/steam/{steam_id}")
+def remove_steam(
+    steam_id: str,
+    request: Request,
+    user: User = Depends(current_user),
+    db: DBSession = Depends(db_session),
+):
+    """Forget one remembered identity, rotating the session like a switch.
+
+    Removing an inactive account keeps the active identity. Removing the
+    active account deterministically activates the first remaining
+    remembered account (collection order), or — when none remains — ends
+    the session exactly like logout. Every path consumes the presented
+    session exactly once and preserves its original expiry, so a racing
+    switch, removal or logout in another tab wins at most once and stale
+    cookies/CSRF tokens stop working immediately.
+    """
+    session = request.state.session
+    ids = _accounts(session, user)
+    if steam_id not in ids:
+        raise HTTPException(404, "Account unavailable")
+    remaining = [candidate for candidate in ids if candidate != steam_id]
+    expires = utc(session.expires)
+    if not _consume_session(db, session):
+        raise HTTPException(409, "Session changed")
+    if steam_id != user.steam_id:
+        return _issue_session(
+            db,
+            JSONResponse(
+                {"ok": True, "loggedOut": False, "activeSteamId": user.steam_id}
+            ),
+            user,
+            remaining,
+            expires,
+        )
+    rows = {
+        row.steam_id: row
+        for row in db.scalars(
+            select(User).where(User.steam_id.in_(remaining))
+        )
+    } if remaining else {}
+    ordered = [candidate for candidate in remaining if candidate in rows]
+    if not ordered:
+        db.commit()
+        response = JSONResponse({"ok": True, "loggedOut": True})
+        response.delete_cookie("cs2_session", path="/")
+        return response
+    target = rows[ordered[0]]
+    return _issue_session(
+        db,
+        JSONResponse(
+            {"ok": True, "loggedOut": False, "activeSteamId": target.steam_id}
+        ),
+        target,
+        ordered,
+        expires,
+    )
 
 
 def _profile_payload(user, csrf):
@@ -565,10 +744,9 @@ def logout(
     user: User = Depends(current_user),
     db: DBSession = Depends(db_session),
 ):
-    session = db.get(Session, request.state.session.token_hash)
-    if session is not None:
-        db.delete(session)
-        db.commit()
+    if not _consume_session(db, request.state.session):
+        raise HTTPException(409, "Session changed")
+    db.commit()
     response = JSONResponse({"ok": True})
     response.delete_cookie("cs2_session", path="/")
     return response

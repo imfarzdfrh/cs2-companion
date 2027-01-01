@@ -2,6 +2,7 @@ import { defineStore } from 'pinia'
 import { ApiError, createApi } from '../../../../packages/api-client'
 import type { Profile, Stats, Match, CatalogItem, Notice } from '../../../../packages/types'
 import type { AuthStatus } from '../utils/session'
+import { notifySessionChange } from '../utils/sessionChange'
 import {
   PROFILE_RETRY_BACKOFF_MS,
   PROFILE_SYNC_INTERVAL_MS,
@@ -82,6 +83,9 @@ export const useCompanion = defineStore('companion', () => {
   // fresh visitor's 401 is handled quietly as `anonymous` without a toast.
   function handleUnauthorized() {
     if (authStatus.value !== 'authenticated' || !profile.value) return
+    // Tell other tabs at once: their next /v1/me check lands on Welcome
+    // instead of displaying the expired account's data any longer.
+    notifySessionChange()
     clearLocalSessionData()
     authStatus.value = 'anonymous'
     authError.value = ''
@@ -484,6 +488,7 @@ export const useCompanion = defineStore('companion', () => {
       await api('/v1/auth/logout', 'POST')
       if (epoch !== sessionEpoch) return
       // Confirmed revocation: the server deleted the session and cleared cookie.
+      notifySessionChange()
       clearLocalSessionData()
       authStatus.value = 'anonymous'
       authError.value = ''
@@ -494,6 +499,20 @@ export const useCompanion = defineStore('companion', () => {
       if (epoch !== sessionEpoch) return
       if (error instanceof ApiError && error.status === 401) {
         // Session was already invalid server-side; handleUnauthorized cleared it.
+        return
+      }
+      if (error instanceof ApiError && error.status === 409) {
+        // Deterministic outcome, not an unknown one: another tab already
+        // consumed (revoked or rotated) this exact session, so the cookie
+        // this tab holds is dead. Clear like a confirmed sign-out and tell
+        // other tabs instead of claiming the response was unavailable.
+        notifySessionChange()
+        clearLocalSessionData()
+        authStatus.value = 'anonymous'
+        authError.value = ''
+        sessionChecked.value = true
+        message('Session changed in another tab. Please sign in again.')
+        void navigateTo('/welcome', { replace: true })
         return
       }
       if (error instanceof ApiError && error.status === 403) {

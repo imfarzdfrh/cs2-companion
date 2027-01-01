@@ -203,6 +203,33 @@ async def test_overlong_name_is_bounded_and_non_http_avatar_dropped(monkeypatch)
     assert result["avatarfull"] == ""
 
 
+async def test_http_avatar_is_dropped_https_kept(monkeypatch):
+    """Phase 02 review: stored avatars render on secure pages, so only
+    https avatar URLs are retained; http would be mixed content."""
+    monkeypatch.setattr(profiles.settings, "steam_api_key", "key")
+
+    def handler_for(avatar):
+        def handler(request):
+            return httpx.Response(
+                200,
+                json={"response": {"players": [
+                    {"steamid": "76561198000000000", "personaname": "P", "avatarfull": avatar}
+                ]}},
+            )
+        return handler
+
+    for avatar, expected in [
+        ("http://avatars.test/a.jpg", ""),
+        ("https://avatars.test/a.jpg", "https://avatars.test/a.jpg"),
+        ("//avatars.test/a.jpg", ""),
+        ("https://", "https://"),
+    ]:
+        result = await profiles.profile(
+            "76561198000000000", httpx.MockTransport(handler_for(avatar))
+        )
+        assert result["avatarfull"] == expected, avatar
+
+
 # --- Login callback --------------------------------------------------------
 
 

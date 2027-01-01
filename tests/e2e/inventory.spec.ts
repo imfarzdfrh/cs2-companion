@@ -407,7 +407,18 @@ test('sign-out and an account switch drop the inventory and late answers', async
   await page.waitForTimeout(300)
   await expect(cards(page)).toHaveCount(1)
   await expect(cards(page)).toContainText('Bob Item')
-  expect(await page.evaluate(() => Object.keys(localStorage).filter((k) => k !== 'cs2-theme'))).toEqual([])
+  // Only non-sensitive keys may persist: the theme preference and the
+  // cross-tab session-change signal (a timestamp/random invalidation value,
+  // never identity data). Any other key — favorites, profile, tokens — fails.
+  const persisted = await page.evaluate(() => ({
+    keys: Object.keys(localStorage).sort(),
+    signal: localStorage.getItem('cs2:session-change'),
+  }))
+  expect(persisted.keys.filter((k) => k !== 'cs2-theme')).toEqual(['cs2:session-change'])
+  expect(persisted.signal).not.toContain(aliceProfile.steamId)
+  expect(persisted.signal).not.toContain(aliceProfile.csrf)
+  expect(persisted.signal).not.toContain(bobProfile.steamId)
+  expect(persisted.signal).not.toContain(bobProfile.csrf)
 })
 
 test('an answer for another account is refused', async ({ page }) => {

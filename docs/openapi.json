@@ -1021,6 +1021,22 @@
         }
       }
     },
+    "/v1/accounts/steam/add": {
+      "post": {
+        "summary": "Add Steam",
+        "operationId": "add_steam_v1_accounts_steam_add_post",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/auth/steam/callback": {
       "get": {
         "summary": "Steam Callback",
@@ -1031,6 +1047,98 @@
             "content": {
               "application/json": {
                 "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/accounts/steam": {
+      "get": {
+        "summary": "Steam Accounts",
+        "description": "Remembered identities in collection order, plus the configured bound.\n\n``maxAccounts`` is the server-enforced limit for this deployment so the\nclient never hardcodes (and can never drift from) the bound that the\nadd callback actually applies. Rows whose user record no longer exists\nare omitted; the active identity is always present (see ``_accounts``).",
+        "operationId": "steam_accounts_v1_accounts_steam_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/accounts/steam/{steam_id}/switch": {
+      "post": {
+        "summary": "Switch Steam",
+        "operationId": "switch_steam_v1_accounts_steam__steam_id__switch_post",
+        "parameters": [
+          {
+            "name": "steam_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Steam Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/accounts/steam/{steam_id}": {
+      "delete": {
+        "summary": "Remove Steam",
+        "description": "Forget one remembered identity, rotating the session like a switch.\n\nRemoving an inactive account keeps the active identity. Removing the\nactive account deterministically activates the first remaining\nremembered account (collection order), or — when none remains — ends\nthe session exactly like logout. Every path consumes the presented\nsession exactly once and preserves its original expiry, so a racing\nswitch, removal or logout in another tab wins at most once and stale\ncookies/CSRF tokens stop working immediately.",
+        "operationId": "remove_steam_v1_accounts_steam__steam_id__delete",
+        "parameters": [
+          {
+            "name": "steam_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Steam Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
               }
             }
           }

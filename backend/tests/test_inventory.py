@@ -1572,3 +1572,45 @@ async def test_render_json_reuses_serialized_items():
     service._drop(ALICE)
     fallback = json.loads(service.render_json(result, ALICE))
     assert fallback["items"][0]["name"] == "Mutated After Retrieval"
+
+
+async def test_cache_is_isolated_per_account_and_failures_do_not_leak():
+    """Phase 02: two remembered accounts switching back and forth must each
+    keep only their own cached inventory. One account's private-inventory
+    failure is never served as (or cached over) the other's items."""
+    awp = description(
+        2, "AWP | Asiimov", ("CSGO_Type_SniperRifle", "Sniper Rifle")
+    )
+    state = {"bob_private": False}
+
+    def handler(request, count):
+        if BOB in str(request.url):
+            if state["bob_private"]:
+                return httpx.Response(403, text="null")
+            return page([asset(20, 2)], [awp])
+        return page([asset(10, 1)], [AK])
+
+    service, calls, clock = make(handler)
+    alice = await service.get(ALICE)
+    bob = await service.get(BOB)
+    assert (alice.steamId, alice.items[0].name) == (ALICE, "AK-47 | Redline")
+    assert (bob.steamId, bob.items[0].name) == (BOB, "AWP | Asiimov")
+    # Switching back serves Alice from cache: still exactly two upstream reads.
+    again = await service.get(ALICE)
+    assert again.steamId == ALICE and again.items[0].name == "AK-47 | Redline"
+    assert len(calls) == 2
+
+    # Bob goes private and fails; Alice's cached entry is untouched.
+    state["bob_private"] = True
+    clock.now += 1000  # past TTL: both are due, but reads stay per-account
+    # A failed refresh with older data keeps that data and reports lastError
+    # (the documented endpoint contract) — for Bob's account only.
+    bob_after = await service.refresh(BOB)
+    assert bob_after.steamId == BOB
+    assert bob_after.lastError is not None
+    assert bob_after.lastError.code == "inventory_private"
+    assert bob_after.items[0].name == "AWP | Asiimov"
+    alice_after = await service.get(ALICE)
+    assert alice_after.steamId == ALICE
+    assert alice_after.items[0].name == "AK-47 | Redline"
+    assert alice_after.lastError is None
