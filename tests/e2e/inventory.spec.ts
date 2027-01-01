@@ -439,6 +439,22 @@ test('the grid fits every width in both themes and keeps two columns on phones',
   await page.getByRole('button', { name: /^Filters/ }).click()
   for (const [width, columns] of [[320, 2], [360, 2], [390, 2], [430, 2], [1280, 3]] as const) {
     await page.setViewportSize({ width, height: 844 })
+    // The global pressed-state transform temporarily scales a 44px control to
+    // 43.12px. Wait for both the pressed state and its transform transition to
+    // finish; a persistent scale or undersized target still fails the test.
+    await page.waitForFunction(() => {
+      const controls = [...document.querySelectorAll('.inventory button, .inventory a, .inventory select')]
+      return controls.every((element) => {
+        if (element.matches(':active')) return false
+        const transform = getComputedStyle(element).transform
+        if (transform === 'none') return true
+        const matrix = transform.match(/^matrix\(([^)]+)\)$/)?.[1].split(',').map(Number)
+        if (!matrix || matrix.length !== 6) return true
+        const [a, b, c, d] = matrix
+        // Translation does not change a target's dimensions; scale does.
+        return Math.hypot(a, b) === 1 && Math.hypot(c, d) === 1
+      })
+    })
     const layout = await page.evaluate(() => ({
       overflow: document.documentElement.scrollWidth - window.innerWidth,
       columns: getComputedStyle(document.querySelector('.inventory-grid')!).gridTemplateColumns.split(' ').length,
@@ -451,11 +467,29 @@ test('the grid fits every width in both themes and keeps two columns on phones',
           .filter((height) => height > 0)
         return values.length ? Math.max(...values) - Math.min(...values) : 0
       })(),
-      small: [...document.querySelectorAll('.inventory button, .inventory a, .inventory select')]
-        .map((element) => element.getBoundingClientRect())
-        .filter((box) => box.width > 0 && box.height < 44).length,
+      smallTargets: [...document.querySelectorAll('.inventory button, .inventory a, .inventory select')]
+        .map((element) => {
+          const box = element.getBoundingClientRect()
+          return {
+            tag: element.tagName.toLowerCase(),
+            className: element.className,
+            text: (element.textContent || '').trim().slice(0, 80),
+            width: box.width,
+            height: box.height,
+            active: element.matches(':active'),
+          }
+        })
+        // Keep raw dimensions for diagnostics, but ignore only 0.01px of
+        // browser rounding when enforcing the 44px minimum in both directions.
+        .filter(
+          (target) =>
+            target.width > 0 &&
+            (Math.round(target.height * 100) / 100 < 44 ||
+              Math.round(target.width * 100) / 100 < 44)
+        ),
     }))
-    expect(layout).toMatchObject({ overflow: 0, columns, small: 0 })
+    expect(layout).toMatchObject({ overflow: 0, columns })
+    expect(layout.smallTargets, JSON.stringify(layout.smallTargets)).toEqual([])
     expect(layout.heights).toBeLessThanOrEqual(1)
     await page.screenshot({ path: `artifacts/inventory-${width}.png`, animations: 'disabled' })
   }

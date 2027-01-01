@@ -1,0 +1,32 @@
+{
+  "skill": "ui-ux-pro-max",
+  "version": "2.15.0",
+  "installedAt": "2027-01-01",
+  "path": ".agents/skills/ui-ux-pro-max",
+  "installation": {
+    "cli": "ui-ux-pro-max-cli@2.15.0",
+    "mode": "universal",
+    "offline": true
+  },
+  "upstream": {
+    "repository": "https://github.com/nextlevelbuilder/ui-ux-pro-max-skill",
+    "tag": "v2.15.0",
+    "commit": "a38d04c3d5c298c851dbe5e6ee1965ee3de42cb5"
+  },
+  "license": {
+    "spdx": "MIT",
+    "file": ".agents/skills/ui-ux-pro-max/LICENSE",
+    "upstream": "https://github.com/nextlevelbuilder/ui-ux-pro-max-skill/blob/a38d04c3d5c298c851dbe5e6ee1965ee3de42cb5/LICENSE"
+  },
+  "integrity": {
+    "npmPackage": "ui-ux-pro-max-cli@2.15.0",
+    "npmSha512": "sha512-D0J/C40xrzzi5si6ZLtRGbEE5v3QjL7d4wJNnasmP3yfDSrGiuqVCdwQiqCNnIkbqOuVoA/uonR2o1WKXh3urw==",
+    "npmGitHead": "a38d04c3d5c298c851dbe5e6ee1965ee3de42cb5"
+  },
+  "validation": {
+    "command": "python .agents/skills/ui-ux-pro-max/scripts/validate_data.py",
+    "result": "passed",
+    "domains": 12,
+    "stacks": 22
+  }
+}

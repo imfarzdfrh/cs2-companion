@@ -1,6 +1,32 @@
-# Verification report — 2026-12-21 (Steam-only sessions, zero demo, verified against latest `main`)
+# Verification report — Phase 01 engineering stabilization — 2027-01-01
 
-Branch: `arena/588c7b3a-cs2-companion` (PR #12). This report describes the current branch after merging latest `origin/main` (`40f1cf0`, which advanced past our branch point `b793f63` with PR #10's F-01..F-08 hardening work).
+Current working branch: `arena/5027ab0b-cs2-companion`, based on `main`
+`83b5e1dd0bfca20b5b1f025470c1b287ae0406e0`. The complete evidence, PR
+inventory and readiness verdict are in
+[PHASE_01_ENGINEERING_STABILIZATION.md](reports/PHASE_01_ENGINEERING_STABILIZATION.md).
+
+## Phase 01 executed checks
+
+- Frontend typecheck, lint, 40/40 unit tests and both production builds passed
+  after the targeted dependency remediation.
+- Playwright: **119 passed** with the temporary local Chromium runner; the
+  inventory grid check passed **20/20 repeats**. The portable committed
+  Playwright config was not changed.
+- Backend: **547 passed, 23 skipped** (PostgreSQL test URLs unavailable);
+  compilation and 2/2 OpenAPI contract tests passed, and generated OpenAPI
+  matched `docs/openapi.json`.
+- Alembic head is **0008**; a disposable SQLite upgrade/downgrade/re-upgrade
+  round trip passed. PostgreSQL and Docker Compose were not executed locally.
+- `pnpm audit --audit-level=low` and `pip-audit -r backend/requirements.lock.txt`
+  both reported no known vulnerabilities.
+
+No live Steam/FACEIT request, production deployment, physical-device test,
+Android build, or remote game-input automation was performed. Historical CI
+links below are not evidence for this branch's final head.
+
+## Archived report — 2026-12-21 (PR #12)
+
+Branch: `arena/588c7b3a-cs2-companion` (PR #12). This report describes that historical branch after merging latest `origin/main` (`40f1cf0`, which advanced past our branch point `b793f63` with PR #10's F-01..F-08 hardening work).
 
 Evidence sources are kept strictly separate:
 1. **Manual live testing performed by Farzad** (real Steam account, real FACEIT API).
