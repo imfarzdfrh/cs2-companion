@@ -7,9 +7,9 @@ Base: `main` **`83b5e1dd0bfca20b5b1f025470c1b287ae0406e0`**
 
 ## Status
 
-**BLOCKED — WITH EXACT REASONS**
+**READY FOR INDEPENDENT REVIEW**
 
-The source, dependency, documentation, and local test work is complete for this phase, but the final pushed head has not yet been through the new CI workflow. Local PostgreSQL and Docker executables are unavailable, so the PostgreSQL-gated tests and Compose packaging checks cannot be claimed as locally executed. The verdict will be reassessed from the draft PR's exact-head CI results; this is not a production-readiness claim.
+The implementation commit `acf73f0789e15892472bb9666bf1d5bff5aaf98d` passed all three first-party checks on draft PR #30: frontend, backend with PostgreSQL, and Docker Compose. Local PostgreSQL and Docker executables were unavailable, so those results come from GitHub Actions rather than local execution. This is not a production-readiness or merge claim; owner review and the Phase 02 prerequisites below remain.
 
 ## 1. Scope and revision identity
 
@@ -18,6 +18,8 @@ Phase 01 was implemented on the active Arena branch from the recorded base. No e
 | Identity | Value |
 | --- | --- |
 | Base/main commit | `83b5e1dd0bfca20b5b1f025470c1b287ae0406e0` |
+| Validated implementation commit | `acf73f0789e15892472bb9666bf1d5bff5aaf98d` |
+| Draft PR | [#30](https://github.com/imfarzdfrh/cs2-companion/pull/30), targeting `main` |
 | Current branch | `arena/5027ab0b-cs2-companion` |
 | Local runtime | Node `v22.22.3`, pnpm `11.25.0`, Python `3.11.2` |
 | CI runtime declared by workflows | Node `24`, Python `3.12` |
@@ -63,6 +65,11 @@ No direct application dependency was major-version upgraded and `package.json` w
 For the grid failure, `apps/mobile/app/assets/main.css` applies `transform: scale(0.98)` to `button:active` and `.button:active`; a 44px control therefore measures **43.12px** while pressed. The old test measured immediately after clicking Filters and had no element diagnostics. The exact CI element could not be recovered from the annotation, so this is a code-supported explanation, not a claim that the old run captured the element. The test now waits until no inventory control is `:active`, then retains the same overflow, column, height, and minimum-target assertions. Undersized targets are reported as an array with tag, class, text, dimensions, and active state instead of only a count. No timeout was increased and no assertion was removed.
 
 The updated test passed **20/20 targeted repeats** and **119/119** tests in the full configured suite. This is evidence of stabilization, not proof that every possible CI timing condition is eliminated.
+
+### PR #29 regression preservation
+
+- `tests/e2e/auth.spec.ts:869` (**Steam button shows loading state and blocks duplicate clicks while allowing first navigation**) passed in the 119-test run, including the `aria-busy`, connecting spinner, and duplicate-click behavior.
+- The approved navigation, light-theme, safe-area, typography, and UI-audit tests passed in the same run. No file under `apps/` or `packages/` changed relative to the Phase 01 base, so the approved visual implementation was not altered.
 
 ### 2.3 Newer PR failures
 
@@ -129,7 +136,19 @@ All results below were executed in this sandbox unless explicitly labeled histor
 
 The 23 backend skips are the tests requiring `SEEDED_PG_DATABASE_URL` or `PG_TEST_DATABASE_URL`; they were not hidden or converted into passes. The single warning is Starlette TestClient's httpx deprecation warning. Frontend builds emit existing source-map/deprecation/plugin-timing warnings but complete successfully.
 
-Standard Playwright browser installation could not complete because Debian package indexes were unreachable and the Playwright CDN download failed with `ECONNRESET`. E2E therefore used a temporary, uncommitted Pixel 7 config and Chromium `158.0.8127.0` from `@sparticuz/chromium`, with the required local library path. `playwright.local.config.ts` and `.arena/` evidence are not committed. The portable committed Playwright config remains unchanged; final CI must use its normal browser installation.
+### Exact-head CI evidence
+
+Draft PR #30's pull-request runs on implementation commit `acf73f0789e15892472bb9666bf1d5bff5aaf98d` completed successfully:
+
+| Workflow / job | Run and job SHAs | Exact result |
+| --- | --- | --- |
+| Platform checks / frontend | run `53168181897`, job `164643933970` | **Pass**; annotation reports **119 passed (3.1m)**; frozen install, npm audit, typecheck/lint/unit/build, Chromium install, and Playwright steps all passed |
+| Platform checks / backend | run `53168181897`, job `164643933632` | **Pass**; PostgreSQL service, pip audit, compilation/OpenAPI, backend tests, and `alembic upgrade head && alembic downgrade base && alembic upgrade head` steps all passed |
+| Nuxt and Docker packaging / docker-compose | run `53168181841`, job `164643933431` | **Pass**; `docker compose up -d --build --wait` and backend/mobile/website HTTP response checks passed |
+
+The corresponding push runs `53168158945` (Platform checks) and `53168158332` (packaging) also completed successfully on the same implementation commit. GitHub log-blob downloads returned `EOF` in this sandbox, so raw CI logs could not be saved; the results above come from check annotations and job/step APIs, not inferred log claims. The follow-up commit contains only this report's CI/verdict update and does not change source or tests.
+
+Standard Playwright browser installation could not complete locally because Debian package indexes were unreachable and the Playwright CDN download failed with `ECONNRESET`. E2E therefore used a temporary, uncommitted Pixel 7 config and Chromium `158.0.8127.0` from `@sparticuz/chromium`, with the required local library path. `playwright.local.config.ts` and `.arena/` evidence are not committed. The portable committed Playwright config remains unchanged; the successful CI frontend job used its normal browser installation.
 
 Docker, `psql`, and PostgreSQL server executables are absent locally. No local Compose build/startup, PostgreSQL migration round trip, Android Gradle build, emulator, physical device, iOS/Xcode build, or release signing was performed. Historical CI links in older documents are not represented as current-head evidence.
 
@@ -165,7 +184,7 @@ No backend source, migration, provider gate, approved UI component, or existing 
 
 ## 8. Risks and Phase 02 prerequisites
 
-1. **Exact-head CI:** the new frontend, backend/PostgreSQL, and Compose packaging jobs must pass on the pushed Phase 01 head. In particular, the 23 PostgreSQL-gated tests and the PostgreSQL Alembic round trip must run in CI; local skips are not a substitute.
+1. **Exact-head CI:** **pass** for implementation commit `acf73f0789e15892472bb9666bf1d5bff5aaf98d` in runs `53168181897` and `53168181841` (with successful push runs `53168158945` and `53168158332`). The 23 PostgreSQL-gated tests and PostgreSQL Alembic round trip ran in CI rather than being treated as local passes. The follow-up commit is report-only; final PR #30 checks remain the delivery evidence.
 2. **Independent owner review:** review the dependency overrides and the E2E timing change; do not merge into `main` under this phase's authorization.
 3. **Open PR decisions:** resolve conflicts in #2/#4/#14; choose design direction for #14/#15/#19/#24; handle #24's CTA test and #28's storage assertion/migration `0009`; treat #26 and #27 as one dependency chain; obtain explicit authorization before any #16 remote-input/detector work or the rewrite/demo surface in #4.
 4. **Release validation:** owner-supervised live Steam/FACEIT testing with real accounts, physical Android/iOS and native authentication/push testing, secure production secrets, HTTPS/proxy query-log redaction, backup/restore testing, and operational monitoring remain outstanding.
@@ -175,6 +194,6 @@ No Phase 02 or later development was started. These are prerequisites and review
 
 ## 9. Readiness verdict
 
-**BLOCKED — WITH EXACT REASONS**
+**READY FOR INDEPENDENT REVIEW**
 
-Exact reasons: (1) the new CI workflow has not yet run on the pushed Phase 01 head; (2) local PostgreSQL-gated tests and Docker Compose checks were unavailable, so only the SQLite Alembic round trip is locally proven; (3) final Android/device/live-provider validation remains outside the authorized environment. Once exact-head CI supplies the missing evidence, the appropriate verdict is **READY FOR INDEPENDENT REVIEW**, not merged or production-ready.
+The implementation commit passed exact-head frontend, backend/PostgreSQL, Alembic, and Docker Compose CI. Local limitations are explicitly retained: PostgreSQL and Docker were not available locally, and Android/device/live-provider validation was not performed. Draft PR #30 is ready for owner/independent review; it has **not** been merged and is not a production-readiness claim.
