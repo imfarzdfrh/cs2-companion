@@ -2,6 +2,7 @@ import { defineStore } from 'pinia'
 import { ApiError, createApi } from '../../../../packages/api-client'
 import type { Profile, Stats, Match, CatalogItem, Notice } from '../../../../packages/types'
 import type { AuthStatus } from '../utils/session'
+import { notifySessionChange } from '../utils/sessionChange'
 import {
   PROFILE_RETRY_BACKOFF_MS,
   PROFILE_SYNC_INTERVAL_MS,
@@ -82,6 +83,9 @@ export const useCompanion = defineStore('companion', () => {
   // fresh visitor's 401 is handled quietly as `anonymous` without a toast.
   function handleUnauthorized() {
     if (authStatus.value !== 'authenticated' || !profile.value) return
+    // Tell other tabs at once: their next /v1/me check lands on Welcome
+    // instead of displaying the expired account's data any longer.
+    notifySessionChange()
     clearLocalSessionData()
     authStatus.value = 'anonymous'
     authError.value = ''

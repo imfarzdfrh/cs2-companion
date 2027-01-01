@@ -558,3 +558,219 @@ def test_explicit_add_switch_and_logout(api, monkeypatch):
     assert client.post("/v1/auth/logout", headers=headers).status_code == 200
     assert _login_url_reason(_callback(client, _openid_params(state, STEAM_B))) == "expired"
     assert client.get(path).status_code == 401
+
+
+# --- Phase 02: account limit, removal, replay and cross-session races ------
+
+STEAM_C = "76561198000000033"
+ACCOUNTS_PATH = "/v1/accounts/steam"
+
+
+def _login(client, steam_id=STEAM_A):
+    return _callback(client, _openid_params(_start_login(client)[0], steam_id))
+
+
+def _begin_add(client):
+    profile = client.get("/v1/me").json()
+    headers = {"x-csrf-token": profile["csrf"]}
+    result = client.post(ACCOUNTS_PATH + "/add", headers=headers)
+    assert result.status_code == 200, result.text
+    return client.cookies["cs2_login"]
+
+
+def _add_account(client, steam_id):
+    return _callback(client, _openid_params(_begin_add(client), steam_id))
+
+
+def _csrf(client):
+    return {"x-csrf-token": client.get("/v1/me").json()["csrf"]}
+
+
+def _account_ids(client):
+    return [row["steamId"] for row in client.get(ACCOUNTS_PATH).json()]
+
+
+def test_account_limit_refuses_new_identity_but_keeps_existing_session(
+    api, monkeypatch
+):
+    client, factory = api
+    monkeypatch.setattr(settings, "steam_accounts_max_per_session", 2)
+    _patch_openid_transport(monkeypatch, _valid_transport_handler)
+    _login(client)
+    assert _add_account(client, STEAM_B).status_code == 307
+    assert client.get("/v1/me").json()["steamId"] == STEAM_B
+    token_before = client.cookies["cs2_session"]
+    with factory() as db:
+        expires_before = db.get(Session, digest(token_before)).expires
+
+    refused = _add_account(client, STEAM_C)
+    assert refused.status_code == 307
+    target = urlparse(refused.headers["location"])
+    assert target.path == "/profile"
+    assert parse_qs(target.query)["account"] == ["limit"]
+    # Nothing about the live session changed: same cookie, same account,
+    # same collection, same expiry, and the presented CSRF still works.
+    assert client.cookies["cs2_session"] == token_before
+    assert client.get("/v1/me").json()["steamId"] == STEAM_B
+    assert _account_ids(client) == [STEAM_A, STEAM_B]
+    with factory() as db:
+        assert db.get(Session, digest(token_before)).expires == expires_before
+
+    # Re-verifying a remembered identity at the limit is a switch, allowed.
+    existing = _add_account(client, STEAM_A)
+    target = urlparse(existing.headers["location"])
+    assert parse_qs(target.query)["account"] == ["existing"]
+    assert client.get("/v1/me").json()["steamId"] == STEAM_A
+    assert _account_ids(client) == [STEAM_A, STEAM_B]
+
+
+def test_remove_inactive_account_rotates_and_preserves_expiry(api, monkeypatch):
+    client, factory = api
+    _patch_openid_transport(monkeypatch, _valid_transport_handler)
+    _login(client)
+    _add_account(client, STEAM_B)  # B active, A remembered
+    token_before = client.cookies["cs2_session"]
+    csrf_before = _csrf(client)
+    with factory() as db:
+        expires = db.get(Session, digest(token_before)).expires
+
+    assert client.delete(f"{ACCOUNTS_PATH}/{STEAM_A}").status_code == 403
+    unknown = client.delete(
+        f"{ACCOUNTS_PATH}/76561198000000999", headers=csrf_before
+    )
+    assert unknown.status_code == 404
+
+    removed = client.delete(f"{ACCOUNTS_PATH}/{STEAM_A}", headers=csrf_before)
+    assert removed.status_code == 200
+    assert removed.json() == {"ok": True, "loggedOut": False, "activeSteamId": STEAM_B}
+    # Rotation: new bearer + CSRF, original expiry preserved.
+    assert client.cookies["cs2_session"] != token_before
+    with factory() as db:
+        assert db.get(Session, digest(token_before)) is None
+        assert (
+            db.get(Session, digest(client.cookies["cs2_session"])).expires == expires
+        )
+    assert _account_ids(client) == [STEAM_B]
+    assert client.get("/v1/me").json()["steamId"] == STEAM_B
+    # The removed identity and the pre-rotation CSRF are both dead.
+    assert (
+        client.post(f"{ACCOUNTS_PATH}/{STEAM_A}/switch", headers=csrf_before).status_code
+        == 403
+    )
+    assert (
+        client.post(
+            f"{ACCOUNTS_PATH}/{STEAM_A}/switch", headers=_csrf(client)
+        ).status_code
+        == 404
+    )
+    assert (
+        client.delete(f"{ACCOUNTS_PATH}/{STEAM_A}", headers=_csrf(client)).status_code
+        == 404
+    )
+
+
+def test_remove_active_account_switches_then_last_removal_logs_out(
+    api, monkeypatch
+):
+    client, factory = api
+    _patch_openid_transport(monkeypatch, _valid_transport_handler)
+    _login(client)
+    _add_account(client, STEAM_B)  # B active
+
+    removed = client.delete(f"{ACCOUNTS_PATH}/{STEAM_B}", headers=_csrf(client))
+    assert removed.json() == {"ok": True, "loggedOut": False, "activeSteamId": STEAM_A}
+    assert client.get("/v1/me").json()["steamId"] == STEAM_A
+    assert _account_ids(client) == [STEAM_A]
+
+    token_before = client.cookies["cs2_session"]
+    removed_last = client.delete(f"{ACCOUNTS_PATH}/{STEAM_A}", headers=_csrf(client))
+    assert removed_last.json() == {"ok": True, "loggedOut": True}
+    with factory() as db:
+        assert db.get(Session, digest(token_before)) is None
+    assert client.get("/v1/me").status_code == 401
+    assert client.get(ACCOUNTS_PATH).status_code == 401
+
+
+def test_add_callback_replay_and_stale_session_are_rejected(api, monkeypatch):
+    client, factory = api
+    _patch_openid_transport(monkeypatch, _valid_transport_handler)
+    _login(client)
+    token_a = client.cookies["cs2_session"]
+    csrf_a = _csrf(client)
+
+    state = _begin_add(client)
+    params = _openid_params(state, STEAM_B)
+    assert _callback(client, params).status_code == 307
+    assert client.get("/v1/me").json()["steamId"] == STEAM_B
+    token_b = client.cookies["cs2_session"]
+    assert token_b != token_a
+
+    # Replaying the consumed add callback creates nothing and rotates nothing.
+    assert _login_url_reason(_callback(client, params)) == "invalid"
+    assert client.cookies["cs2_session"] == token_b
+    assert _account_ids(client) == [STEAM_A, STEAM_B]
+
+    # A tab still holding the superseded cookie/CSRF pair is unauthenticated.
+    with TestClient(app) as stale:
+        stale.cookies.set("cs2_session", token_a)
+        assert stale.get("/v1/me").status_code == 401
+        assert stale.get(ACCOUNTS_PATH).status_code == 401
+        assert (
+            stale.post(f"{ACCOUNTS_PATH}/{STEAM_A}/switch", headers=csrf_a).status_code
+            == 401
+        )
+        assert stale.delete(f"{ACCOUNTS_PATH}/{STEAM_A}", headers=csrf_a).status_code == 401
+
+
+@pytest.fixture
+def api_file(tmp_path):
+    """File-backed SQLite so concurrent TestClients use distinct connections."""
+    engine = create_engine(
+        f"sqlite:///{tmp_path / 'accounts.db'}",
+        connect_args={"check_same_thread": False, "timeout": 30},
+    )
+    Base.metadata.create_all(engine)
+    factory = sessionmaker(engine)
+
+    def override():
+        with factory() as db:
+            yield db
+
+    app.dependency_overrides[db_session] = override
+    buckets.clear()
+    with TestClient(app) as client:
+        yield client, factory
+    app.dependency_overrides.clear()
+    engine.dispose()
+
+
+def test_concurrent_switch_consumes_session_exactly_once(api_file, monkeypatch):
+    import threading
+
+    client, factory = api_file
+    _patch_openid_transport(monkeypatch, _valid_transport_handler)
+    _login(client)
+    _add_account(client, STEAM_B)
+    token = client.cookies["cs2_session"]
+    headers = _csrf(client)
+    barrier = threading.Barrier(2)
+    outcomes = []
+
+    def worker():
+        with TestClient(app) as thread_client:
+            thread_client.cookies.set("cs2_session", token)
+            barrier.wait(timeout=10)
+            response = thread_client.post(
+                f"{ACCOUNTS_PATH}/{STEAM_A}/switch", headers=headers
+            )
+            outcomes.append(response.status_code)
+
+    threads = [threading.Thread(target=worker) for _ in range(2)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=30)
+    assert outcomes.count(200) == 1, outcomes
+    assert all(code in {200, 401, 403, 409} for code in outcomes), outcomes
+    with factory() as db:
+        assert db.get(Session, digest(token)) is None

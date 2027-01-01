@@ -1,7 +1,10 @@
 <script setup lang="ts">
-import { UsersRound, Plus, ChevronDown, Check } from 'lucide-vue-next'
+import { UsersRound, Plus, ChevronDown, Check, Trash2 } from 'lucide-vue-next'
 import { avatarInitial } from '../utils/profile'
 type Account = { steamId: string; nickname: string; avatar: string }
+// Mirrors backend STEAM_ACCOUNTS_MAX_PER_SESSION (default 5). The server
+// enforces the bound in the OpenID callback; this only labels the list.
+const MAX_ACCOUNTS = 5
 const store = useCompanion()
 const route = useRoute()
 const router = useRouter()
@@ -9,7 +12,24 @@ const expanded = ref(false)
 const accounts = ref<Account[]>([])
 const pending = ref('')
 const error = ref('')
+const confirmingRemove = ref('')
+const trigger = ref<HTMLButtonElement>()
+const cancelRemove = ref<HTMLButtonElement>()
 const disabled = computed(() => !!pending.value || store.loggingOut || store.sessionUncertain)
+// Loading the list must not disable the trigger: a disabled button drops
+// keyboard focus to <body>, which would strand Escape handling outside the
+// switcher. Switching/removing still disables everything.
+const triggerDisabled = computed(
+  () =>
+    store.loggingOut ||
+    store.sessionUncertain ||
+    (pending.value !== '' && pending.value !== 'list')
+)
+// Avatars come from the verified Steam profile; render only https images so a
+// stored value can never become an active-content or credential URL.
+function avatarUrl(row: Account) {
+  return row.avatar.startsWith('https://') ? row.avatar : ''
+}
 async function load() {
   const identity = store.profile?.steamId
   pending.value = 'list'
@@ -22,17 +42,30 @@ async function load() {
   } catch {
     error.value = 'Could not load accounts. Close and reopen to retry.'
   } finally {
-    pending.value = ''
+    if (pending.value === 'list') pending.value = ''
   }
 }
 function toggle() {
   expanded.value = !expanded.value
+  confirmingRemove.value = ''
   if (expanded.value) void load()
+}
+function collapse() {
+  expanded.value = false
+  confirmingRemove.value = ''
+  void nextTick(() => trigger.value?.focus())
+}
+function onKeydown(event: KeyboardEvent) {
+  if (event.key === 'Escape' && expanded.value) {
+    event.preventDefault()
+    collapse()
+  }
 }
 async function choose(id?: string) {
   if (disabled.value) return
   pending.value = id || 'add'
   error.value = ''
+  confirmingRemove.value = ''
   try {
     if (!id) {
       const { url } = await store.api<{ url: string }>('/v1/accounts/steam/add', 'POST')
@@ -50,18 +83,44 @@ async function choose(id?: string) {
       : 'Could not open Steam. Try again.'
   }
 }
+async function askRemove(row: Account) {
+  confirmingRemove.value = row.steamId
+  await nextTick()
+  cancelRemove.value?.focus()
+}
+function cancelRemoveAccount() {
+  if (pending.value) return
+  confirmingRemove.value = ''
+  void nextTick(() => trigger.value?.focus())
+}
+async function removeAccount(row: Account) {
+  if (disabled.value || confirmingRemove.value !== row.steamId) return
+  pending.value = 'remove:' + row.steamId
+  error.value = ''
+  try {
+    await store.api('/v1/accounts/steam/' + row.steamId, 'DELETE')
+    notifySessionChange()
+    window.location.reload()
+  } catch {
+    pending.value = ''
+    error.value =
+      'Removal unconfirmed. The account may still be saved — reload to check.'
+  }
+}
 function restore(event: PageTransitionEvent) {
   if (event.persisted) window.location.reload()
 }
 onMounted(() => {
   window.addEventListener('pageshow', restore)
   const result = route.query.account
-  if (result === 'existing' || result === 'added') {
+  if (result === 'existing' || result === 'added' || result === 'limit') {
     notifySessionChange()
     store.message(
       result === 'added'
         ? 'Steam account added'
-        : 'Already saved. To add another account, change accounts on Steam.'
+        : result === 'limit'
+          ? `This session already remembers ${MAX_ACCOUNTS} accounts. Remove one before adding another.`
+          : 'That account was already saved — it is now active. To add a different one, choose another account on Steam.'
     )
     void router.replace('/profile')
     toggle()
@@ -73,17 +132,19 @@ watch(
   () => {
     expanded.value = false
     accounts.value = []
+    confirmingRemove.value = ''
   }
 )
 </script>
 <template>
-  <div class="panel switcher">
+  <div class="panel switcher" @keydown="onKeydown">
     <button
+      ref="trigger"
       class="trigger"
       type="button"
       :aria-expanded="expanded"
       aria-controls="steam-list"
-      :disabled="disabled"
+      :disabled="triggerDisabled"
       @click="toggle"
     >
       <UsersRound :size="19" aria-hidden="true" />Switch account<ChevronDown
@@ -94,33 +155,84 @@ watch(
     <div v-show="expanded" id="steam-list">
       <p v-if="pending === 'list'" role="status">Loading accounts…</p>
       <template v-else>
-        <button
-          v-for="row in accounts"
-          :key="row.steamId"
-          type="button"
-          class="steam-choice"
-          :disabled="disabled || row.steamId === store.profile?.steamId"
-          @click="choose(row.steamId)"
+        <p v-if="accounts.length" class="count">
+          {{ accounts.length }} of {{ MAX_ACCOUNTS }} accounts saved
+        </p>
+        <div v-for="row in accounts" :key="row.steamId" class="steam-row">
+          <button
+            type="button"
+            class="steam-choice"
+            :disabled="disabled || row.steamId === store.profile?.steamId"
+            @click="choose(row.steamId)"
+          >
+            <span class="portrait" aria-hidden="true">
+              {{ avatarInitial(row.nickname) || '•' }}
+              <img
+                v-if="avatarUrl(row)"
+                :src="avatarUrl(row)"
+                alt=""
+                referrerpolicy="no-referrer"
+                @error="row.avatar = ''"
+              />
+            </span>
+            <span class="details"
+              ><strong>{{ row.nickname || 'Steam account' }}</strong
+              ><small>{{ row.steamId }}</small></span
+            >
+            <span v-if="row.steamId === store.profile?.steamId" class="active-label"
+              ><Check :size="14" aria-hidden="true" />Active</span
+            >
+            <span v-else>{{ pending === row.steamId ? 'Switching…' : 'Switch' }}</span>
+          </button>
+          <button
+            v-if="row.steamId !== store.profile?.steamId"
+            type="button"
+            class="remove"
+            :disabled="disabled"
+            :aria-label="`Remove ${row.nickname || 'Steam account'}`"
+            @click="askRemove(row)"
+          >
+            <Trash2 :size="18" aria-hidden="true" />
+          </button>
+        </div>
+        <div
+          v-if="confirmingRemove"
+          class="confirm-remove"
+          role="group"
+          aria-label="Confirm removing account"
+          :aria-busy="!!pending"
         >
-          <span class="portrait" aria-hidden="true">
-            {{ avatarInitial(row.nickname) || '•' }}
-            <img
-              v-if="row.avatar"
-              :src="row.avatar"
-              alt=""
-              referrerpolicy="no-referrer"
-              @error="row.avatar = ''"
-            />
-          </span>
-          <span class="details"
-            ><strong>{{ row.nickname || 'Steam account' }}</strong
-            ><small>{{ row.steamId }}</small></span
-          >
-          <span v-if="row.steamId === store.profile?.steamId" class="active-label"
-            ><Check :size="14" aria-hidden="true" />Active</span
-          >
-          <span v-else>{{ pending === row.steamId ? 'Switching…' : 'Switch' }}</span>
-        </button>
+          <p>
+            Remove
+            {{
+              accounts.find((row) => row.steamId === confirmingRemove)?.nickname ||
+              'this account'
+            }}
+            from this session? You can add it again by signing in with Steam.
+          </p>
+          <div class="confirm-actions">
+            <button
+              ref="cancelRemove"
+              type="button"
+              :disabled="!!pending"
+              @click="cancelRemoveAccount"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              class="danger"
+              :aria-disabled="!!pending"
+              @click="
+                removeAccount(
+                  accounts.find((row) => row.steamId === confirmingRemove) as Account
+                )
+              "
+            >
+              {{ pending.startsWith('remove:') ? 'Removing…' : 'Remove account' }}
+            </button>
+          </div>
+        </div>
         <button type="button" class="add" :disabled="disabled" @click="choose()">
           <Plus :size="17" aria-hidden="true" />{{
             pending === 'add' ? 'Opening Steam…' : 'Add Steam account'
@@ -143,11 +255,13 @@ watch(
   display: flex;
   align-items: center;
   gap: 10px;
-  width: 100%;
   min-height: 48px;
   color: var(--profile-gold);
   font-weight: 600;
   font-size: 15px;
+}
+.trigger {
+  width: 100%;
 }
 .trigger svg:last-child {
   margin-left: auto;
@@ -155,10 +269,38 @@ watch(
 .trigger[aria-expanded='true'] svg:last-child {
   transform: rotate(180deg);
 }
-.steam-choice,
+.steam-row {
+  display: flex;
+  align-items: stretch;
+  border-top: 1px solid var(--profile-line);
+}
+.steam-choice {
+  flex: 1;
+  min-width: 0;
+  padding: 12px 0;
+  text-align: left;
+}
+.remove {
+  justify-content: center;
+  width: 48px;
+  flex: none;
+}
 .add {
+  width: 100%;
   border-top: 1px solid var(--profile-line);
   padding: 12px 0;
+}
+.confirm-remove {
+  border-top: 1px solid var(--profile-line);
+  padding: 12px 0;
+}
+.confirm-actions {
+  display: flex;
+  gap: 8px;
+}
+.confirm-actions button {
+  min-height: 44px;
+  padding: 0 16px;
 }
 .portrait {
   position: relative;
@@ -166,6 +308,7 @@ watch(
   place-items: center;
   width: 34px;
   height: 34px;
+  flex: none;
   overflow: hidden;
   border-radius: 50%;
   background: var(--profile-surface-2);
@@ -200,7 +343,15 @@ watch(
 .switcher p {
   margin: 0 0 12px;
 }
+.count {
+  margin-top: 12px;
+}
 .switcher [role='alert'] {
   color: var(--profile-gold);
+}
+@media (prefers-reduced-motion: reduce) {
+  .trigger svg:last-child {
+    transform: none;
+  }
 }
 </style>
