@@ -1,0 +1,168 @@
+/*
+ * Pull-to-refresh chrome.
+ *
+ * One indicator for every screen: a dark glass pill with the app's amber
+ * accent ring. The ring fills with finger travel while pulling, spins as a
+ * segmented arc while the screen's real refresh runs, then lands on a check
+ * (updated) or a cross (failed) before settling away. Content movement is a
+ * compositor transform only — no layout space is ever reserved or removed,
+ * so nothing jumps when the gesture starts or ends.
+ */
+html,
+body {
+  /* The app catches overscroll pulls itself; the browser must not also
+     try to refresh or chain the gesture to an ancestor scroller. */
+  overscroll-behavior-y: none;
+}
+
+.ptr-root {
+  --ptr-success: #51d8a6;
+  --ptr-failure: #ff8a7a;
+  position: relative;
+  /* Vertical pans stay native (the page scrolls); horizontal pans are
+     delivered to the gesture layer, which cancels itself for them. */
+  touch-action: pan-y;
+}
+
+.ptr-content {
+  will-change: transform;
+}
+
+.ptr-content.is-settling {
+  transition: transform 300ms cubic-bezier(0.22, 0.9, 0.3, 1);
+}
+
+.ptr-root.is-pulling {
+  -webkit-touch-callout: none;
+}
+
+.ptr-indicator {
+  position: absolute;
+  z-index: 35;
+  top: 6px;
+  left: 50%;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 44px;
+  padding: 6px 16px 6px 9px;
+  border: 1px solid color-mix(in srgb, var(--gold) 42%, transparent);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--surface) 88%, transparent);
+  color: var(--text);
+  box-shadow:
+    0 10px 28px #0006,
+    inset 0 1px #ffffff14;
+  backdrop-filter: blur(16px) saturate(1.25);
+  -webkit-backdrop-filter: blur(16px) saturate(1.25);
+  pointer-events: none;
+  opacity: 0;
+  will-change: transform, opacity;
+}
+
+.ptr-indicator.is-settling {
+  transition:
+    transform 300ms cubic-bezier(0.22, 0.9, 0.3, 1),
+    opacity 220ms ease;
+}
+
+.ptr-label {
+  font-size: 12px;
+  font-weight: 750;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+}
+
+.ptr-ring {
+  position: relative;
+  flex: none;
+  width: 32px;
+  height: 32px;
+  display: grid;
+  place-items: center;
+  color: var(--gold);
+}
+
+.ptr-ring svg {
+  width: 32px;
+  height: 32px;
+  transform: rotate(-90deg);
+}
+
+.ptr-ring circle {
+  fill: none;
+  stroke-width: 3;
+}
+
+.ptr-track {
+  stroke: color-mix(in srgb, var(--gold) 20%, transparent);
+}
+
+.ptr-progress {
+  stroke: var(--gold);
+  stroke-linecap: round;
+  transition: stroke 180ms ease;
+}
+
+.ptr-icon {
+  position: absolute;
+  transition: transform 180ms cubic-bezier(0.22, 0.9, 0.3, 1);
+}
+
+.ptr-ring.is-armed .ptr-icon {
+  transform: rotate(180deg);
+}
+
+.ptr-ring.is-refreshing svg {
+  animation: ptr-spin 900ms linear infinite;
+}
+
+.ptr-ring.is-success {
+  color: var(--ptr-success);
+}
+
+.ptr-ring.is-success .ptr-progress {
+  stroke: var(--ptr-success);
+}
+
+.ptr-ring.is-failure {
+  color: var(--ptr-failure);
+}
+
+.ptr-ring.is-failure .ptr-progress {
+  stroke: var(--ptr-failure);
+}
+
+.ptr-indicator.is-success {
+  border-color: color-mix(in srgb, var(--ptr-success) 45%, transparent);
+}
+
+.ptr-indicator.is-failure {
+  border-color: color-mix(in srgb, var(--ptr-failure) 45%, transparent);
+}
+
+@keyframes ptr-spin {
+  from {
+    transform: rotate(-90deg);
+  }
+  to {
+    transform: rotate(270deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ptr-content,
+  .ptr-indicator,
+  .ptr-icon,
+  .ptr-progress {
+    transition: none !important;
+  }
+
+  .ptr-ring.is-refreshing svg {
+    animation: none;
+  }
+
+  .ptr-ring.is-armed .ptr-icon {
+    transform: none;
+  }
+}

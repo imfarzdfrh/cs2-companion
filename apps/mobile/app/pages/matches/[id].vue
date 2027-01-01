@@ -27,28 +27,47 @@ const route = useRoute(),
   unlinked = ref(false),
   loading = ref(true)
 let loadVersion = 0
-async function load() {
+let loaded = false
+/**
+ * Loads this match. Pull-to-refresh (`background`) keeps the report on
+ * screen while it revalidates and reports failure honestly; the route +
+ * version guard means a stale answer can never land under another match.
+ */
+async function load(background = false): Promise<boolean> {
   const version = ++loadVersion
   // Remember which match this load belongs to: a response is applied only
   // while it is still the latest load AND the route still points at the
   // same match, so a previous match can never appear under a new URL.
   const requestedId = String(route.params.id)
   const isCurrent = () => version === loadVersion && String(route.params.id) === requestedId
-  loading.value = true
-  error.value = ''
-  unlinked.value = false
-  match.value = null
+  const keepCurrent = background && loaded
+  loading.value = !keepCurrent
+  if (!keepCurrent) {
+    error.value = ''
+    unlinked.value = false
+    match.value = null
+  }
   try {
     const data = await store.api<MatchDetail>(
       '/v1/matches/' + encodeURIComponent(requestedId)
     )
     // A newer load (navigation to another match) supersedes this response.
-    if (isCurrent()) match.value = data
+    if (!isCurrent()) return false
+    match.value = data
+    error.value = ''
+    unlinked.value = false
+    loaded = true
+    return true
   } catch (e) {
-    if (isCurrent()) {
-      if (isFaceitUnlinkedError(e)) unlinked.value = true
-      else error.value = (e as Error).message
+    if (!isCurrent()) return false
+    if (isFaceitUnlinkedError(e)) {
+      unlinked.value = true
+      loaded = true
+      if (!keepCurrent) match.value = null
+      return true
     }
+    if (!keepCurrent) error.value = (e as Error).message
+    return false
   } finally {
     if (isCurrent()) loading.value = false
   }
@@ -73,7 +92,8 @@ onBeforeUnmount(() => {
 onMounted(load)
 </script>
 <template>
-  <section class="page">
+  <PullToRefresh :refresh="() => load(true)" :disabled="loading">
+    <section class="page">
     <FaceitEmpty v-if="unlinked" />
     <AsyncState v-else :loading="loading" :error="error" @retry="load">
       <header class="match-hero">
@@ -127,7 +147,8 @@ onMounted(load)
       </table>
       <p v-else class="empty panel">Individual statistics are not available for this match.</p>
     </AsyncState>
-  </section>
+    </section>
+  </PullToRefresh>
 </template>
 
 <style scoped>

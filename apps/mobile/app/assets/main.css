@@ -1657,19 +1657,10 @@ select { min-height: 48px; font-size: 16px; }
 .player-intro .player-identity { flex: 1; min-width: 0; }
 .player-intro .profile-retry { margin-top: 4px; }
 .player-intro .player-identity h1 { overflow: visible; }
-.profile-refresh {
-  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
-  min-height: 38px; margin-top: 12px; padding: 0 12px; border: 1px solid var(--border);
-  border-radius: 8px; background: var(--surface); color: var(--gold);
-  font-size: 11px; font-weight: 700;
-}
-.profile-refresh svg.spinning { animation: boot-spin 900ms linear infinite; }
-.profile-card .profile-refresh { margin-bottom: 4px; }
 .wordmark { min-width: 0; }
 @media (prefers-reduced-motion: reduce) {
   .skeleton-line { animation: none; }
-  .profile-retry svg.spinning,
-  .profile-refresh svg.spinning { animation: none; }
+  .profile-retry svg.spinning { animation: none; }
 }
 /* Session gate splash, connection error and Steam sign-in states */
 .splash-inner { display: flex; flex-direction: column; align-items: center; gap: 14px; color: #d8a25a; text-align: center; padding: 24px; }

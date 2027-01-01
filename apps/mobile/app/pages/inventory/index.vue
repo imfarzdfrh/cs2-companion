@@ -4,7 +4,6 @@ import {
   ChevronRight,
   LayoutGrid,
   List,
-  RefreshCw,
   Search,
   SlidersHorizontal,
 } from 'lucide-vue-next'
@@ -30,6 +29,7 @@ const CHIP_LIMIT = 7
 const DEBOUNCE = 250
 
 const store = useInventory()
+const session = useCompanion()
 const filters = ref(defaultFilters())
 const filtersOpen = ref(false)
 const chipsOpen = ref(false)
@@ -74,6 +74,20 @@ const status = computed(() => {
   if (store.data?.stale) return { text: 'Refresh due', tone: 'warn' }
   return { text: 'Up to date', tone: 'good' }
 })
+
+/**
+ * Pull-to-refresh: the store's real Steam refresh (POST), coalesced with
+ * any request already running and refused during the server cooldown.
+ * Filters, search, sort and layout are local state and stay untouched.
+ */
+async function pullRefresh(): Promise<boolean> {
+  if (providerOff.value) return false
+  const updated = await store.refresh()
+  if (!updated && wait.value && store.data) {
+    session.message(`Steam refresh available in ${wait.value}`)
+  }
+  return updated
+}
 
 function clearFilters() {
   filters.value = { ...defaultFilters(), sort: filters.value.sort }
@@ -130,7 +144,9 @@ onUnmounted(() => {
 })
 </script>
 <template>
-  <section class="page inventory" :aria-busy="store.loading">
+  <div>
+    <PullToRefresh :refresh="pullRefresh" failure-label="Inventory not updated">
+      <section class="page inventory" :aria-busy="store.loading">
     <header class="inventory-header">
       <div>
         <h1>Inventory</h1>
@@ -145,17 +161,6 @@ onUnmounted(() => {
         <p v-else>Your CS2 items from Steam</p>
       </div>
       <span class="inventory-status" :class="status.tone">{{ status.text }}</span>
-      <button
-        v-if="!providerOff"
-        type="button"
-        class="icon-button"
-        aria-label="Refresh inventory"
-        :title="wait ? `Refresh available in ${wait}` : 'Refresh inventory'"
-        :disabled="store.loading || !!wait"
-        @click="store.refresh()"
-      >
-        <RefreshCw :size="20" :class="{ 'inventory-spin': store.loading }" />
-      </button>
     </header>
 
     <p v-if="store.slow" class="inventory-note">
@@ -326,7 +331,9 @@ onUnmounted(() => {
     <NuxtLink to="/inventory/catalog" class="inventory-link">
       Skin catalog and favorites <ChevronRight :size="16" />
     </NuxtLink>
+      </section>
+    </PullToRefresh>
     <InventoryDetails v-if="selected" :entry="selected" @close="selected = null" />
-  </section>
+  </div>
 </template>
 <style src="~/assets/inventory.css"></style>

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ChevronRight, ExternalLink, LogOut, Radio, RefreshCw, ShieldCheck } from 'lucide-vue-next'
+import { ChevronRight, ExternalLink, LogOut, Radio, ShieldCheck } from 'lucide-vue-next'
 import { ApiError } from '../../../../packages/api-client'
 const store = useCompanion(),
   sound = ref(true),
@@ -35,13 +35,16 @@ async function connect() {
     busy.value = false
   }
 }
-async function refreshSteam() {
+/**
+ * Pull-to-refresh: run the store's real Steam sync for the signed-in
+ * account. Returns false on any failure — network error, provider error, a
+ * response for a different SteamID, or a session that ended mid-flight —
+ * so the indicator never claims an update that did not happen. The shared
+ * profile updates in place on success; no page reload is involved.
+ */
+async function refreshSteam(): Promise<boolean> {
   const updated = await store.syncProfile(true)
-  // A 401 is handled by the store (state cleared, redirect to Welcome).
-  if (!store.profile) return
-  store.message(
-    updated ? 'Steam profile updated' : store.profileError || 'Could not refresh Steam profile. Try again.'
-  )
+  return !!updated && !!store.profile
 }
 // Unlinking hides stats and match history, so it takes a second, explicit tap.
 // The request and its in-flight state live in the store (`unlinkFaceit`).
@@ -137,7 +140,13 @@ onMounted(() => {
 watch(() => store.profile?.settings, syncPreferences)
 </script>
 <template>
-  <section class="page profile-page">
+  <PullToRefresh
+    :refresh="refreshSteam"
+    :disabled="!store.profile"
+    success-label="Steam profile updated"
+    failure-label="Steam refresh failed"
+  >
+    <section class="page profile-page">
     <h1>Your profile</h1>
     <div class="profile-card panel identity">
       <div class="avatar large">
@@ -150,16 +159,6 @@ watch(() => store.profile?.settings, syncPreferences)
         </p>
         <span class="pill">STEAM VERIFIED</span>
         <ProfileRetry />
-        <button
-          v-if="store.profile"
-          type="button"
-          class="profile-refresh"
-          :disabled="store.profileSyncing"
-          @click="refreshSteam"
-        >
-          <RefreshCw :size="14" :class="{ spinning: store.profileSyncing }" aria-hidden="true" />
-          {{ store.profileSyncing ? 'Updating…' : 'Update from Steam' }}
-        </button>
       </div>
     </div>
 
@@ -300,5 +299,6 @@ watch(() => store.profile?.settings, syncPreferences)
       <LogOut :size="18" aria-hidden="true" /> Sign out
     </button>
     <p class="fine-print centered">CS2 COMPANION · FOUNDATION 0.1.0</p>
-  </section>
+    </section>
+  </PullToRefresh>
 </template>

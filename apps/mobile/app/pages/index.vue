@@ -16,39 +16,86 @@ const matchesError = ref('')
 const matchesUnlinked = ref(false)
 let statsVersion = 0
 let matchesVersion = 0
-async function loadStats() {
+let statsLoaded = false
+let matchesLoaded = false
+/**
+ * Loads FACEIT stats. With `background` (pull-to-refresh) the current stats
+ * stay on screen while the new answer is fetched and only a genuine first
+ * load shows the skeleton; a failed background refresh keeps the old stats
+ * and resolves false so the indicator reports the failure.
+ */
+async function loadStats(background = false): Promise<boolean> {
   const version = ++statsVersion
-  statsLoading.value = true
-  statsError.value = ''
-  statsUnlinked.value = false
-  stats.value = null
+  const keepCurrent = background && statsLoaded
+  statsLoading.value = !keepCurrent
+  if (!keepCurrent) {
+    statsError.value = ''
+    statsUnlinked.value = false
+    stats.value = null
+  }
   try {
     const data = await store.stats()
-    if (version === statsVersion) stats.value = data
+    if (version !== statsVersion) return false
+    stats.value = data
+    statsError.value = ''
+    statsUnlinked.value = false
+    statsLoaded = true
+    return true
   } catch (e) {
-    if (version !== statsVersion) return
-    if (isFaceitUnlinkedError(e)) statsUnlinked.value = true
-    else statsError.value = (e as Error).message
+    if (version !== statsVersion) return false
+    if (isFaceitUnlinkedError(e)) {
+      // A definitive answer from the server, not a failed refresh.
+      statsUnlinked.value = true
+      statsError.value = ''
+      statsLoaded = true
+      if (!keepCurrent) stats.value = null
+      return true
+    }
+    if (!keepCurrent) statsError.value = (e as Error).message
+    return false
   } finally {
     if (version === statsVersion) statsLoading.value = false
   }
 }
-async function loadMatches() {
+async function loadMatches(background = false): Promise<boolean> {
   const version = ++matchesVersion
-  matchesLoading.value = true
-  matchesError.value = ''
-  matchesUnlinked.value = false
-  matches.value = []
+  const keepCurrent = background && matchesLoaded
+  matchesLoading.value = !keepCurrent
+  if (!keepCurrent) {
+    matchesError.value = ''
+    matchesUnlinked.value = false
+    matches.value = []
+  }
   try {
     const data = await store.matches()
-    if (version === matchesVersion) matches.value = data
+    if (version !== matchesVersion) return false
+    matches.value = data
+    matchesError.value = ''
+    matchesUnlinked.value = false
+    matchesLoaded = true
+    return true
   } catch (e) {
-    if (version !== matchesVersion) return
-    if (isFaceitUnlinkedError(e)) matchesUnlinked.value = true
-    else matchesError.value = (e as Error).message
+    if (version !== matchesVersion) return false
+    if (isFaceitUnlinkedError(e)) {
+      matchesUnlinked.value = true
+      matchesError.value = ''
+      matchesLoaded = true
+      if (!keepCurrent) matches.value = []
+      return true
+    }
+    if (!keepCurrent) matchesError.value = (e as Error).message
+    return false
   } finally {
     if (version === matchesVersion) matchesLoading.value = false
   }
+}
+/** Pull-to-refresh: both dashboard sections reload in parallel. */
+async function refreshHome(): Promise<boolean> {
+  const [statsUpdated, matchesUpdated] = await Promise.all([
+    loadStats(true),
+    loadMatches(true),
+  ])
+  return statsUpdated && matchesUpdated
 }
 const metrics = computed(() => [
   { label: 'K/D ratio', value: stats.value?.kd, icon: Crosshair },
@@ -79,7 +126,8 @@ onMounted(() => {
 </script>
 
 <template>
-  <section class="page dashboard">
+  <PullToRefresh :refresh="refreshHome" :disabled="statsLoading || matchesLoading">
+    <section class="page dashboard">
     <div class="player-intro">
       <NuxtLink to="/profile" class="avatar player-avatar" aria-label="Your profile">
         <PlayerAvatar :icon-size="22" />
@@ -138,5 +186,6 @@ onMounted(() => {
     <NuxtLink class="companion-callout" to="/companion">
       <span class="status-dot muted" /><div><strong>Match companion</strong><p>Check available features</p></div><ChevronRight :size="18" />
     </NuxtLink>
-  </section>
+    </section>
+  </PullToRefresh>
 </template>

@@ -9,28 +9,52 @@ const store = useCompanion(),
   unlinked = ref(false),
   loading = ref(true)
 let loadVersion = 0
-async function load() {
+let loaded = false
+/**
+ * Loads stats plus the selected period's ELO snapshots. A pull-to-refresh
+ * (`background`) keeps the visible stats and chart while fetching, keeps
+ * them on failure, and resolves false so the indicator can say so.
+ */
+async function load(background = false): Promise<boolean> {
   const version = ++loadVersion
-  loading.value = true
-  error.value = ''
-  unlinked.value = false
+  const keepCurrent = background && loaded
+  loading.value = !keepCurrent
+  if (!keepCurrent) {
+    error.value = ''
+    unlinked.value = false
+  }
   try {
     const stats = await store.stats()
-    if (version !== loadVersion) return
+    if (version !== loadVersion) return false
     data.value = stats
+    error.value = ''
+    unlinked.value = false
     const history = await store.api<{ elo: number; date: string }[]>(
       '/v1/snapshots?days=' + days.value
     )
-    if (version !== loadVersion) return
+    if (version !== loadVersion) return false
     points.value = (Array.isArray(history) ? history : [])
       .filter((p) => Number.isFinite(p?.elo) && Number.isFinite(Date.parse(p?.date)))
       .sort((a, b) => Date.parse(a.date) - Date.parse(b.date))
+    loaded = true
+    return true
   } catch (e) {
-    if (version !== loadVersion) return
-    data.value = null
-    points.value = []
-    if (isFaceitUnlinkedError(e)) unlinked.value = true
-    else error.value = (e as Error).message
+    if (version !== loadVersion) return false
+    if (isFaceitUnlinkedError(e)) {
+      unlinked.value = true
+      loaded = true
+      if (!keepCurrent) {
+        data.value = null
+        points.value = []
+      }
+      return true
+    }
+    if (!keepCurrent) {
+      data.value = null
+      points.value = []
+      error.value = (e as Error).message
+    }
+    return false
   } finally {
     if (version === loadVersion) loading.value = false
   }
@@ -52,11 +76,16 @@ const change = computed(() => points.value.length > 1 ? points.value[points.valu
 function shortDate(date: string) {
   return new Date(date).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })
 }
-onMounted(load)
-watch(days, load)
+onMounted(() => {
+  void load()
+})
+watch(days, () => {
+  void load()
+})
 </script>
 <template>
-  <section class="page">
+  <PullToRefresh :refresh="() => load(true)" :disabled="loading">
+    <section class="page">
     <span class="eyebrow">FACEIT</span>
     <h1>Your progress</h1>
 
@@ -139,7 +168,8 @@ watch(days, load)
         </div>
       </AsyncState>
     </template>
-  </section>
+    </section>
+  </PullToRefresh>
 </template>
 
 <style scoped>

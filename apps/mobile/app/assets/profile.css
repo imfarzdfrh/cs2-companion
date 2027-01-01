@@ -104,10 +104,6 @@
 .profile-page .identity .profile-retry {
   margin-top: 8px;
 }
-.profile-page .identity .profile-refresh {
-  min-height: 44px;
-  margin-top: 4px;
-}
 .profile-page .pill {
   border-radius: var(--profile-radius-sm);
   background: var(--profile-surface-2);

@@ -9,6 +9,7 @@ import {
   mockAppData,
   mockSessionUser,
 } from './support/mocks'
+import { ptrIndicator, pullDown } from './support/pull-to-refresh'
 
 type Answer = Inventory | { status: number; code: string; retryAfter?: number }
 type Step = Answer | (() => Promise<Answer>)
@@ -174,19 +175,21 @@ test('an unexpected link scheme or image host is never rendered', async ({ page 
   await expect(page.locator('img[src*="evil"]')).toHaveCount(0)
 })
 
-test('manual refresh sends CSRF, keeps items visible and respects the cooldown', async ({ page }) => {
+test('pull-to-refresh sends CSRF, keeps items visible and respects the cooldown', async ({ page }) => {
   const gate = deferred<Answer>()
   const calls = await serve(page, inventoryBody([inventoryItem(1)]), () => gate.promise)
   await page.goto('/inventory')
   await expect(cards(page)).toHaveCount(1)
-  await refreshButton(page).click()
+  await pullDown(page)
   await expect(page.locator('.inventory-status')).toHaveText('Updating')
-  await expect(refreshButton(page)).toBeDisabled()
+  await expect(ptrIndicator(page)).toContainText('Refreshing…')
   await expect(cards(page)).toHaveCount(1)
   gate.resolve(inventoryBody(mixedItems, { refreshAvailableIn: 60 }))
   await expect(cards(page)).toHaveCount(6)
-  await expect(refreshButton(page)).toBeDisabled()
-  await expect(refreshButton(page)).toHaveAttribute('title', /Refresh available in/)
+  await expect(page.getByRole('button', { name: 'Refresh inventory' })).toHaveCount(0)
+  // During the server cooldown a further pull is refused without a request.
+  await pullDown(page)
+  await expect(page.locator('.toast')).toContainText(/Steam refresh available in/)
   expect(calls).toEqual([
     { method: 'GET', csrf: 'csrf-alice' },
     { method: 'POST', csrf: 'csrf-alice' },
@@ -380,7 +383,7 @@ test('sign-out and an account switch drop the inventory and late answers', async
   )
   await page.goto('/inventory')
   await expect(cards(page)).toHaveCount(1)
-  await refreshButton(page).click()
+  await pullDown(page)
   await page.getByRole('navigation').getByRole('link', { name: 'Profile' }).click()
   await page.getByRole('button', { name: 'Sign out' }).click()
   await expect(page).toHaveURL(/\/welcome$/)
@@ -474,7 +477,7 @@ test('reduced motion stops the animations', async ({ page }) => {
   await page.goto('/inventory')
   const names = () =>
     page.evaluate(() =>
-      ['.inventory-skeleton i', '.inventory-spin', '.inventory-sheet', '.inventory-grid li']
+      ['.inventory-skeleton i', '.inventory-sheet', '.inventory-grid li']
         .map((selector) => document.querySelector(selector))
         .filter((element) => element !== null)
         .map((element) => getComputedStyle(element).animationName)

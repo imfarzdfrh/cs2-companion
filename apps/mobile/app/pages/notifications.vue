@@ -6,15 +6,33 @@ const store = useCompanion(),
   loading = ref(true),
   error = ref('')
 const unread = computed(() => items.value.filter(item => !item.read).length)
-async function load() {
-  loading.value = true
+let loadVersion = 0
+let loaded = false
+/**
+ * Loads notifications. Pull-to-refresh keeps the current inbox visible
+ * while revalidating; the version + account guard drops any answer that
+ * lands after a newer load or an account switch.
+ */
+async function load(background = false): Promise<boolean> {
+  const version = ++loadVersion
+  const steamId = store.profile?.steamId
+  const isCurrent = () => version === loadVersion && steamId === store.profile?.steamId
+  const keepCurrent = background && loaded
+  loading.value = !keepCurrent
+  if (!keepCurrent) error.value = ''
   try {
-    items.value = await store.notifications()
+    const data = await store.notifications()
+    if (!isCurrent()) return false
+    items.value = Array.isArray(data) ? data : []
     error.value = ''
+    loaded = true
+    return true
   } catch (e) {
-    error.value = (e as Error).message
+    if (!isCurrent()) return false
+    if (!keepCurrent) error.value = (e as Error).message
+    return false
   } finally {
-    loading.value = false
+    if (version === loadVersion) loading.value = false
   }
 }
 async function read(item: Notice) {
@@ -25,10 +43,13 @@ async function read(item: Notice) {
     store.message((e as Error).message)
   }
 }
-onMounted(load)
+onMounted(() => {
+  void load()
+})
 </script>
 <template>
-  <section class="page">
+  <PullToRefresh :refresh="() => load(true)" :disabled="loading">
+    <section class="page">
     <header class="inbox-title">
       <h1>Notifications</h1>
       <span v-if="!loading && !error && unread" role="status">{{ unread }} unread</span>
@@ -56,7 +77,8 @@ onMounted(load)
         <p>Verified provider events and sync updates will appear here.</p>
       </div></AsyncState
     >
-  </section>
+    </section>
+  </PullToRefresh>
 </template>
 
 <style scoped>

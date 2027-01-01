@@ -544,7 +544,7 @@ test('Profile page uses the Pro Max identity, accounts, appearance and preferenc
   await expect(identity.locator('.steam-id')).toHaveText('SteamID 76561198000000001')
   await expect(identity.locator('.pill')).toHaveText('STEAM VERIFIED')
   await expect(identity.locator('.pill')).toHaveCSS('border-radius', '4px')
-  await expect(identity.getByRole('button', { name: 'Update from Steam' })).toBeVisible()
+  await expect(identity.getByRole('button', { name: 'Update from Steam' })).toHaveCount(0)
 
   // Connected accounts: slash heading, gold shield, orange F mark, linked name.
   const accountsTitle = profilePage.locator('.section-title').first().locator('h2')

@@ -10,16 +10,39 @@ const store = useCompanion(),
   error = ref(''),
   loading = ref(true),
   preview = ref(false)
-async function load() {
-  loading.value = true
-  error.value = ''
+let loadVersion = 0
+let loaded = false
+/**
+ * Loads the curated catalog. Pull-to-refresh keeps the showcase, tab,
+ * search and category on screen, preserves the selected skin when it is
+ * still in the refreshed list, and keeps the old list on failure.
+ */
+async function load(background = false): Promise<boolean> {
+  const version = ++loadVersion
+  const steamId = store.profile?.steamId
+  const selectedId = selected.value?.id ?? null
+  const isCurrent = () => version === loadVersion && steamId === store.profile?.steamId
+  const keepCurrent = background && loaded
+  loading.value = !keepCurrent
+  if (!keepCurrent) error.value = ''
   try {
-    items.value = await store.catalog()
-    selected.value = items.value[0] || null
+    const data = await store.catalog()
+    if (!isCurrent()) return false
+    items.value = Array.isArray(data) ? data : []
+    selected.value = keepCurrent
+      ? (items.value.find((item) => item.id === (selected.value?.id ?? selectedId)) ??
+        items.value[0] ??
+        null)
+      : items.value[0] || null
+    error.value = ''
+    loaded = true
+    return true
   } catch (e) {
-    error.value = (e as Error).message
+    if (!isCurrent()) return false
+    if (!keepCurrent) error.value = (e as Error).message
+    return false
   } finally {
-    loading.value = false
+    if (version === loadVersion) loading.value = false
   }
 }
 const filtered = computed(() =>
@@ -46,7 +69,9 @@ onUnmounted(() => {
 })
 </script>
 <template>
-  <section class="page inventory">
+  <div>
+    <PullToRefresh :refresh="() => load(true)" :disabled="loading">
+      <section class="page inventory">
     <NuxtLink to="/inventory" class="inventory-link"><ArrowLeft :size="16" /> My inventory</NuxtLink>
     <div class="section-title">
       <h1>Skin catalog <Box class="gold" :size="23" /></h1>
@@ -138,6 +163,8 @@ onUnmounted(() => {
         No items here yet. Add a favorite or change the filter.
       </p></AsyncState
     >
+      </section>
+    </PullToRefresh>
     <div v-if="preview && selected" class="modal-backdrop" @click.self="preview = false">
       <section role="dialog" aria-modal="true" aria-labelledby="preview-title" class="modal">
         <button class="icon-button" aria-label="Close preview" @click="preview = false">✕</button>
@@ -147,6 +174,6 @@ onUnmounted(() => {
         <button class="button primary" @click="preview = false">Done</button>
       </section>
     </div>
-  </section>
+  </div>
 </template>
 <style src="~/assets/inventory.css"></style>

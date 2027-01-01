@@ -14,12 +14,28 @@ const store = useCompanion(),
   unlinked = ref(false),
   moreError = ref(''),
   offset = ref(0),
-  hasMore = ref(true)
+  hasMore = ref(true),
+  refreshing = ref(false)
 let loadVersion = 0
-async function load(more = false) {
+let loaded = false
+/**
+ * Loads matches. Pull-to-refresh (`background`) keeps the loaded list on
+ * screen, then swaps in the fresh first page: pagination restarts from
+ * offset 0 while the search text and result filter (purely local state)
+ * are preserved. A failed background refresh keeps the list untouched.
+ */
+async function load(more = false, background = false): Promise<boolean> {
   // Concurrent pagination clicks must not fire overlapping offset requests.
-  if (loadingInitial.value || loadingMore.value || (more && !hasMore.value)) return
-  if (!more) {
+  if (
+    loadingInitial.value ||
+    loadingMore.value ||
+    refreshing.value ||
+    (more && !hasMore.value)
+  ) {
+    return false
+  }
+  const keepCurrent = background && !more && loaded
+  if (!more && !keepCurrent) {
     items.value = []
     offset.value = 0
     hasMore.value = true
@@ -27,37 +43,45 @@ async function load(more = false) {
   }
   const version = ++loadVersion
   if (more) loadingMore.value = true
+  else if (keepCurrent) refreshing.value = true
   else loadingInitial.value = true
   if (more) moreError.value = ''
-  else error.value = ''
+  else if (!keepCurrent) error.value = ''
   try {
     const next = more ? nextMatchOffset(offset.value) : 0
     if (more && next === null) {
       // The backend rejects offsets above its documented maximum.
       hasMore.value = false
-      return
+      return false
     }
     const response = await store.matches(next ?? 0)
-    if (version !== loadVersion) return
+    if (version !== loadVersion) return false
     // Deduplicate inside the batch and across already-loaded pages (first
     // occurrence wins, order preserved). hasMore uses the RAW response
     // length: offset advancement is offset-based, not unique-count-based.
     items.value = appendUniqueMatches(more ? items.value : [], response)
     offset.value = next ?? 0
     hasMore.value = response.length === MATCH_PAGE_SIZE && nextMatchOffset(offset.value) !== null
+    if (!more) unlinked.value = false
+    loaded = true
+    return true
   } catch (e) {
-    if (version === loadVersion) {
-      if (!more && isFaceitUnlinkedError(e)) {
-        items.value = []
-        hasMore.value = false
-        unlinked.value = true
-      } else if (more) moreError.value = (e as Error).message
-      else error.value = (e as Error).message
+    if (version !== loadVersion) return false
+    if (!more && isFaceitUnlinkedError(e)) {
+      items.value = []
+      hasMore.value = false
+      unlinked.value = true
+      loaded = true
+      return true
     }
+    if (more) moreError.value = (e as Error).message
+    else if (!keepCurrent) error.value = (e as Error).message
+    return false
   } finally {
     if (version === loadVersion) {
       loadingInitial.value = false
       loadingMore.value = false
+      refreshing.value = false
     }
   }
 }
@@ -89,7 +113,11 @@ onBeforeUnmount(() => {
 onMounted(() => load())
 </script>
 <template>
-  <section class="page match-history">
+  <PullToRefresh
+    :refresh="() => load(false, true)"
+    :disabled="loadingInitial || loadingMore || refreshing"
+  >
+    <section class="page match-history">
     <h1>Match history</h1>
     <FaceitEmpty v-if="unlinked" />
     <template v-else>
@@ -175,5 +203,6 @@ onMounted(() => load())
         </button>
       </AsyncState>
     </template>
-  </section>
+    </section>
+  </PullToRefresh>
 </template>

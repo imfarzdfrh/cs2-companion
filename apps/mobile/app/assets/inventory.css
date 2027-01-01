@@ -57,19 +57,6 @@
   color: var(--text);
   font-weight: 700;
 }
-.inventory-header .icon-button {
-  border: 1px solid var(--border);
-  background: var(--surface);
-  color: var(--gold);
-  transition: border-color 160ms ease, transform 160ms ease;
-}
-.inventory-header .icon-button:not(:disabled):hover {
-  border-color: var(--gold);
-}
-.inventory-header .icon-button:disabled {
-  color: var(--muted);
-  cursor: default;
-}
 .inventory-status {
   flex: none;
   padding: 4px 9px;
@@ -89,15 +76,6 @@
   border-color: color-mix(in srgb, var(--gold) 55%, transparent);
   color: var(--gold);
 }
-.inventory-spin {
-  animation: inventory-spin 900ms linear infinite;
-}
-@keyframes inventory-spin {
-  to {
-    transform: rotate(360deg);
-  }
-}
-
 .inventory-note {
   margin: 0 0 12px;
   padding: 11px 13px;
@@ -787,7 +765,6 @@
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .inventory-spin,
   .inventory-skeleton i {
     animation: none;
   }
@@ -795,7 +772,6 @@
   .inventory-sheet,
   .inventory-card,
   .inventory-grid li,
-  .inventory-header .icon-button,
   .inventory-chips button,
   .inventory-filter-toggle {
     animation: none;

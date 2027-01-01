@@ -1,5 +1,6 @@
 import { test, expect, type Page, type Route } from '@playwright/test'
 import type { Profile } from '../../packages/types'
+import { pullDown } from './support/pull-to-refresh'
 
 /**
  * Real Steam persona-name display across the app.
@@ -182,7 +183,7 @@ test('a Steam name change reaches the dashboard and profile after sync', async (
 
   currentName = 'New Steam Name'
   await page.getByRole('navigation').getByRole('link', { name: 'Profile' }).click()
-  await page.getByRole('button', { name: 'Update from Steam' }).click()
+  await pullDown(page)
   await expect(page.getByText('Steam profile updated')).toBeVisible()
   await expect(page.locator('.profile-card h2')).toHaveText('New Steam Name')
   await expect(page.locator('.app-header')).not.toContainText('New Steam Name')
@@ -432,7 +433,8 @@ test('a refresh response for a different Steam account never replaces the identi
   await page.goto('/')
   await expect(page.locator('.player-identity h1')).toHaveText('Account One')
   await page.getByRole('navigation').getByRole('link', { name: 'Profile' }).click()
-  await page.getByRole('button', { name: 'Update from Steam' }).click()
+  await pullDown(page)
+  await expect(page.getByText('Steam refresh failed')).toBeVisible()
   await page.waitForTimeout(300)
   await expect(page.locator('.profile-card h2')).toHaveText('Account One')
   await expect(page.getByText('Wrong Account')).toHaveCount(0)

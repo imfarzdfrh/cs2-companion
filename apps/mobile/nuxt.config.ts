@@ -4,7 +4,15 @@ export default defineNuxtConfig({
   devtools: { enabled: false },
   ssr: false,
   modules: ['@nuxt/eslint', '@pinia/nuxt', '../../packages/ui/nuxt-typography.mjs'],
-  css: ['~/assets/main.css', '~/assets/tactical.css', '~/assets/bottom-nav.css', '~/assets/recent-matches.css', '~/assets/match-history.css', '~/assets/profile.css'],
+  css: [
+    '~/assets/main.css',
+    '~/assets/tactical.css',
+    '~/assets/bottom-nav.css',
+    '~/assets/recent-matches.css',
+    '~/assets/match-history.css',
+    '~/assets/profile.css',
+    '~/assets/pull-to-refresh.css',
+  ],
   vite: {
     plugins: [tailwindcss()],
     server: { allowedHosts: ['.e2b.app'] },
