@@ -1,6 +1,7 @@
 import { mkdir } from 'node:fs/promises'
 import { test, expect, type Page } from '@playwright/test'
 import { aliceProfile, fulfillJson, mockAppData, mockSessionUser, sampleStats } from './support/mocks'
+import { mockMarket } from './support/market'
 
 const widths = [320, 360, 375, 390, 414, 430, 480, 768, 1280]
 const root = 'artifacts/ui-audit'
@@ -71,6 +72,7 @@ test('capture UI audit screenshots (fixture data only)', async ({ browser }) => 
     const errors: string[] = []
     page.on('pageerror', (error) => errors.push(error.message))
     await fixture(page)
+    await mockMarket(page)
 
     await ready(page, '/', '.rank-level strong')
     await expect(page.locator('.rank-level strong')).toHaveText('7')
@@ -92,6 +94,24 @@ test('capture UI audit screenshots (fixture data only)', async ({ browser }) => 
         await navigate(page, path!, selector!)
         await capture(page, `${directory}/${name}.png`, true)
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+      }
+    }
+
+    if (process.env.UI_AUDIT_ONLY !== 'home') {
+      await ready(page, '/market', '.market-page')
+      await expect(page.locator('.market-card')).toHaveCount(3)
+      await capture(page, `${directory}/market.png`, true)
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+      if (width === 390) {
+        await page.locator('.market-card').first().click()
+        await expect(page.getByRole('dialog', { name: /Redline/ })).toBeVisible()
+        await capture(page, `${directory}/market-details.png`)
+        await page.keyboard.press('Escape')
+        await ready(page, '/profile', '.profile-card')
+        await page.getByRole('button', { name: 'light', exact: true }).click()
+        await expect(page.locator('html')).toHaveAttribute('data-theme', 'light')
+        await ready(page, '/market', '.market-page')
+        await capture(page, `${directory}/market-light.png`, true)
       }
     }
 
@@ -328,5 +348,10 @@ test('approved navigation honors light theme and mobile safe-area insets', async
   await expect(page.locator('.rank-level strong')).toHaveCSS('color', 'rgb(234, 195, 76)')
   await expect(page.locator('.app-header').getByRole('link', { name: 'Notifications' })).toBeVisible()
   await expect(page.locator('.app-header .header-identity, .app-header .header-avatar, .app-header .header-name')).toHaveCount(0)
+  await mockMarket(page)
+  await ready(page, '/market', '.market-page')
+  await expect(page.locator('.app-header')).toHaveCSS('padding-top', '30px')
+  await expect(page.locator('.market-page')).toHaveCSS('padding-bottom', '146px')
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
   await cdp.send('Emulation.setSafeAreaInsetsOverride', { insets: {} })
 })

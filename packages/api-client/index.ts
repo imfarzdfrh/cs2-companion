@@ -20,10 +20,22 @@ export function createApi(
   timeoutMs = 15000,
   onUnauthorized?: () => void
 ) {
-  return async function request<T>(path: string, method = 'GET', body?: unknown): Promise<T> {
+  return async function request<T>(
+    path: string,
+    method = 'GET',
+    body?: unknown,
+    externalSignal?: AbortSignal
+  ): Promise<T> {
     const url = base.replace(/\/+$/, '') + (path.startsWith('/') ? path : '/' + path)
     const controller = new AbortController()
-    const timeout = setTimeout(() => controller.abort(), timeoutMs)
+    let timedOut = false
+    const abortFromCaller = () => controller.abort(externalSignal?.reason)
+    if (externalSignal?.aborted) abortFromCaller()
+    else externalSignal?.addEventListener('abort', abortFromCaller, { once: true })
+    const timeout = setTimeout(() => {
+      timedOut = true
+      controller.abort()
+    }, timeoutMs)
 
     try {
       const response = await fetch(url, {
@@ -65,15 +77,21 @@ export function createApi(
 
       return data as T
     } catch (error) {
-      // This client has no caller-supplied abort signal, so an abort always
-      // means our own timeout fired. Surface it as a retryable API error
-      // instead of a raw DOMException.
+      // A caller-owned abort is control flow (for example, a newer search or
+      // a logout), not a timeout. Preserve its AbortError so the market store
+      // can ignore it without showing a misleading network error.
+      if (externalSignal?.aborted) {
+        if (externalSignal.reason instanceof Error) throw externalSignal.reason
+        throw new DOMException('The request was aborted', 'AbortError')
+      }
       if (controller.signal.aborted) {
-        throw new ApiError(0, 'Request timed out. Please try again.')
+        if (timedOut) throw new ApiError(0, 'Request timed out. Please try again.')
+        throw new DOMException('The request was aborted', 'AbortError')
       }
       throw error
     } finally {
       clearTimeout(timeout)
+      externalSignal?.removeEventListener('abort', abortFromCaller)
     }
   }
 }
