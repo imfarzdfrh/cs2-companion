@@ -43,6 +43,9 @@ async function read(item: Notice) {
     store.message((e as Error).message)
   }
 }
+onBeforeUnmount(() => {
+  loadVersion += 1
+})
 onMounted(() => {
   void load()
 })

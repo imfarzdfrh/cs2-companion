@@ -59,6 +59,9 @@ function onPreviewKeydown(event: KeyboardEvent) {
 watch(preview, (open) => {
   document.body.style.overflow = open ? 'hidden' : ''
 })
+onBeforeUnmount(() => {
+  loadVersion += 1
+})
 onMounted(() => {
   void load()
   window.addEventListener('keydown', onPreviewKeydown)

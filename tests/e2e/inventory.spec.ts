@@ -442,6 +442,22 @@ test('the grid fits every width in both themes and keeps two columns on phones',
   await page.getByRole('button', { name: /^Filters/ }).click()
   for (const [width, columns] of [[320, 2], [360, 2], [390, 2], [430, 2], [1280, 3]] as const) {
     await page.setViewportSize({ width, height: 844 })
+    // The global pressed-state transform temporarily scales a 44px control to
+    // 43.12px. Wait for both the pressed state and its transform transition to
+    // finish; a persistent scale or undersized target still fails the test.
+    await page.waitForFunction(() => {
+      const controls = [...document.querySelectorAll('.inventory button, .inventory a, .inventory select')]
+      return controls.every((element) => {
+        if (element.matches(':active')) return false
+        const transform = getComputedStyle(element).transform
+        if (transform === 'none') return true
+        const matrix = transform.match(/^matrix\(([^)]+)\)$/)?.[1].split(',').map(Number)
+        if (!matrix || matrix.length !== 6) return true
+        const [a, b, c, d] = matrix
+        // Translation does not change a target's dimensions; scale does.
+        return Math.hypot(a, b) === 1 && Math.hypot(c, d) === 1
+      })
+    })
     const layout = await page.evaluate(() => ({
       overflow: document.documentElement.scrollWidth - window.innerWidth,
       columns: getComputedStyle(document.querySelector('.inventory-grid')!).gridTemplateColumns.split(' ').length,
@@ -475,6 +491,9 @@ test('reduced motion stops the animations', async ({ page }) => {
   const gate = deferred<Answer>()
   await serve(page, () => gate.promise)
   await page.goto('/inventory')
+  // During the initial load only the skeleton exists; assert every element
+  // that is present (at least the skeleton) rather than assuming a fixed
+  // number of animated layers are mounted in this state.
   const names = () =>
     page.evaluate(() =>
       ['.inventory-skeleton i', '.inventory-sheet', '.inventory-grid li']
@@ -483,8 +502,14 @@ test('reduced motion stops the animations', async ({ page }) => {
         .map((element) => getComputedStyle(element).animationName)
     )
   await expect(page.locator('.inventory-skeleton').first()).toBeVisible()
-  expect(await names()).toEqual(['none', 'none'])
+  await expect.poll(async () => {
+    const present = await names()
+    return present.length > 0 && present.every((name) => name === 'none')
+  }).toBe(true)
   gate.resolve(inventoryBody(mixedItems))
   await cards(page).first().click()
-  expect(await names()).toEqual(['none', 'none'])
+  await expect(page.locator('.inventory-sheet')).toBeVisible()
+  await expect(page.locator('.inventory-grid li').first()).toBeVisible()
+  await expect(page.locator('.inventory-sheet')).toHaveCSS('animation-name', 'none')
+  await expect(page.locator('.inventory-grid li').first()).toHaveCSS('animation-name', 'none')
 })

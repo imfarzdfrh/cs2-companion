@@ -153,3 +153,52 @@ test('static and authentication screens stay pull-free', () => {
     assert.ok(!read(page).includes('PullToRefresh'), `${page} must not pull to refresh`)
   }
 })
+
+test('the loading ring, state icon and segmented arc stay unambiguous', () => {
+  const component = read('apps/mobile/app/components/PullToRefresh.vue')
+  const css = read('apps/mobile/app/assets/pull-to-refresh.css')
+  assert.ok(component.includes('class="ptr-ring__svg"'), 'ring svg has its own class')
+  assert.ok(component.includes('ringCircumference * 0.72'), 'refreshing arc is segmented')
+  assert.ok(
+    css.includes('.ptr-ring.is-refreshing .ptr-ring__svg'),
+    'spin animation targets only the ring svg'
+  )
+  assert.ok(!css.includes('.ptr-ring.is-refreshing svg {'), 'no bare svg descendant selector')
+  assert.ok(!css.includes('.ptr-ring svg {'), 'ring sizing does not leak onto the icon')
+})
+
+test('a settling outcome never swallows the next pull, and keyboard refresh exists', () => {
+  const component = read('apps/mobile/app/components/PullToRefresh.vue')
+  const css = read('apps/mobile/app/assets/pull-to-refresh.css')
+  assert.ok(
+    component.includes("if (phase.value === 'success' || phase.value === 'failure')"),
+    'a new gesture may supersede a settling success/failure'
+  )
+  assert.ok(component.includes('class="ptr-accessible-refresh"'), 'non-touch refresh control')
+  assert.ok(component.includes('onAccessibleRefresh'), 'keyboard activation path')
+  assert.ok(css.includes('.ptr-accessible-refresh:focus'), 'control reveals on focus')
+})
+
+test('page loaders fence stale answers by version, route where relevant, account and unmount', () => {
+  for (const page of [
+    'apps/mobile/app/pages/index.vue',
+    'apps/mobile/app/pages/stats.vue',
+    'apps/mobile/app/pages/matches/index.vue',
+    'apps/mobile/app/pages/matches/[id].vue',
+    'apps/mobile/app/pages/notifications.vue',
+    'apps/mobile/app/pages/inventory/catalog.vue',
+  ]) {
+    const source = read(page)
+    assert.ok(
+      source.includes('steamId === store.profile?.steamId'),
+      `${page} must drop answers for a previous account`
+    )
+    assert.ok(source.includes('onBeforeUnmount'), `${page} must fence responses after unmount`)
+  }
+  assert.ok(
+    read('apps/mobile/app/pages/matches/[id].vue').includes(
+      'String(route.params.id) === requestedId'
+    ),
+    'match detail must drop answers for a previous route param'
+  )
+})

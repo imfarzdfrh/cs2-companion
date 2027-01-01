@@ -34,6 +34,9 @@ async function load(more = false, background = false): Promise<boolean> {
   ) {
     return false
   }
+  const version = ++loadVersion
+  const steamId = store.profile?.steamId
+  const isCurrent = () => version === loadVersion && steamId === store.profile?.steamId
   const keepCurrent = background && !more && loaded
   if (!more && !keepCurrent) {
     items.value = []
@@ -41,7 +44,6 @@ async function load(more = false, background = false): Promise<boolean> {
     hasMore.value = true
     unlinked.value = false
   }
-  const version = ++loadVersion
   if (more) loadingMore.value = true
   else if (keepCurrent) refreshing.value = true
   else loadingInitial.value = true
@@ -55,7 +57,7 @@ async function load(more = false, background = false): Promise<boolean> {
       return false
     }
     const response = await store.matches(next ?? 0)
-    if (version !== loadVersion) return false
+    if (!isCurrent()) return false
     // Deduplicate inside the batch and across already-loaded pages (first
     // occurrence wins, order preserved). hasMore uses the RAW response
     // length: offset advancement is offset-based, not unique-count-based.
@@ -66,7 +68,7 @@ async function load(more = false, background = false): Promise<boolean> {
     loaded = true
     return true
   } catch (e) {
-    if (version !== loadVersion) return false
+    if (!isCurrent()) return false
     if (!more && isFaceitUnlinkedError(e)) {
       items.value = []
       hasMore.value = false

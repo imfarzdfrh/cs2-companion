@@ -45,8 +45,15 @@ general-purpose refresh buttons.
   overscroll while the finger owns the gesture. Form controls, native
   dialogs and modal backdrops are excluded targets. A phase guard
   (`idle → pulling → refreshing → success|failure → idle`) makes a second
-  pull during an active refresh a no-op in the component itself; each
-  screen's loader is additionally coalesced/version-guarded as before.
+  pull during an active refresh a no-op in the component itself; once that
+  refresh has completed, a new explicit pull may supersede the brief
+  success/failure settle so immediate follow-up feedback (for example the
+  inventory cooldown toast) is never swallowed. Each screen's loader is
+  additionally coalesced/version-guarded as before. A visually hidden
+  "Refresh" button (`.ptr-accessible-refresh`) is part of the component:
+  it stays out of the touch layout but is focusable, reveals on focus at a
+  44px target, and runs the same guarded refresh for keyboard and
+  assistive-technology users.
 - `app/assets/pull-to-refresh.css` — the shared indicator, plus
   `overscroll-behavior-y: none` on `html`/`body` so Chrome's native
   pull-to-refresh does not fight the app gesture.
@@ -68,8 +75,11 @@ failure state, so a refused or stale refresh can never display as success:
 - Home/Stats/Matches/Detail/Notifications/Catalog: their existing loaders
   gained a `background` mode that keeps the current data on screen while
   revalidating (no skeleton flash), restores nothing on failure (the old
-  data simply stays), and reports the real outcome. Existing version and
-  account guards, pagination rules (`MATCH_PAGE_SIZE`, offset cap,
+  data simply stays), and reports the real outcome. Every one of these
+  loaders now fences stale answers three ways before applying data: a
+  monotonically increasing load version (incremented again on unmount),
+  the SteamID captured when the load started, and — on match detail —
+  the route param. Pagination rules (`MATCH_PAGE_SIZE`, offset cap,
   de-duplication), selected-period, filter and selection state are all
   preserved.
 
@@ -81,15 +91,22 @@ ring fills with finger travel, the arrow flips when the threshold arms
 request ("Refreshing…"), then lands on a mint check ("Updated", or the
 screen-specific success label such as "Steam profile updated") or a red
 cross ("Couldn't refresh" / screen-specific failure label) before settling
-away. Content follows the finger with damped compositor transforms only —
-no layout space is reserved or removed, so nothing jumps. Colours come
-from the existing `--gold`/`--surface`/`--text` tokens (which already adapt
-to the light theme). Under `prefers-reduced-motion` the content does not
-travel, the ring does not spin, and transitions are disabled; the state
-text still updates for assistive technology via a polite live region.
+away. The ring svg carries its own `.ptr-ring__svg` class, separate from
+the Lucide `.ptr-icon` state glyph, so sizing/spin styles can never leak
+from one onto the other. While refreshing the progress arc is deliberately
+incomplete (72% on, 28% off): rotating a full uniform circle would be
+motion nobody can see. Content follows the finger with damped compositor
+transforms only — no layout space is reserved or removed, so nothing
+jumps. Colours come from the existing `--gold`/`--surface`/`--text`
+tokens (which already adapt to the light theme). Under
+`prefers-reduced-motion` the content does not travel, the ring does not
+spin, and transitions are disabled; the state text still updates for
+assistive technology via a polite live region.
 
-The gesture is touch-only (`touchstart/move/end`); mouse and keyboard
-interaction on desktop are completely unaffected.
+The pull gesture itself is touch (`touchstart/move/end`); desktop mouse
+drags are unaffected. Keyboard and switch-control users get the hidden
+"Refresh" button described above instead — without any visible button
+returning to the mobile layouts.
 
 ## Tests
 
@@ -99,15 +116,18 @@ interaction on desktop are completely unaffected.
 - `tests/e2e/pull-to-refresh.spec.ts` — real CDP touch drags: profile sync
   exactly-once + duplicate suppression, failure honesty, below-threshold /
   horizontal / mid-page / mouse drags not triggering, sign-out fencing,
-  reduced motion, and one refresh-correctness test per data screen.
+  reduced motion, the segmented refreshing arc, the keyboard refresh
+  control, nested horizontal/vertical scrollers keeping their own
+  gestures, and one refresh-correctness test per data screen.
 - Updated `profile-name`, `inventory` and `companion` specs that previously
   clicked the removed buttons now pull instead.
 
 ## Known limitations
 
-- Touch only: desktop pointer drags intentionally do nothing (desktop
-  layouts and interactions are unchanged, and error-state retry buttons
-  remain available there).
+- Desktop pointer drags intentionally do nothing (desktop layouts and
+  interactions are unchanged); keyboard/assistive-technology refresh goes
+  through the focus-revealed "Refresh" button, and error-state retry
+  buttons remain available.
 - The inventory pull is subject to Steam's server-side refresh cooldown;
   inside the cooldown the pull reports "not updated" with the remaining
   wait instead of issuing a request.

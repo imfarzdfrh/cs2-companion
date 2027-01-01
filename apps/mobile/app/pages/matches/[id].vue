@@ -39,7 +39,11 @@ async function load(background = false): Promise<boolean> {
   // while it is still the latest load AND the route still points at the
   // same match, so a previous match can never appear under a new URL.
   const requestedId = String(route.params.id)
-  const isCurrent = () => version === loadVersion && String(route.params.id) === requestedId
+  const steamId = store.profile?.steamId
+  const isCurrent = () =>
+    version === loadVersion &&
+    String(route.params.id) === requestedId &&
+    steamId === store.profile?.steamId
   const keepCurrent = background && loaded
   loading.value = !keepCurrent
   if (!keepCurrent) {

@@ -10,7 +10,14 @@ import {
   sampleMatches,
   sampleStats,
 } from './support/mocks'
-import { ptrIndicator, pullDown, trackRequests } from './support/pull-to-refresh'
+import {
+  ptrAccessibleRefresh,
+  ptrIcon,
+  ptrIndicator,
+  ptrRingSvg,
+  pullDown,
+  trackRequests,
+} from './support/pull-to-refresh'
 
 let appState: Awaited<ReturnType<typeof mockAppData>>
 
@@ -184,10 +191,13 @@ test('reduced motion still refreshes without animation or content travel', async
   await pullDown(page)
   await expect(ptrIndicator(page)).toContainText('Refreshing…')
   await expect.poll(() => calls).toBe(1)
-  const animationName = await page
-    .locator('.ptr-ring.is-refreshing svg')
-    .evaluate((el) => getComputedStyle(el).animationName)
+  // Explicit ring locator: a bare `svg` descendant would match both the
+  // progress ring and the Lucide state icon inside it (strict-mode error).
+  const animationName = await ptrRingSvg(page).evaluate(
+    (el) => getComputedStyle(el).animationName
+  )
   expect(animationName).toBe('none')
+  await expect(ptrIcon(page)).toHaveCSS('animation-name', 'none')
   const transform = await page
     .locator('.ptr-content')
     .evaluate((el) => (el as HTMLElement).style.transform)
@@ -392,4 +402,149 @@ test('notifications pull reloads the inbox', async ({ page }) => {
   await pullDown(page)
   await expect(page.getByText('Second notice')).toBeVisible()
   await expect.poll(() => hits.length).toBeGreaterThanOrEqual(2)
+})
+
+test('keyboard refresh control reveals on focus and refreshes exactly once', async ({ page }) => {
+  const gate = deferred<void>()
+  let calls = 0
+  await routeFreshProfile(page, 'Keyboard Name', async (route) => {
+    calls += 1
+    await gate.promise
+    await fulfillJson(route, 200, {
+      ...aliceProfile,
+      nickname: 'Keyboard Updated',
+      profileSyncedAt: new Date().toISOString(),
+    })
+  })
+  await page.goto('/profile')
+  await expect(page.locator('.profile-card h2')).toHaveText('Keyboard Name')
+
+  const refresh = ptrAccessibleRefresh(page)
+  await refresh.focus()
+  const box = await refresh.boundingBox()
+  expect(box?.height ?? 0).toBeGreaterThanOrEqual(44)
+  await page.keyboard.press('Enter')
+  await expect(ptrIndicator(page)).toContainText('Refreshing…')
+  await expect.poll(() => calls).toBe(1)
+
+  // Repeating the activation while the refresh runs is a harmless no-op.
+  await page.keyboard.press('Enter')
+  await page.waitForTimeout(200)
+  expect(calls).toBe(1)
+
+  gate.resolve()
+  await expect(page.locator('.profile-card h2')).toHaveText('Keyboard Updated')
+  expect(calls).toBe(1)
+})
+
+test('refreshing indicator spins a visibly segmented arc', async ({ page }) => {
+  const gate = deferred<void>()
+  await routeFreshProfile(page, 'Arc Name', async (route) => {
+    await gate.promise
+    await fulfillJson(route, 200, {
+      ...aliceProfile,
+      nickname: 'Arc Updated',
+      profileSyncedAt: new Date().toISOString(),
+    })
+  })
+  await page.goto('/profile')
+  await expect(page.locator('.profile-card h2')).toHaveText('Arc Name')
+
+  await pullDown(page)
+  await expect(ptrIndicator(page)).toContainText('Refreshing…')
+  await expect(ptrRingSvg(page)).toHaveCSS('animation-name', 'ptr-spin')
+  await expect(ptrRingSvg(page)).toHaveCSS('animation-duration', '0.9s')
+  await expect(ptrIcon(page)).toHaveCSS('animation-name', 'none')
+  const dash = await ptrRingSvg(page)
+    .locator('.ptr-progress')
+    .getAttribute('stroke-dasharray')
+  const [on, off] = (dash ?? '').split(/\s+/).map(Number)
+  expect(on).toBeGreaterThan(0)
+  expect(off).toBeGreaterThan(0)
+  expect(on + off).toBeCloseTo(2 * Math.PI * 11, 1)
+
+  gate.resolve()
+  await expect(page.locator('.profile-card h2')).toHaveText('Arc Updated')
+})
+
+test('a nested horizontal scroller scrolls sideways without refreshing', async ({ page }) => {
+  let calls = 0
+  await routeFreshProfile(page, 'Carousel Name', async (route) => {
+    calls += 1
+    await fulfillJson(route, 200, {
+      ...aliceProfile,
+      nickname: 'Carousel Name',
+      profileSyncedAt: new Date().toISOString(),
+    })
+  })
+  await page.goto('/profile')
+  await expect(page.locator('.profile-card h2')).toHaveText('Carousel Name')
+
+  const start = await page.evaluate(() => {
+    const host = document.querySelector('.ptr-content')
+    if (!host) throw new Error('missing pull-to-refresh content')
+    const scroller = document.createElement('div')
+    scroller.id = 'ptr-horizontal-test'
+    scroller.style.cssText =
+      'width:100%;height:72px;overflow-x:auto;overflow-y:hidden;touch-action:pan-x pan-y;'
+    const inner = document.createElement('div')
+    inner.style.cssText = 'width:720px;height:100%;display:flex;align-items:center;'
+    inner.textContent = 'Nested horizontal scroller content'
+    scroller.append(inner)
+    host.prepend(scroller)
+    // Start mid-scroll: the helper drags rightwards, which decreases
+    // scrollLeft, so starting at 0 could never show movement.
+    scroller.scrollLeft = 240
+    const rect = scroller.getBoundingClientRect()
+    return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 }
+  })
+
+  await pullDown(page, { start, distance: 180, horizontal: true, keepScroll: true })
+  await expect
+    .poll(() =>
+      page.evaluate(() => document.querySelector('#ptr-horizontal-test')?.scrollLeft ?? -1)
+    )
+    .toBeLessThan(200)
+  await page.waitForTimeout(200)
+  expect(calls).toBe(0)
+})
+
+test('a nested vertical scroller owns a downward drag while scrolled', async ({ page }) => {
+  let calls = 0
+  await routeFreshProfile(page, 'Nested Name', async (route) => {
+    calls += 1
+    await fulfillJson(route, 200, {
+      ...aliceProfile,
+      nickname: 'Nested Name',
+      profileSyncedAt: new Date().toISOString(),
+    })
+  })
+  await page.goto('/profile')
+  await expect(page.locator('.profile-card h2')).toHaveText('Nested Name')
+
+  const start = await page.evaluate(() => {
+    const host = document.querySelector('.ptr-content')
+    if (!host) throw new Error('missing pull-to-refresh content')
+    const scroller = document.createElement('div')
+    scroller.id = 'ptr-vertical-test'
+    scroller.style.cssText =
+      'width:100%;height:144px;overflow-y:auto;overflow-x:hidden;touch-action:pan-y;'
+    const inner = document.createElement('div')
+    inner.style.cssText = 'height:720px;'
+    inner.textContent = 'Nested vertical scroller content'
+    scroller.append(inner)
+    host.prepend(scroller)
+    scroller.scrollTop = 240
+    const rect = scroller.getBoundingClientRect()
+    return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 }
+  })
+
+  await pullDown(page, { start, keepScroll: true })
+  await expect
+    .poll(() =>
+      page.evaluate(() => document.querySelector('#ptr-vertical-test')?.scrollTop ?? -1)
+    )
+    .toBeLessThan(240)
+  await page.waitForTimeout(200)
+  expect(calls).toBe(0)
 })

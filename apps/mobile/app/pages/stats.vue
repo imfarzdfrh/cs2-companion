@@ -17,6 +17,8 @@ let loaded = false
  */
 async function load(background = false): Promise<boolean> {
   const version = ++loadVersion
+  const steamId = store.profile?.steamId
+  const isCurrent = () => version === loadVersion && steamId === store.profile?.steamId
   const keepCurrent = background && loaded
   loading.value = !keepCurrent
   if (!keepCurrent) {
@@ -25,21 +27,21 @@ async function load(background = false): Promise<boolean> {
   }
   try {
     const stats = await store.stats()
-    if (version !== loadVersion) return false
+    if (!isCurrent()) return false
     data.value = stats
     error.value = ''
     unlinked.value = false
     const history = await store.api<{ elo: number; date: string }[]>(
       '/v1/snapshots?days=' + days.value
     )
-    if (version !== loadVersion) return false
+    if (!isCurrent()) return false
     points.value = (Array.isArray(history) ? history : [])
       .filter((p) => Number.isFinite(p?.elo) && Number.isFinite(Date.parse(p?.date)))
       .sort((a, b) => Date.parse(a.date) - Date.parse(b.date))
     loaded = true
     return true
   } catch (e) {
-    if (version !== loadVersion) return false
+    if (!isCurrent()) return false
     if (isFaceitUnlinkedError(e)) {
       unlinked.value = true
       loaded = true
@@ -76,6 +78,9 @@ const change = computed(() => points.value.length > 1 ? points.value[points.valu
 function shortDate(date: string) {
   return new Date(date).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })
 }
+onBeforeUnmount(() => {
+  loadVersion += 1
+})
 onMounted(() => {
   void load()
 })

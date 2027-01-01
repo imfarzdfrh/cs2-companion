@@ -28,8 +28,11 @@ export async function pullDown(page: Page, options: PullOptions = {}): Promise<v
   } else {
     const root = page.locator('.ptr-root').first()
     await expect(root).toBeVisible()
-    const box = await root.boundingBox()
-    if (!box) throw new Error('pull-to-refresh root has no bounding box')
+    const box = await root.evaluate((element) => {
+      const rect = element.getBoundingClientRect()
+      return { x: rect.x, y: rect.y, width: rect.width, height: rect.height }
+    })
+    if (!box.width) throw new Error('pull-to-refresh root has no bounding box')
     startX = box.x + box.width / 2
     // When the page is scrolled, the root's box starts above the viewport:
     // begin at a visible point of the scrolled content instead.
@@ -64,6 +67,20 @@ export async function pullDown(page: Page, options: PullOptions = {}): Promise<v
 
 /** The visible pull-to-refresh status pill (Refreshing…/Updated/…). */
 export const ptrIndicator = (page: Page) => page.locator('.ptr-indicator')
+
+/**
+ * The circular progress ring's svg. Scoped to its dedicated class so it can
+ * never be confused with the Lucide state icon (a sibling svg) — a bare
+ * `svg` descendant selector matches both and trips strict-mode checks.
+ */
+export const ptrRingSvg = (page: Page) => page.locator('.ptr-ring__svg')
+
+/** The Lucide state icon (arrow/check/cross) centred inside the ring. */
+export const ptrIcon = (page: Page) => page.locator('.ptr-ring .ptr-icon')
+
+/** The focus-revealed keyboard/assistive-technology refresh control. */
+export const ptrAccessibleRefresh = (page: Page) =>
+  page.getByRole('button', { name: 'Refresh', exact: true })
 
 /** Counts requests whose URL pathname matches, from registration onwards. */
 export function trackRequests(page: Page, pathname: string): string[] {

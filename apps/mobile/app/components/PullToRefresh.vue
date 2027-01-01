@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ArrowDown, Check, X } from 'lucide-vue-next'
+import { ArrowDown, Check, RefreshCw, X } from 'lucide-vue-next'
 import { PullToRefreshGesture, dampedPullDistance, pullProgress } from '../utils/pull-to-refresh'
 
 type Phase = 'idle' | 'pulling' | 'refreshing' | 'success' | 'failure'
@@ -44,6 +44,7 @@ const displayDistance = computed(() => dampedPullDistance(rawDistance.value, ges
 const armed = computed(() => phase.value === 'pulling' && rawDistance.value >= gesture.threshold)
 const active = computed(() => phase.value !== 'idle')
 const settling = computed(() => phase.value !== 'pulling')
+const busy = computed(() => phase.value === 'refreshing')
 
 const label = computed(() => {
   switch (phase.value) {
@@ -65,6 +66,14 @@ const ringOffset = computed(() => {
   if (phase.value === 'pulling') return ringCircumference * (1 - progress.value)
   return 0
 })
+// While refreshing the progress arc is deliberately incomplete (72% on,
+// 28% off) so its rotation is visible; a full uniform circle would spin
+// without any perceivable motion.
+const ringDasharray = computed(() =>
+  phase.value === 'refreshing'
+    ? `${ringCircumference * 0.72} ${ringCircumference * 0.28}`
+    : ringCircumference
+)
 
 const indicatorStyle = computed(() => {
   const travel = reducedMotion.value
@@ -117,6 +126,16 @@ async function runRefresh(): Promise<void> {
   if (disposed) return
   phase.value = succeeded ? 'success' : 'failure'
   settle()
+}
+
+/**
+ * Keyboard / switch-control activation. The same phase guard as a touch
+ * release makes rapid repeats harmless: while a refresh is running this is
+ * a no-op, and every screen loader underneath stays coalesced as well.
+ */
+function onAccessibleRefresh() {
+  if (props.disabled || busy.value || disposed) return
+  void runRefresh()
 }
 
 function resetGesture() {
@@ -177,8 +196,15 @@ function onTouchStart(event: TouchEvent) {
     resetGesture()
     return
   }
-  if (phase.value === 'refreshing' || phase.value === 'success' || phase.value === 'failure') {
-    return
+  // Only an in-flight refresh blocks a new gesture. A completed outcome
+  // that is still settling can be superseded by an explicit new pull, so
+  // feedback for that pull (for example an inventory cooldown toast) is
+  // never swallowed by the previous success/failure display.
+  if (phase.value === 'refreshing') return
+  if (phase.value === 'success' || phase.value === 'failure') {
+    clearSettle()
+    phase.value = 'idle'
+    rawDistance.value = 0
   }
   if (isExcludedTarget(event.target)) return
   const touch = event.changedTouches[0]
@@ -276,6 +302,19 @@ onBeforeUnmount(() => {
 
 <template>
   <div ref="root" class="ptr-root" :class="{ 'is-pulling': phase === 'pulling' }">
+    <!--
+      Visually hidden until focused: keyboard and assistive-technology users
+      get a real refresh control without the touch layout gaining a button.
+    -->
+    <button
+      type="button"
+      class="ptr-accessible-refresh"
+      :aria-disabled="props.disabled || busy"
+      @click="onAccessibleRefresh"
+    >
+      <RefreshCw :size="15" aria-hidden="true" />
+      <span>Refresh</span>
+    </button>
     <div
       class="ptr-indicator"
       :class="{
@@ -299,14 +338,14 @@ onBeforeUnmount(() => {
         }"
         aria-hidden="true"
       >
-        <svg viewBox="0 0 28 28" focusable="false">
+        <svg class="ptr-ring__svg" viewBox="0 0 28 28" focusable="false">
           <circle class="ptr-track" cx="14" cy="14" r="11" />
           <circle
             class="ptr-progress"
             cx="14"
             cy="14"
             r="11"
-            :stroke-dasharray="ringCircumference"
+            :stroke-dasharray="ringDasharray"
             :stroke-dashoffset="ringOffset"
           />
         </svg>

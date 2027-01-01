@@ -26,6 +26,8 @@ let matchesLoaded = false
  */
 async function loadStats(background = false): Promise<boolean> {
   const version = ++statsVersion
+  const steamId = store.profile?.steamId
+  const isCurrent = () => version === statsVersion && steamId === store.profile?.steamId
   const keepCurrent = background && statsLoaded
   statsLoading.value = !keepCurrent
   if (!keepCurrent) {
@@ -35,14 +37,14 @@ async function loadStats(background = false): Promise<boolean> {
   }
   try {
     const data = await store.stats()
-    if (version !== statsVersion) return false
+    if (!isCurrent()) return false
     stats.value = data
     statsError.value = ''
     statsUnlinked.value = false
     statsLoaded = true
     return true
   } catch (e) {
-    if (version !== statsVersion) return false
+    if (!isCurrent()) return false
     if (isFaceitUnlinkedError(e)) {
       // A definitive answer from the server, not a failed refresh.
       statsUnlinked.value = true
@@ -59,6 +61,8 @@ async function loadStats(background = false): Promise<boolean> {
 }
 async function loadMatches(background = false): Promise<boolean> {
   const version = ++matchesVersion
+  const steamId = store.profile?.steamId
+  const isCurrent = () => version === matchesVersion && steamId === store.profile?.steamId
   const keepCurrent = background && matchesLoaded
   matchesLoading.value = !keepCurrent
   if (!keepCurrent) {
@@ -68,14 +72,14 @@ async function loadMatches(background = false): Promise<boolean> {
   }
   try {
     const data = await store.matches()
-    if (version !== matchesVersion) return false
+    if (!isCurrent()) return false
     matches.value = data
     matchesError.value = ''
     matchesUnlinked.value = false
     matchesLoaded = true
     return true
   } catch (e) {
-    if (version !== matchesVersion) return false
+    if (!isCurrent()) return false
     if (isFaceitUnlinkedError(e)) {
       matchesUnlinked.value = true
       matchesError.value = ''
@@ -118,6 +122,10 @@ const formLabel = computed(() => {
   const scope = count === 1 ? 'Latest match' : `Last ${count} matches, newest first`
   const outcomes = recentForm.value.map((o) => (o === 'unknown' ? 'unknown result' : o))
   return `${scope}: ${outcomes.join(', ')}`
+})
+onBeforeUnmount(() => {
+  statsVersion += 1
+  matchesVersion += 1
 })
 onMounted(() => {
   void loadStats()
