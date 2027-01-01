@@ -330,6 +330,13 @@ async def steam_callback(request: Request, db: DBSession = Depends(db_session)):
         if not previous or previous_hash != add_to_session:
             db.rollback()
             return _steam_login_failure("expired", clear_login_cookie=True)
+        if utc(previous.expires) <= now:
+            # The session that began the add has since expired (the 5-minute
+            # login-state window straddled the original expiry). Fail like
+            # every other expired callback instead of rotating into a
+            # session that is already dead.
+            db.rollback()
+            return _steam_login_failure("expired", clear_login_cookie=True)
         owner = db.get(User, previous.user_id)
         accounts = _accounts(previous, owner)
         duplicate = steam_id in accounts

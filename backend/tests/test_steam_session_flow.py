@@ -774,3 +774,17 @@ def test_concurrent_switch_consumes_session_exactly_once(api_file, monkeypatch):
     assert all(code in {200, 401, 403, 409} for code in outcomes), outcomes
     with factory() as db:
         assert db.get(Session, digest(token)) is None
+
+
+def test_add_callback_after_previous_session_expiry_fails_expired(api, monkeypatch):
+    client, factory = api
+    _patch_openid_transport(monkeypatch, _valid_transport_handler)
+    _login(client)
+    state = _begin_add(client)
+    with factory() as db:
+        row = db.get(Session, digest(client.cookies["cs2_session"]))
+        row.expires = datetime.now(timezone.utc) - timedelta(minutes=1)
+        db.commit()
+    response = _callback(client, _openid_params(state, STEAM_B))
+    assert _login_url_reason(response) == "expired"
+    assert client.get("/v1/me").status_code == 401
