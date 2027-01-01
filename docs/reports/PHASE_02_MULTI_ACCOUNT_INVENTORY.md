@@ -270,12 +270,18 @@ mocked at the transport layer), live inventory/provider requests
 not be read as real-Steam proof — see the Persian Ubuntu owner guide
 (`docs/PHASE02_UBUNTU_TESTING_FA.md`) for the supervised live test.
 
-CI URLs: exact-head runs are linked from the Phase 02 pull request
-checks (recorded in the PR body at delivery). Phase 01 `main` runs:
-Platform `53192304295`, Packaging `53192304221` (both success).
-PR #28’s last run `52686873461` (backend pass / frontend fail) is
-superseded by this branch; PR #28 itself was not modified, merged or
-closed.
+Exact-head CI on implementation `4cf1250…` (draft PR #31), all pass:
+Platform checks run `53197962565` — frontend job `164738264535` (4m22s,
+includes the standard Chromium install and full Playwright suite) and
+backend job `164738264783` (1m43s, includes the PostgreSQL service,
+PostgreSQL-backed tests and the Alembic upgrade/downgrade/upgrade
+round-trip); Packaging run `53197962698` — docker-compose job
+`164738265199` (1m16s, Compose build + HTTP smoke). A final docs-only
+commit on top re-runs the same jobs on the delivered head.
+Phase 01 `main` runs: Platform `53192304295`, Packaging `53192304221`
+(both success). PR #28’s last run `52686873461` (backend pass / frontend
+fail) is superseded by this branch; PR #28 itself was not modified,
+merged or closed.
 
 ## 8. Limitations & deferred work
 
