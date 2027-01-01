@@ -24,7 +24,7 @@ Pending push architecture: authenticated device enrollment, token rotation/revoc
 - Provider failure never switches a live account into invented metrics.
 - Concept catalog favorites are not ownership or trading transactions. Owned items come only from the Steam inventory ([INVENTORY.md](INVENTORY.md)), are held in memory and are never written to the database.
 - The `/art/*.svg` files are original development illustrations. Brand, banner, map and skin assets are separate bundled assets; no screenshot asset extraction was performed in Phase 01.
-- Alembic head on this branch is `0008`; PR #28's proposed `0009` account-switching migration is not integrated here.
+- Alembic head is `0009`: `sessions.steam_accounts` remembers the OpenID-verified SteamIDs for one browser session's lifetime (bounded by `STEAM_ACCOUNTS_MAX_PER_SESSION`, default 5) so Profile can switch between them. Switching, adding and removing all consume the presented session exactly once and rotate to a new token/CSRF with the original expiry preserved; the collection is never accepted from the client and dies with the session on logout.
 - External provider and detector/market gates remain disabled by default. No live provider request or remote game-input automation is part of the normal test suite.
 - Monetization is intentionally undecided. There is no billing schema or payment flow.
 - Production privacy, account deletion/export, ingress limits, observability and live provider testing are outstanding.
