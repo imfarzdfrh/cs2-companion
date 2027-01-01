@@ -49,10 +49,10 @@ def _tables(db_path):
         conn.close()
 
 
-def test_single_alembic_head_is_0008(tmp_path):
+def test_single_alembic_head_is_0009(tmp_path):
     out = _alembic(f"sqlite:///{tmp_path / 'heads.db'}", "heads")
     heads = [line.strip() for line in out.splitlines() if line.strip()]
-    assert heads == ["0008 (head)"]
+    assert heads == ["0009 (head)"]
 
 
 def test_migration_0008_adds_only_limiter_and_pacing(tmp_path):

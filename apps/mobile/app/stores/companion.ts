@@ -484,6 +484,7 @@ export const useCompanion = defineStore('companion', () => {
       await api('/v1/auth/logout', 'POST')
       if (epoch !== sessionEpoch) return
       // Confirmed revocation: the server deleted the session and cleared cookie.
+      notifySessionChange()
       clearLocalSessionData()
       authStatus.value = 'anonymous'
       authError.value = ''

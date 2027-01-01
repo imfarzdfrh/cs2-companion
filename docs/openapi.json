@@ -1021,6 +1021,22 @@
         }
       }
     },
+    "/v1/accounts/steam/add": {
+      "post": {
+        "summary": "Add Steam",
+        "operationId": "add_steam_v1_accounts_steam_add_post",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/auth/steam/callback": {
       "get": {
         "summary": "Steam Callback",
@@ -1031,6 +1047,59 @@
             "content": {
               "application/json": {
                 "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/accounts/steam": {
+      "get": {
+        "summary": "Steam Accounts",
+        "operationId": "steam_accounts_v1_accounts_steam_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/accounts/steam/{steam_id}/switch": {
+      "post": {
+        "summary": "Switch Steam",
+        "operationId": "switch_steam_v1_accounts_steam__steam_id__switch_post",
+        "parameters": [
+          {
+            "name": "steam_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Steam Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
               }
             }
           }
